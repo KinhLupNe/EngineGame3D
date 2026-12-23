@@ -16,6 +16,13 @@ static Color fullBright(const Pixel &pixel) {
   return {restore(pixel.r), restore(pixel.g), restore(pixel.b)};
 }
 
+// Hai màu lệch nhau quá ít thì mắt không phân biệt được. Bỏ qua chúng để đỡ phải gửi:
+// lửa bập bùng hay trời chuyển màu làm mọi ô thay đổi li ti ở mỗi khung.
+static bool looksSame(const Color &a, const Color &b) {
+  const auto close = [](int x, int y) { return x - y <= 5 && y - x <= 5; };
+  return close(a.r, b.r) && close(a.g, b.g) && close(a.b, b.b);
+}
+
 TerminalEncoder::Cell TerminalEncoder::cellAt(const FrameBuffer &frame, int column, int row,
                                               int usedColumns, int usedRows) const {
   // lấy điểm nằm giữa vùng mà mỗi phần của ô phủ lên
@@ -35,9 +42,9 @@ TerminalEncoder::Cell TerminalEncoder::cellAt(const FrameBuffer &frame, int colu
   } else {
     cell.back = sample(1, 2).color();
     const Color top = sample(0, 2).color();
-    if (top != cell.back) {
+    cell.front = top;
+    if (!looksSame(top, cell.back)) {
       cell.glyph = '^';
-      cell.front = top;
     }
   }
   return cell;
@@ -74,11 +81,17 @@ std::string TerminalEncoder::encode(const FrameBuffer &frame, int columns, int r
   for (int row = 0; row < usedRows; row++) {
     int cursor = -1; // con trỏ đang đứng ở cột nào của dòng này
     for (int column = 0; column < usedColumns; column++) {
-      const Cell cell = cellAt(frame, column, row, usedColumns, usedRows);
+      Cell cell = cellAt(frame, column, row, usedColumns, usedRows);
       Cell &old = cells[static_cast<size_t>(row) * columns + column];
-      if (cell == old && !restart)
+      if (!restart && cell.glyph == old.glyph && looksSame(cell.front, old.front) &&
+          looksSame(cell.back, old.back))
         continue;
-      old = cell;
+      // màu đang bật mà gần giống thì dùng luôn, khỏi gửi lệnh đổi màu
+      if (hasFront && looksSame(cell.front, front))
+        cell.front = front;
+      if (hasBack && looksSame(cell.back, back))
+        cell.back = back;
+      old = cell; // nhớ màu thật sự đã hiện, để sai lệch không cộng dồn
       if (cursor != column)
         out += "\x1b[" + std::to_string(top + row + 1) + ';' +
                std::to_string(left + column + 1) + 'H';
@@ -111,6 +124,8 @@ static DWORD originalMode = 0;
 static DWORD originalInputMode = 0;
 static UINT originalCodePage = 0;
 
+static std::atomic<bool> closing = false; // đã trả terminal về như cũ, đừng gửi hình nữa
+
 static void send(const std::string &text) {
   DWORD written;
   WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), text.data(), static_cast<DWORD>(text.size()),
@@ -119,6 +134,7 @@ static void send(const std::string &text) {
 
 // trả terminal về như trước khi chơi, kể cả khi thoát bằng Ctrl+C
 static void restoreTerminal() {
+  closing = true;
   send("\x1b[0m\x1b[?25h\x1b[?1049l");
   if (originalMode)
     SetConsoleMode(GetStdHandle(STD_OUTPUT_HANDLE), originalMode);
@@ -190,21 +206,53 @@ TerminalDisplay::TerminalDisplay(TerminalMode mode, int width, int height) : mod
     fitConsole(output, width, height); // phải làm trước khi sang màn hình phụ
   send("\x1b[?1049h\x1b[?25l"); // màn hình phụ, giấu con trỏ
   host = GetForegroundWindow();
+  closing = false;
+  sender = std::thread(&TerminalDisplay::sendFrames, this);
 }
 
 TerminalDisplay::~TerminalDisplay() {
+  {
+    const std::lock_guard lock(mutex);
+    stopping = true;
+  }
+  arrived.notify_one();
+  sender.join();
   SetConsoleCtrlHandler(onConsoleClose, FALSE);
   restoreTerminal();
 }
 
 void TerminalDisplay::show(const FrameBuffer &frame) {
-  int columns = 160, rows = 45; // khi in ra file, không hỏi được kích thước
-  CONSOLE_SCREEN_BUFFER_INFO info;
-  if (GetConsoleScreenBufferInfo(GetStdHandle(STD_OUTPUT_HANDLE), &info)) {
-    columns = info.srWindow.Right - info.srWindow.Left + 1;
-    rows = info.srWindow.Bottom - info.srWindow.Top + 1;
+  {
+    const std::lock_guard lock(mutex);
+    pending = frame;
+    hasPending = true;
   }
-  send(encoder.encode(frame, columns, rows, mode));
+  arrived.notify_one();
+}
+
+void TerminalDisplay::sendFrames() {
+  TerminalEncoder encoder;
+  FrameBuffer frame;
+  while (true) {
+    {
+      std::unique_lock lock(mutex);
+      arrived.wait(lock, [&] { return hasPending || stopping; });
+      if (stopping)
+        return;
+      std::swap(frame, pending);
+      hasPending = false;
+    }
+    int columns = 160, rows = 45; // khi in ra file, không hỏi được kích thước
+    CONSOLE_SCREEN_BUFFER_INFO info;
+    if (GetConsoleScreenBufferInfo(GetStdHandle(STD_OUTPUT_HANDLE), &info)) {
+      columns = info.srWindow.Right - info.srWindow.Left + 1;
+      rows = info.srWindow.Bottom - info.srWindow.Top + 1;
+    }
+    const std::string text = encoder.encode(frame, columns, rows, mode);
+    if (!closing)
+      send(text);
+    shownFrames++;
+  }
 }
 
 void TerminalDisplay::poll(Input &input) {

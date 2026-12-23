@@ -14,3 +14,9 @@ void Scene::removeModel(Model *m) {
 
 void Scene::clearModels() { models.clear(); }
 
+void Scene::addLight(const PointLight *light) {
+    if (light != nullptr)
+        lights.push_back(light);
+}
+
+void Scene::removeLight(const PointLight *light) { std::erase(lights, light); }

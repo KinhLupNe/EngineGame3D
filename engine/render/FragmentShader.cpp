@@ -7,4 +7,6 @@ Vec3 FragmentShader::direct(const Vec3 &normal) const {
   return distantLight.getRadiance(anywhere) * (std::max)(0.0f, lambertian);
 }
 
-Vec3 FragmentShader::ambient() const { return ambientLight.getRadiance(Vec3()); }
+Vec3 FragmentShader::ambient(const Vec3 &normal) const {
+  return ambientLight.getRadianceFor(normal);
+}

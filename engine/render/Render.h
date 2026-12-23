@@ -10,7 +10,9 @@
 #include "engine/render/FrameBuffer.h"
 #include "engine/render/Pipeline.h"
 #include "engine/render/ShadowMap.h"
+#include "engine/render/Sky.h"
 #include "engine/scene/Scene.h"
+#include <functional>
 #include <optional>
 #include <vector>
 
@@ -21,8 +23,8 @@ private:
     Vec3 normal;
     Vec3 direct; // nắng rơi lên mặt phẳng, chưa tính bóng đổ
     Color color;
-    const Mesh *mesh;
-    uint32_t firstIndex;   // ba góc nằm ở đâu trong mesh->indices
+    const Model *model;
+    uint32_t firstIndex;   // ba góc nằm ở đâu trong model->mesh->indices
     uint32_t firstNormal;  // pháp tuyến của lưới này bắt đầu ở đâu trong normals
     const Texture *texture; // nullptr là màu trơn
     float texelsPerUnit;    // một đơn vị trong thế giới trải trên bao nhiêu điểm của ảnh
@@ -48,14 +50,20 @@ private:
     float halfWidth, halfHeight;
     float zNear, zFar;
     float pixelSize; // một điểm ảnh rộng bao nhiêu ở khoảng cách 1
+    int width, height;
     Mat4 viewport;
+
+    // hướng nhìn qua tâm điểm ảnh, dài đúng 1 theo hướng nhìn thẳng
+    Vec3 rayAt(int x, int y) const;
   };
 
   Scene scene;
   FrameBuffer frameBuffer;
   FragmentShader shader;
   std::optional<ShadowMap> shadow = ShadowMap(1024, 24.0f);
-  Color background{0, 0, 0};
+  Sky sky;
+  float fogStart = 0, fogEnd = 0; // bằng nhau là không có sương
+  std::function<bool(const Vec3 &from, const Vec3 &to)> lightBlocker;
 
   // dùng lại giữa các khung, khỏi xin bộ nhớ mới
   std::vector<Surface> surfaces;
@@ -63,6 +71,10 @@ private:
   std::vector<Vec4> clipPositions;
   std::vector<Vec3> normals;
   std::vector<Translucent> translucents;
+  // Màn hình chia thành ô TILE x TILE điểm, mỗi ô nhớ những đèn soi tới nó.
+  // Nhờ vậy cảnh có trăm ngọn đuốc thì mỗi điểm cũng chỉ xét vài ngọn gần nhất.
+  static const int TILE = 16;
+  std::vector<std::vector<const PointLight *>> tileLights;
   std::vector<ScreenPoint> shadowPoints;
 
   void drawShadows();
@@ -74,6 +86,8 @@ private:
   void drawTranslucents(const View &view);
 
   View makeView() const;
+
+  void assignLights(const View &view);
 
   // gọi draw(x, y, surface) cho mọi điểm của đa giác
   template <typename Draw>
@@ -111,6 +125,23 @@ public:
 
   const FrameBuffer &getFrameBuffer() const { return frameBuffer; }
 
-  void setBackground(const Color &color) { background = color; }
+  // trời một màu, không có mặt trời
+  void setBackground(const Color &color) {
+    sky = Sky();
+    sky.horizon = sky.zenith = color;
+  }
+
+  void setSky(const Sky &sky) { this->sky = sky; }
+
+  // vật mờ dần vào màu trời, từ khoảng cách start tới end thì mất hẳn
+  void setFog(float start, float end) {
+    fogStart = start;
+    fogEnd = end;
+  }
+
+  // Hàm trả về true nếu giữa hai điểm có vật cản. Có nó thì ánh đuốc không xuyên tường.
+  void setLightBlocker(std::function<bool(const Vec3 &from, const Vec3 &to)> blocker) {
+    lightBlocker = std::move(blocker);
+  }
 };
 #endif

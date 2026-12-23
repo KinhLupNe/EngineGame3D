@@ -7,7 +7,10 @@
 #include "engine/platform/CursorCover.h"
 #include "engine/platform/Display.h"
 #include "engine/platform/MouseCapture.h"
+#include <condition_variable>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 enum class TerminalMode {
@@ -41,8 +44,19 @@ public:
 
 class TerminalDisplay : public Display {
 private:
-  TerminalEncoder encoder;
-  TerminalMode mode;
+  std::atomic<TerminalMode> mode;
+
+  // Terminal vẽ chậm, nên việc gửi hình chạy ở luồng riêng để game không phải chờ.
+  // Game chỉ để lại khung mới nhất, khung cũ chưa kịp gửi thì bỏ.
+  std::mutex mutex;
+  std::condition_variable arrived;
+  FrameBuffer pending;
+  bool hasPending = false;
+  bool stopping = false;
+  std::thread sender;
+
+  void sendFrames();
+
   MouseCapture mouse;
   CursorCover cover; // giấu con trỏ trong lúc giữ chuột
   bool autoCapture = true; // chỉ tự giữ chuột một lần lúc mới vào game

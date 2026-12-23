@@ -3,6 +3,7 @@
 #include "engine/platform/WindowDisplay.h"
 #include "games/hust/Game.h"
 #include <chrono>
+#include <cstdlib>
 #include <cstring>
 #include <thread>
 // TODO ray-casting
@@ -11,6 +12,7 @@
 // hust.exe --window    : chỉ cửa sổ
 // hust.exe --terminal  : chỉ terminal
 // thêm --ascii         : terminal dùng ký tự thay cho ô màu (đang chơi bấm c để đổi)
+// thêm --hour=21       : bắt đầu lúc 21 giờ trong game
 // thêm --here          : dùng luôn terminal đang gõ lệnh, không mở cái mới chữ nhỏ
 int main(int argc, char **argv) {
   const auto has = [&](const char *option) {
@@ -28,7 +30,11 @@ int main(int argc, char **argv) {
       return 0;
   }
 
-  Game game;
+  float hour = 9;
+  for (int i = 1; i < argc; i++)
+    if (std::strncmp(argv[i], "--hour=", 7) == 0)
+      hour = static_cast<float>(std::atof(argv[i] + 7));
+  Game game(hour);
   const FrameBuffer &frame = game.getGameRender().getRenderer().getFrameBuffer();
 
   std::unique_ptr<WindowDisplay> window;
@@ -58,7 +64,6 @@ int main(int argc, char **argv) {
   FixedStep clock(60.0);
   auto previousTime = Clock::now();
   auto titleTime = previousTime;
-  int framesShown = 0;
 
   // Game loop / Vòng lặp game
   bool running = true;
@@ -67,6 +72,10 @@ int main(int argc, char **argv) {
     const int steps =
         clock.advance(std::chrono::duration<double>(currentTime - previousTime).count());
     previousTime = currentTime;
+    if (steps == 0) { // chưa tới nhịp kế tiếp
+      std::this_thread::sleep_for(std::chrono::milliseconds(1)); // nhường CPU cho máy
+      continue;
+    }
 
     for (Display *display : displays) {
       display->poll(input);
@@ -86,24 +95,16 @@ int main(int argc, char **argv) {
       game.updateLogic(input);
       input.endStep();
     }
-    // logic có thay đổi thì mới cần vẽ lại
-    if (steps > 0) {
-      game.updateRender();
-      for (Display *display : displays)
-        display->show(frame);
-      framesShown++;
-    }
+    game.updateRender();
+    for (Display *display : displays)
+      display->show(frame);
 
     if (currentTime - titleTime >= std::chrono::seconds(1)) {
-      const std::wstring title = L"HUST - " + std::to_wstring(framesShown) + L" hình/giây" +
-                                 (hasMouse() ? L" - Esc để thả chuột"
-                                             : L" - bấm chuột vào đây để nhìn quanh");
+      const std::wstring hint = hasMouse() ? L" hình/giây - Esc để thả chuột"
+                                           : L" hình/giây - bấm chuột vào đây để nhìn quanh";
       for (Display *display : displays)
-        display->setTitle(title);
-      framesShown = 0;
+        display->setTitle(L"HUST - " + std::to_wstring(display->takeShownFrames()) + hint);
       titleTime = currentTime;
     }
-
-    std::this_thread::sleep_for(std::chrono::milliseconds(1)); // nhường CPU cho máy
   }
 }

@@ -4,7 +4,14 @@
 AmbientLight::AmbientLight(const float &intensity = 1.0f,
                            const Vec3 &color = Vec3(1.0f, 1.0f, 1.0f),
                            const Vec3 &k = Vec3(0.1f, 0.1f, 0.1f))
-    : Light{intensity, color}, k(k) {
+    : Light{intensity, color}, k(k), ground(k) {
+}
+
+AmbientLight::AmbientLight(const Vec3 &k, const Vec3 &ground) : k(k), ground(ground) {
+}
+
+Vec3 AmbientLight::getRadianceFor(const Vec3 &normal) const {
+    return (ground + (k - ground) * (normal.y * 0.5f + 0.5f)) * intensity;
 }
 
 // ánh sáng môi trường chiếu mọi hướng, méo dùng tới

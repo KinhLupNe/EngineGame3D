@@ -140,6 +140,7 @@ void WindowDisplay::show(const FrameBuffer &frame) {
   PatBlt(dc, 0, top, left, h, BLACKNESS);
   PatBlt(dc, left + w, top, client.right - left - w, h, BLACKNESS);
   ReleaseDC(impl->window, dc);
+  shownFrames++;
 }
 
 void WindowDisplay::poll(Input &input) {

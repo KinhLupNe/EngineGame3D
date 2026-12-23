@@ -12,6 +12,8 @@ Lời nhắn : Dự án code chay lớn nhất mà tôi từng code, từ lượ
 
 ![Hiện trong cửa sổ](./assets/demo-cua-so.png)
 
+![Ban đêm có đuốc](./assets/demo-dem.png)
+
 ![Mặt cong và bóng đổ](./assets/demo-mat-cong.png)
 
 ![Hiện bằng ký tự trong terminal](./assets/demo-ky-tu.png)
@@ -83,7 +85,7 @@ https://github.com/user-attachments/assets/3aa335b5-0aa1-4bc7-b1d4-7adcd95303ec
 6. **Rasterization** – tô tam giác bằng số nguyên, các mặt khít nhau không hở.
 7. **Texture mapping** – dán ảnh lên mặt, đúng phối cảnh, có bản thu nhỏ (mipmap) cho mặt ở xa, có lá đục lỗ và kính trong.
 8. **Bóng đổ** – vẽ cảnh thêm một lần từ phía mặt trời để biết chỗ nào bị che nắng.
-9. **Chiếu sáng** – chỉ tính cho điểm ảnh nhìn thấy được: nắng, ánh sáng nền, bóng đổ, góc khuất giữa các khối.
+9. **Chiếu sáng** – chỉ tính cho điểm ảnh nhìn thấy được: nắng hoặc trăng theo giờ trong ngày, đuốc (không xuyên tường), ánh sáng nền, bóng đổ, góc khuất, đốm loáng, sương mù.
 10. **Hiện hình** – cửa sổ và terminal cùng đọc một `FrameBuffer`.
 
 ## Cấu trúc thư mục
@@ -123,7 +125,7 @@ Sau khi build, chạy `out\build\x64-release\games\hust\hust.exe`.
 | `hust.exe --terminal` | chỉ terminal, bằng ô màu |
 | `hust.exe --terminal --ascii` | chỉ terminal, bằng ký tự |
 
-Game tự mở một terminal riêng chữ nhỏ để đủ chỗ cho cả 320 x 180 điểm. Thêm `--here` nếu muốn chơi ngay trong terminal đang gõ lệnh, khi đó hình tự co cho vừa nên sẽ thô hơn.
+Game tự mở một terminal riêng chữ nhỏ để đủ chỗ cho cả 320 x 180 điểm. Thêm `--hour=21` để bắt đầu lúc 21 giờ trong game. Thêm `--here` nếu muốn chơi ngay trong terminal đang gõ lệnh, khi đó hình tự co cho vừa nên sẽ thô hơn.
 
 | Phím | Việc |
 |---|---|
@@ -131,6 +133,7 @@ Game tự mở một terminal riêng chữ nhỏ để đủ chỗ cho cả 320 
 | chuột hoặc phím mũi tên | nhìn quanh |
 | `dấu cách`, `Shift` | lên, xuống |
 | `C` | terminal đổi giữa ô màu và ký tự |
+| `T` | giữ để thời gian trôi nhanh |
 | `Esc` | thả chuột (bấm chuột vào game để giữ lại), bấm lần nữa để thoát |
 
 Có rất nhiều game mà tôi sẽ phát triển dựa vào engine này, bạn vào thư mục game, chỉ cần gọi ra là trải nghiệm game đó

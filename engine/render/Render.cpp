@@ -12,13 +12,14 @@ void Render::drawFrame() {
 
   const View view = makeView();
   drawSurfaces(view);
+  assignLights(view);
 
   // chiếu sáng: chỉ tính cho mặt nhìn thấy được
   for (int y = 0; y < frameBuffer.getHeight(); y++)
     for (int x = 0; x < frameBuffer.getWidth(); x++) {
       const Surface &surface = surfaces[static_cast<size_t>(y) * frameBuffer.getWidth() + x];
       uint8_t alpha;
-      frameBuffer.set(x, y, surface.face == NO_FACE ? Pixel(background, 0)
+      frameBuffer.set(x, y, surface.face == NO_FACE ? Pixel(sky.at(view.rayAt(x, y)), 0)
                                                     : shade(x, y, surface, view, alpha));
     }
 
@@ -36,10 +37,54 @@ Render::View Render::makeView() const {
   view.halfWidth = view.halfHeight * camera.aspect;
   view.zNear = camera.zNear;
   view.zFar = camera.zFar;
-  view.pixelSize = 2 * view.halfHeight / frameBuffer.getHeight();
+  view.width = frameBuffer.getWidth();
+  view.height = frameBuffer.getHeight();
+  view.pixelSize = 2 * view.halfHeight / view.height;
   // lùi nửa điểm để tọa độ nguyên rơi vào đúng tâm điểm ảnh
   view.viewport = Mat4::viewport(-0.5f, -0.5f, frameBuffer.getWidth(), frameBuffer.getHeight(), 0, 1);
   return view;
+}
+
+Vec3 Render::View::rayAt(int x, int y) const {
+  return forward + right * (((x + 0.5f) * 2 / width - 1) * halfWidth) +
+         up * (((y + 0.5f) * 2 / height - 1) * halfHeight);
+}
+
+// Ghi mỗi đèn vào những ô màn hình mà quả cầu sáng của nó phủ lên
+void Render::assignLights(const View &view) {
+  const int width = frameBuffer.getWidth(), height = frameBuffer.getHeight();
+  const int columns = (width + TILE - 1) / TILE, rows = (height + TILE - 1) / TILE;
+  tileLights.resize(static_cast<size_t>(columns) * rows);
+  for (auto &lights : tileLights)
+    lights.clear();
+
+  for (const PointLight *light : scene.get_lights()) {
+    const Vec3 offset = light->getPosition() - view.position;
+    const float radius = light->getRadius(), ahead = Vec3::multi(offset, view.forward);
+    if (ahead + radius < view.zNear)
+      continue; // nằm hẳn sau lưng
+    // khoảng điểm ảnh mà quả cầu có thể phủ lên, theo một trục
+    const auto range = [&](float side, float half, int pixels, int &first, int &last) {
+      first = 0;
+      last = pixels - 1;
+      const float closest = ahead - radius;
+      if (closest <= view.zNear)
+        return; // camera ở trong hoặc sát quả cầu: coi như phủ hết
+      const float low = side - radius, high = side + radius;
+      const float from = low / (low < 0 ? closest : ahead + radius) / half;
+      const float to = high / (high > 0 ? closest : ahead + radius) / half;
+      first = (std::max)(first, static_cast<int>(std::floor((from + 1) / 2 * pixels)));
+      last = (std::min)(last, static_cast<int>(std::floor((to + 1) / 2 * pixels)));
+    };
+    int left, right, bottom, top;
+    range(Vec3::multi(offset, view.right), view.halfWidth, width, left, right);
+    range(Vec3::multi(offset, view.up), view.halfHeight, height, bottom, top);
+    if (left > right || bottom > top)
+      continue;
+    for (int row = bottom / TILE; row <= top / TILE; row++)
+      for (int column = left / TILE; column <= right / TILE; column++)
+        tileLights[static_cast<size_t>(row) * columns + column].push_back(light);
+  }
 }
 
 float Render::distanceAt(float depth, const View &view) {
@@ -134,7 +179,7 @@ void Render::drawModel(const Model &model, const Mat4 &viewProjection, const Vie
     face.direct = shader.direct(face.normal);
     face.color = triangle < mesh.triangleColors.size() ? mesh.triangleColors[triangle]
                                                        : model.color;
-    face.mesh = &mesh;
+    face.model = &model;
     face.firstIndex = static_cast<uint32_t>(k);
     face.firstNormal = firstNormal;
     face.texture = textureOf(mesh, triangle);
@@ -192,7 +237,7 @@ void Render::rasterizePolygon(const ClipPolygon &polygon, uint32_t face, const V
 
 const Texel &Render::texelAt(const Face &face, const Surface &surface, float distance,
                              float slant, const View &view) const {
-  const Vec2 *uv = &face.mesh->cornerUVs[face.firstIndex];
+  const Vec2 *uv = &face.model->mesh->cornerUVs[face.firstIndex];
   const float u = uv[0].x + (uv[1].x - uv[0].x) * surface.b + (uv[2].x - uv[0].x) * surface.c;
   const float v = uv[0].y + (uv[1].y - uv[0].y) * surface.b + (uv[2].y - uv[0].y) * surface.c;
   // Một điểm ảnh phủ lên bao nhiêu điểm của ảnh dán: xa hơn hay nghiêng hơn thì phủ nhiều hơn.
@@ -205,7 +250,8 @@ const Texel &Render::texelAt(const Face &face, const Surface &surface, float dis
 Pixel Render::shade(int x, int y, const Surface &surface, const View &view,
                     uint8_t &alpha) const {
   const Face &face = faces[surface.face];
-  const Mesh &mesh = *face.mesh;
+  const Model &model = *face.model;
+  const Mesh &mesh = *model.mesh;
   // giá trị tại điểm này, pha từ giá trị ở ba góc tam giác
   const auto blend = [&](const auto &v0, const auto &v1, const auto &v2) {
     return v0 + (v1 - v0) * surface.b + (v2 - v0) * surface.c;
@@ -213,9 +259,8 @@ Pixel Render::shade(int x, int y, const Surface &surface, const View &view,
 
   // đi ngược từ độ sâu ra vị trí thật trong thế giới
   const float distance = distanceAt(surface.depth, view);
-  const Vec3 ray = view.forward +
-                   view.right * (((x + 0.5f) * 2 / frameBuffer.getWidth() - 1) * view.halfWidth) +
-                   view.up * (((y + 0.5f) * 2 / frameBuffer.getHeight() - 1) * view.halfHeight);
+  const Vec3 ray = view.rayAt(x, y);
+  const Vec3 position = view.position + ray * distance;
 
   float open = 1;
   if (!mesh.cornerOcclusion.empty()) {
@@ -244,21 +289,62 @@ Pixel Render::shade(int x, int y, const Surface &surface, const View &view,
 
   float sun = 1;
   if (shadow && (direct.x > 0 || direct.y > 0 || direct.z > 0))
-    sun = shadow->lightAt(view.position + ray * distance, normal);
+    sun = shadow->lightAt(position, normal);
 
-  const Vec3 ambient = shader.ambient();
-  const auto total = [&](float direct, float ambient) {
-    return (std::min)(1.0f, (direct * sun + ambient) * open);
+  // Đốm loáng: chỗ mà mặt bóng phản chiếu đèn thẳng vào mắt (Blinn-Phong)
+  const auto shineFrom = [&](const Vec3 &toLight) {
+    const Vec3 half = (toLight - ray.normalize()).normalize();
+    const float facing = (std::max)(0.0f, Vec3::multi(normal, half));
+    return std::pow(facing, 8 + 120 * model.gloss) * model.gloss;
   };
-  const float r = total(direct.x, ambient.x);
-  const float g = total(direct.y, ambient.y);
-  const float b = total(direct.z, ambient.z);
-  const auto mix = [](uint8_t channel, float amount) {
-    return static_cast<uint8_t>(channel * amount + 0.5f);
+
+  Vec3 light = direct * sun;
+  Vec3 shine;
+  if (model.gloss > 0 && sun > 0 && (direct.x > 0 || direct.y > 0 || direct.z > 0)) {
+    const DistantLight &distant = shader.getDistantLight();
+    shine = distant.getRadiance(position) * (sun * shineFrom(distant.getDirection(position)));
+  }
+
+  const int columns = (frameBuffer.getWidth() + TILE - 1) / TILE;
+  for (const PointLight *lamp : tileLights[static_cast<size_t>(y / TILE) * columns + x / TILE]) {
+    const Vec3 radiance = lamp->getRadiance(position);
+    if (radiance.x <= 0 && radiance.y <= 0 && radiance.z <= 0)
+      continue; // ngoài tầm
+    const Vec3 toLamp = lamp->getDirection(position);
+    // cộng thêm một ít để mặt gần song song với tia sáng không bị tối đột ngột
+    const float facing = Vec3::multi(normal, toLamp) * 0.75f + 0.25f;
+    if (facing <= 0)
+      continue;
+    if (lightBlocker && lightBlocker(position + normal * 0.03f, lamp->getPosition()))
+      continue;
+    light = light + radiance * facing;
+    if (model.gloss > 0)
+      shine = shine + radiance * shineFrom(toLamp);
+  }
+
+  const Vec3 ambient = shader.ambient(normal);
+  const auto total = [&](float light, float ambient) {
+    return (std::min)(1.0f, (light + ambient) * open + model.glow);
   };
+  const float r = total(light.x, ambient.x);
+  const float g = total(light.y, ambient.y);
+  const float b = total(light.z, ambient.z);
+  const auto mix = [](uint8_t channel, float amount, float shine) {
+    return static_cast<uint8_t>((std::min)(255.0f, channel * amount + shine * 255 + 0.5f));
+  };
+  color = {mix(color.r, r, shine.x), mix(color.g, g, shine.y), mix(color.b, b, shine.z)};
+  float level = (r + g + b + shine.x + shine.y + shine.z) / 3.0f * 255.0f;
+
+  if (fogEnd > fogStart) {
+    const float length = distance * std::sqrt(Vec3::multi(ray, ray));
+    const float fog = std::clamp((length - fogStart) / (fogEnd - fogStart), 0.0f, 1.0f);
+    if (fog > 0) {
+      color = mixColor(color, sky.hazeAt(ray), fog);
+      level *= 1 - fog;
+    }
+  }
   // giữ tối thiểu 1 vì 0 nghĩa là điểm nền
-  const float level = (std::max)(1.0f, (r + g + b) / 3.0f * 255.0f);
-  return Pixel({mix(color.r, r), mix(color.g, g), mix(color.b, b)}, static_cast<uint8_t>(level));
+  return Pixel(color, static_cast<uint8_t>(std::clamp(level, 1.0f, 255.0f)));
 }
 
 // Lượt 4: kính và nước. Phải vẽ từ xa tới gần, vì tấm trước phủ màu lên tấm sau.

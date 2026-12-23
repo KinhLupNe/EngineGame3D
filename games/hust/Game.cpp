@@ -1,13 +1,15 @@
 #include "games/hust/Game.h"
 #include "engine/platform/AssetPath.h"
+#include "engine/render/DayCycle.h"
 #include "engine/voxel/BlockTextures.h"
+#include "engine/voxel/Raycast.h"
 #include "engine/voxel/WorldMesh.h"
 #include "games/hust/Cube.h"
 // khung hình 16:9, điểm ảnh vuông
 #define WIDTH 320
 #define HEIGHT 180
 
-Game::Game() { init(); }
+Game::Game(float hour) : hour(hour) { init(); }
 
 Game::~Game() = default;
 
@@ -19,13 +21,12 @@ void Game::init() {
   gameRender = GameRender(WIDTH, HEIGHT);
 
   Render &renderer = gameRender.getRenderer();
-  renderer.setBackground({124, 178, 232}); // trời
-  // nắng xiên từ bên phải, hơi vàng. Ánh sáng nền hơi xanh vì tới từ bầu trời.
-  renderer.getShader().getDistantLight().setDir(Vec3(0.6f, 0.62f, 0.5f).normalize());
-  renderer.getShader().getDistantLight().setColor(Vec3(1.0f, 0.94f, 0.82f));
-  renderer.getShader().getDistantLight().setIntensity(0.85f);
-  renderer.getShader().setAmbientLight(
-      AmbientLight(1.0f, Vec3(1, 1, 1), Vec3(0.34f, 0.38f, 0.46f)));
+  setTimeOfDay(renderer, hour);
+  renderer.setFog(30, 80);
+  // ánh đuốc không xuyên qua khối
+  renderer.setLightBlocker([this](const Vec3 &from, const Vec3 &to) {
+    return isBlocked(world, from, to);
+  });
 
   // khởi tạo camera, load vào game renderer, player
   cam = Camera(Vec3(8.5f, 10, 22), 0, -0.4f, 0.5f, 100.0f,
@@ -59,15 +60,45 @@ void Game::init() {
   for (float x : {1.5f, 15.5f}) {
     models.emplace_back(Vec3(x, 2.0f, 11.5f), pillarMesh).color = {255, 246, 228};
     models.emplace_back(Vec3(x, 3.8f, 11.5f), ballMesh).color = {64, 132, 214};
+    models.back().gloss = 0.7f; // quả cầu bóng loáng
   }
+
+  auto stick = std::make_shared<Mesh>(Mesh::createCylinder(0.07f, 0.8f, 8));
+  auto flame = std::make_shared<Mesh>(Mesh::createSphere(0.15f, 10));
+  for (const Vec3 &ground : {Vec3(4, 1, 8.5f), Vec3(9.5f, 1, 8.5f), Vec3(14, 1, 5.5f),
+                             Vec3(5, 1, 3.5f)})
+    addTorch(ground, stick, flame);
 
   for (auto &model : models) {
     gameRender.loadModelToGame(model);
   }
 }
 
+void Game::addTorch(const Vec3 &ground, std::shared_ptr<Mesh> stick,
+                    std::shared_ptr<Mesh> flame) {
+  models.emplace_back(ground + Vec3(0, 0.4f, 0), std::move(stick)).color = {110, 82, 48};
+  Model &fire = models.emplace_back(ground + Vec3(0, 0.9f, 0), std::move(flame));
+  fire.color = {255, 206, 96};
+  fire.glow = 1;
+  fire.scale = Vec3(1, 1.3f, 1);
+  torches.emplace_back(fire.position, 7.5f, Vec3(1.0f, 0.62f, 0.28f), 1.3f);
+  gameRender.getRenderer().getScene().addLight(&torches.back());
+}
+
 void Game::updateLogic(const Input &input) {
   player.update(input);
+
+  // một ngày trong game dài hai phút, giữ T cho trôi nhanh
+  hour += (input.isDown(Key::T) ? 10 : 1) * 24.0f / (120 * 60);
+  if (hour >= 24)
+    hour -= 24;
+  setTimeOfDay(gameRender.getRenderer(), hour);
+
+  // lửa bập bùng, mỗi ngọn một nhịp
+  time += 1.0f / 60;
+  for (size_t i = 0; i < torches.size(); i++)
+    torches[i].setIntensity(1.3f + 0.10f * std::sin(time * 9 + i * 2.1f) +
+                            0.06f * std::sin(time * 23 + i * 5.3f));
 
   static float a = 0;
   a += 0.02f;

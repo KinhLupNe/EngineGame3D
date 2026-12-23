@@ -6,9 +6,13 @@
 #define DISPLAY_H
 #include "engine/platform/Input.h"
 #include "engine/render/FrameBuffer.h"
+#include <atomic>
 #include <string>
 
 class Display {
+protected:
+  std::atomic<int> shownFrames = 0;
+
 public:
   virtual ~Display() = default;
 
@@ -16,6 +20,9 @@ public:
 
   // ghi mọi phím và chuyển động chuột từ lần gọi trước vào input
   virtual void poll(Input &input) = 0;
+
+  // số khung đã thật sự hiện ra từ lần hỏi trước
+  int takeShownFrames() { return shownFrames.exchange(0); }
 
   virtual void setTitle(const std::wstring &title) = 0;
 

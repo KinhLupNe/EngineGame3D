@@ -5,12 +5,14 @@
 #ifndef SCENE_H
 #define SCENE_H
 #include "engine/scene/Camera.h"
+#include "engine/render/PointLight.h"
 #include "engine/scene/Model.h"
 
 class Scene {
 private:
   Camera *camera = nullptr;
   std::vector<Model *> models;
+  std::vector<const PointLight *> lights;
 
 public:
   Scene() = default;
@@ -22,6 +24,13 @@ public:
   void removeModel(Model *m);
 
   void clearModels();
+
+  // cảnh chỉ giữ địa chỉ, đèn phải còn sống tới khi removeLight
+  void addLight(const PointLight *light);
+
+  void removeLight(const PointLight *light);
+
+  const std::vector<const PointLight *> &get_lights() const { return lights; }
 
   //-------------getter, setter-------------
   Camera *get_camera() const {

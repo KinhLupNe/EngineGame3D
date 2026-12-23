@@ -3,9 +3,11 @@
 #include "engine/platform/Input.h"
 #include "engine/platform/TerminalDisplay.h"
 #include "engine/platform/ImageFile.h"
+#include "engine/render/DayCycle.h"
 #include "engine/render/Rasterization.h"
 #include "engine/render/Render.h"
 #include "engine/voxel/BlockTextures.h"
+#include "engine/voxel/Raycast.h"
 #include "engine/voxel/WorldMesh.h"
 #include <algorithm>
 #include <cstdio>
@@ -412,6 +414,108 @@ static void testTerminal() {
   check("terminal: sáng nhất là ký tự @", ascii.find("@@") != std::string::npos);
 }
 
+static void testRaycast() {
+  World world(8, 8, 8);
+  world.setBlock(5, 2, 3, BlockType::STONE);
+  const auto hit = castRay(world, Vec3(0.5f, 2.5f, 3.5f), Vec3(1, 0, 0), 10, isOpaque);
+  check("tia trúng đúng khối, đúng mặt, đúng khoảng cách",
+        hit && hit->x == 5 && hit->y == 2 && hit->z == 3 && hit->nx == -1 && hit->ny == 0 &&
+            hit->nz == 0 && std::abs(hit->distance - 4.5f) < 0.001f);
+  check("tia quá ngắn hoặc sai hướng thì không trúng",
+        !castRay(world, Vec3(0.5f, 2.5f, 3.5f), Vec3(1, 0, 0), 4, isOpaque) &&
+            !castRay(world, Vec3(0.5f, 2.5f, 3.5f), Vec3(0, 1, 0), 50, isOpaque));
+
+  // so với cách dò từng bước thật nhỏ, ở nhiều hướng bất kỳ
+  bool same = true;
+  for (int i = 0; i < 300; i++) {
+    const Vec3 origin(1.3f, 2.2f, 1.7f);
+    const Vec3 direction = Vec3(1 + i % 7 * 0.4f, i % 11 * 0.1f - 0.5f, i % 13 * 0.2f).normalize();
+    bool stepped = false;
+    for (float d = 0; d < 9 && !stepped; d += 0.002f) {
+      const Vec3 p = origin + direction * d;
+      stepped = p.x >= 0 && p.y >= 0 && p.z >= 0 &&
+                world.getDataBlock(int(p.x), int(p.y), int(p.z)) != BlockType::AIR;
+    }
+    same = same && stepped == castRay(world, origin, direction, 9, isOpaque).has_value();
+  }
+  check("tia theo 300 hướng khớp với cách dò từng chút một", same);
+}
+
+static void testLamps() {
+  World world(9, 3, 9);
+  for (int x = 0; x < 9; x++)
+    for (int z = 0; z < 9; z++)
+      world.setBlock(x, 0, z, BlockType::STONE);
+  for (int z = 0; z < 9; z++)
+    world.setBlock(6, 1, z, BlockType::STONE); // bức tường chắn ngang
+  Model ground(Vec3(0, 0, 0), std::make_shared<Mesh>(buildWorldMesh(world)));
+  Camera above(Vec3(4.5f, 12, 4.6f), 0, -1.5f, 0.5f, 100, 1, 3.14159f / 3);
+  Render render(SIZE * 2, SIZE * 2);
+  render.disableShadows();
+  render.getShader().setAmbientLight(AmbientLight(1, Vec3(1, 1, 1), Vec3(0.02f, 0.02f, 0.02f)));
+  render.getShader().getDistantLight().setIntensity(0);
+  render.getScene().set_camera(&above);
+  render.getScene().addModel(&ground);
+  const PointLight lamp(Vec3(4.5f, 1.5f, 4.5f), 5, Vec3(1, 1, 1));
+  render.getScene().addLight(&lamp);
+  render.setLightBlocker([&](const Vec3 &a, const Vec3 &b) { return isBlocked(world, a, b); });
+  render.drawFrame();
+  const auto lightAt = [&](float x) { return int(seenAt(render, above, Vec3(x, 1, 4.5f)).light); };
+  check("đuốc: gần sáng, xa tối dần",
+        lightAt(4) > lightAt(2.5f) && lightAt(2.5f) > lightAt(1) && lightAt(1) > 5);
+  check("đuốc: ánh sáng không xuyên tường", lightAt(7.5f) <= 6 && lightAt(5.5f) > 60);
+  render.getScene().removeLight(&lamp);
+  render.drawFrame();
+  check("đuốc: tắt đi thì tối lại", lightAt(4) <= 6);
+
+  Model ball(Vec3(0, 0, 0), std::make_shared<Mesh>(Mesh::createSphere(1)));
+  ball.color = {100, 0, 0};
+  const Image dull = draw({&ball});
+  ball.gloss = 0.8f;
+  const Image shiny = draw({&ball});
+  int highlights = 0;
+  for (size_t i = 0; i < dull.size(); i++)
+    highlights += shiny[i].g > 100 && dull[i].g == 0;
+  check("mặt bóng có một đốm loáng nhỏ", highlights > 3 && highlights < 200);
+
+  ball.gloss = 0;
+  render = Render(SIZE, SIZE);
+  render.getScene().set_camera(&camera);
+  render.getScene().addModel(&ball);
+  render.setBackground({10, 200, 30});
+  render.setFog(1, 3);
+  render.drawFrame();
+  const bool faded = center(render.getFrameBuffer().getPixels()).color() == Color{10, 200, 30};
+  render.setFog(50, 60);
+  render.drawFrame();
+  check("sương mù: vật ở xa tan vào màu trời, vật gần thì không",
+        faded && center(render.getFrameBuffer().getPixels()).g == 0);
+}
+
+static void testDay() {
+  Render render(SIZE, SIZE);
+  const auto brightness = [&](float hour) {
+    setTimeOfDay(render, hour);
+    const Vec3 light = render.getShader().getDistantLight().getRadiance(Vec3());
+    return light.x + light.y + light.z;
+  };
+  check("trưa sáng hơn chiều, chiều sáng hơn đêm",
+        brightness(12) > brightness(17.5f) && brightness(17.5f) > brightness(0));
+
+  float jump = 0, turn = 0;
+  Vec3 before = (brightness(0), render.getShader().getDistantLight().getDir());
+  for (int minute = 1; minute <= 24 * 60; minute++) {
+    const float last = brightness((minute - 1) / 60.0f), now = brightness(minute / 60.0f);
+    jump = (std::max)(jump, std::abs(now - last));
+    const Vec3 direction = render.getShader().getDistantLight().getDir();
+    const Vec3 change = direction - before;
+    // hướng đèn được phép nhảy, nhưng chỉ khi đèn gần như tắt
+    turn = (std::max)(turn, std::sqrt(Vec3::multi(change, change)) * (std::min)(last, now));
+    before = direction;
+  }
+  check("cả ngày đêm chuyển dần, không giật", jump < 0.03f && turn < 0.06f);
+}
+
 static void testInput() {
   Input input;
   input.setKey(Key::W, true);
@@ -454,6 +558,9 @@ int main() {
   testSharedEdge();
   testTerminal();
   testInput();
+  testRaycast();
+  testLamps();
+  testDay();
   std::printf(failures ? "\n%d bài hỏng\n" : "\nTất cả đều đạt\n", failures);
   return failures != 0;
 }

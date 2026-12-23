@@ -22,7 +22,7 @@ public:
   Vec3 direct(const Vec3 &normal) const;
 
   // ánh sáng nền, tới từ mọi hướng nên bóng đổ không che được
-  Vec3 ambient() const;
+  Vec3 ambient(const Vec3 &normal) const;
 
   //------getter, setter-----------------------------
   AmbientLight &getAmbientLight() { return ambientLight; }

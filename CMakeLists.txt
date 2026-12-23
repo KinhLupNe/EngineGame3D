@@ -29,12 +29,14 @@ add_library(engine STATIC
         engine/platform/WindowDisplay.cpp
         engine/render/AmbientLight.cpp
         engine/render/Culling.cpp
+        engine/render/DayCycle.cpp
         engine/render/DistantLight.cpp
         engine/render/FragmentShader.cpp
         engine/render/FrameBuffer.cpp
         engine/render/Pipeline.cpp
         engine/render/Render.cpp
         engine/render/ShadowMap.cpp
+        engine/render/Sky.cpp
         engine/render/Texture.cpp
         engine/scene/Camera.cpp
         engine/scene/Mesh.cpp

@@ -16,12 +16,18 @@ private:
   Player player;
   // deque: thêm model mới không làm đổi địa chỉ các model cũ mà scene đang giữ
   std::deque<Model> models;
+  std::deque<PointLight> torches;
+  float hour;     // giờ trong game, từ 0 tới 24
+  float time = 0; // giây, dùng cho lửa bập bùng
+
+  void addTorch(const Vec3 &ground, std::shared_ptr<Mesh> stick, std::shared_ptr<Mesh> flame);
 
   // khởi tạo thông số ban đầu của game và enigne
   void init();
 
 public:
-  Game();
+  // hour: bắt đầu lúc mấy giờ
+  explicit Game(float hour = 9);
 
   ~Game();
 
