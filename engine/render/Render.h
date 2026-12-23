@@ -21,9 +21,11 @@ private:
     Vec3 normal;
     Vec3 direct; // nắng rơi lên mặt phẳng, chưa tính bóng đổ
     Color color;
-    float open[3];   // độ thoáng ở ba góc
-    bool smooth;     // mặt cong: dùng pháp tuyến ở ba góc thay cho normal và direct
-    Vec3 corners[3]; // pháp tuyến ở ba góc
+    const Mesh *mesh;
+    uint32_t firstIndex;   // ba góc nằm ở đâu trong mesh->indices
+    uint32_t firstNormal;  // pháp tuyến của lưới này bắt đầu ở đâu trong normals
+    const Texture *texture; // nullptr là màu trơn
+    float texelsPerUnit;    // một đơn vị trong thế giới trải trên bao nhiêu điểm của ảnh
   };
 
   // thứ nằm gần camera nhất tại một điểm ảnh
@@ -31,6 +33,22 @@ private:
     float depth;
     uint32_t face; // số thứ tự trong faces
     float b, c;    // vị trí trong tam giác, xem ClipVertex
+  };
+
+  // tam giác trong suốt để dành, vẽ sau cùng từ xa tới gần
+  struct Translucent {
+    float distance;
+    uint32_t face;
+    ClipPolygon polygon;
+  };
+
+  // camera đã tính sẵn, để từ một điểm ảnh lần ngược ra vị trí trong thế giới
+  struct View {
+    Vec3 position, forward, right, up;
+    float halfWidth, halfHeight;
+    float zNear, zFar;
+    float pixelSize; // một điểm ảnh rộng bao nhiêu ở khoảng cách 1
+    Mat4 viewport;
   };
 
   Scene scene;
@@ -44,15 +62,32 @@ private:
   std::vector<Face> faces;
   std::vector<Vec4> clipPositions;
   std::vector<Vec3> normals;
+  std::vector<Translucent> translucents;
   std::vector<ScreenPoint> shadowPoints;
 
   void drawShadows();
 
-  void drawSurfaces();
+  void drawSurfaces(const View &view);
 
-  void drawModel(const Model &model, const Mat4 &viewProjection, const Mat4 &viewport);
+  void drawModel(const Model &model, const Mat4 &viewProjection, const View &view);
 
-  void light();
+  void drawTranslucents(const View &view);
+
+  View makeView() const;
+
+  // gọi draw(x, y, surface) cho mọi điểm của đa giác
+  template <typename Draw>
+  void rasterizePolygon(const ClipPolygon &polygon, uint32_t face, const View &view, Draw draw);
+
+  // khoảng cách tính theo hướng nhìn thẳng
+  static float distanceAt(float depth, const View &view);
+
+  // màu của ảnh dán tại điểm này, slant là độ nghiêng của mặt: 1 là nhìn thẳng, 0 là nhìn ngang
+  const Texel &texelAt(const Face &face, const Surface &surface, float distance, float slant,
+                       const View &view) const;
+
+  // màu sau khi chiếu sáng, alpha cho biết đục tới đâu
+  Pixel shade(int x, int y, const Surface &surface, const View &view, uint8_t &alpha) const;
 
 public:
   Render() = default;

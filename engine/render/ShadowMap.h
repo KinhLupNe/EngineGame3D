@@ -7,6 +7,7 @@
 #ifndef SHADOW_MAP_H
 #define SHADOW_MAP_H
 #include "engine/math/Math.h"
+#include "engine/render/Texture.h"
 #include "engine/scene/Vertex.h"
 #include <vector>
 
@@ -32,6 +33,10 @@ public:
 
   // thêm một tam giác chắn nắng, các đỉnh đã qua project()
   void addTriangle(const ScreenPoint &a, const ScreenPoint &b, const ScreenPoint &c);
+
+  // như trên nhưng nắng lọt qua chỗ thủng trên ảnh
+  void addTriangle(const ScreenPoint &a, const ScreenPoint &b, const ScreenPoint &c,
+                   const Texture &texture, const Vec2 *uv);
 
   // phần nắng tới được điểm này: 0 là trong bóng, 1 là ngoài nắng
   float lightAt(const Vec3 &world, const Vec3 &normal) const;

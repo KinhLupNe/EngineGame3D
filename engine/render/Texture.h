@@ -1,0 +1,43 @@
+/**
+ * @file Texture.h
+ * @brief Ảnh vuông dán lên mặt, lấy màu kiểu sắc cạnh để ra chất pixel
+ */
+#ifndef TEXTURE_H
+#define TEXTURE_H
+#include "engine/render/Color.h"
+#include <vector>
+
+struct Texel {
+  Color color;
+  uint8_t alpha = 255; // 0 là trong suốt hoàn toàn
+};
+
+class Texture {
+public:
+  enum class Kind {
+    SOLID,      // kín hết
+    CUTOUT,     // chỗ có chỗ thủng, như lá cây
+    TRANSLUCENT // nhìn xuyên qua được, như kính
+  };
+
+private:
+  // Ảnh gốc rồi tới các bản thu nhỏ một nửa dần. Mặt ở xa dùng bản nhỏ,
+  // không thì mỗi điểm ảnh vớ đại một chấm trên ảnh gốc, nhìn lấp lánh như cát.
+  std::vector<std::vector<Texel>> levels;
+  int size = 0;
+  Kind kind = Kind::SOLID;
+
+public:
+  // texels: size x size điểm, dòng đầu là dòng trên cùng của ảnh. size phải là lũy thừa của 2.
+  Texture(int size, std::vector<Texel> texels);
+
+  // u sang phải, v lên trên, từ 0 tới 1 là hết một ảnh, quá nữa thì lặp lại
+  const Texel &sample(float u, float v, int level = 0) const;
+
+  int getSize() const { return size; }
+
+  int getLevelCount() const { return static_cast<int>(levels.size()); }
+
+  Kind getKind() const { return kind; }
+};
+#endif

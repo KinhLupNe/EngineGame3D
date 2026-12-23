@@ -81,9 +81,10 @@ https://github.com/user-attachments/assets/3aa335b5-0aa1-4bc7-b1d4-7adcd95303ec
 4. **Lắp ráp primitive** – chuyển bộ chỉ số thành các tam giác.
 5. **NDC → Viewport** – ánh xạ toạ độ lên khung hình.
 6. **Rasterization** – tô tam giác bằng số nguyên, các mặt khít nhau không hở.
-7. **Bóng đổ** – vẽ cảnh thêm một lần từ phía mặt trời để biết chỗ nào bị che nắng.
-8. **Chiếu sáng** – chỉ tính cho điểm ảnh nhìn thấy được: nắng, ánh sáng nền, bóng đổ, góc khuất giữa các khối.
-9. **Hiện hình** – cửa sổ và terminal cùng đọc một `FrameBuffer`.
+7. **Texture mapping** – dán ảnh lên mặt, đúng phối cảnh, có bản thu nhỏ (mipmap) cho mặt ở xa, có lá đục lỗ và kính trong.
+8. **Bóng đổ** – vẽ cảnh thêm một lần từ phía mặt trời để biết chỗ nào bị che nắng.
+9. **Chiếu sáng** – chỉ tính cho điểm ảnh nhìn thấy được: nắng, ánh sáng nền, bóng đổ, góc khuất giữa các khối.
+10. **Hiện hình** – cửa sổ và terminal cùng đọc một `FrameBuffer`.
 
 ## Cấu trúc thư mục
 
@@ -133,6 +134,10 @@ Game tự mở một terminal riêng chữ nhỏ để đủ chỗ cho cả 320 
 | `Esc` | thả chuột (bấm chuột vào game để giữ lại), bấm lần nữa để thoát |
 
 Có rất nhiều game mà tôi sẽ phát triển dựa vào engine này, bạn vào thư mục game, chỉ cần gọi ra là trải nghiệm game đó
+
+### Thay ảnh cho khối
+
+Ảnh khối được vẽ sẵn bằng công thức. Muốn dùng ảnh của mình thì bỏ file PNG vuông (16x16, 32x32...) vào `games\hust\assets\textures` rồi build lại: `stone.png`, `dirt.png`, `grass_top.png`, `grass_side.png`, `brick.png`, `wood_side.png`, `wood_top.png`, `leaves.png`, `glass.png`. Thiếu file nào thì file đó dùng ảnh vẽ sẵn.
 
 ## Giấy phép
 

@@ -35,6 +35,17 @@ void ShadowMap::addTriangle(const ScreenPoint &a, const ScreenPoint &b, const Sc
   });
 }
 
+void ShadowMap::addTriangle(const ScreenPoint &a, const ScreenPoint &b, const ScreenPoint &c,
+                            const Texture &texture, const Vec2 *uv) {
+  rasterizeTriangle(a, b, c, size, size, [&](int x, int y, float z, float wb, float wc) {
+    float &depth = depths[static_cast<size_t>(y) * size + x];
+    const float u = uv[0].x + wb * (uv[1].x - uv[0].x) + wc * (uv[2].x - uv[0].x);
+    const float v = uv[0].y + wb * (uv[1].y - uv[0].y) + wc * (uv[2].y - uv[0].y);
+    if (z < depth && texture.sample(u, v).alpha >= 128)
+      depth = z;
+  });
+}
+
 float ShadowMap::lightAt(const Vec3 &world, const Vec3 &normal) const {
   // nhích ra khỏi mặt một chút, không thì mặt tự đổ bóng lốm đốm lên chính nó
   const ScreenPoint p = project(world + normal * (texel * 1.5f));

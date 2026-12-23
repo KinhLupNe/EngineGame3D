@@ -58,10 +58,18 @@ Mesh Mesh::createSphere(float radius, int segments) {
     for (int i = 0; i < segments; i++) {
       const uint32_t a = at(ring, i), b = at(ring, i + 1);
       const uint32_t c = at(ring + 1, i + 1), d = at(ring + 1, i);
-      if (ring < rings - 1) // sát cực trên, hai đỉnh c và d trùng nhau
+      // ảnh quấn quanh như bản đồ thế giới, u giảm dần để chữ không bị ngược
+      const float left = 1 - static_cast<float>(i) / segments;
+      const float right = 1 - static_cast<float>(i + 1) / segments;
+      const float low = static_cast<float>(ring) / rings, high = static_cast<float>(ring + 1) / rings;
+      if (ring < rings - 1) { // sát cực trên, hai đỉnh c và d trùng nhau
         m.indices.insert(m.indices.end(), {a, d, c});
-      if (ring > 0) // sát cực dưới, hai đỉnh a và b trùng nhau
+        m.cornerUVs.insert(m.cornerUVs.end(), {{left, low}, {left, high}, {right, high}});
+      }
+      if (ring > 0) { // sát cực dưới, hai đỉnh a và b trùng nhau
         m.indices.insert(m.indices.end(), {a, c, b});
+        m.cornerUVs.insert(m.cornerUVs.end(), {{left, low}, {right, high}, {right, low}});
+      }
     }
   return m;
 }
@@ -85,6 +93,17 @@ Mesh Mesh::createCylinder(float radius, float height, int segments) {
   m.vertices.emplace_back(Vec3(0, height / 2, 0), Vec3(0, 1, 0));
   for (int i = 0; i < segments; i++) {
     const uint32_t a = 4 * i, b = 4 * ((i + 1) % segments);
+    const float left = 1 - static_cast<float>(i) / segments;
+    const float right = 1 - static_cast<float>(i + 1) / segments;
+    // nắp: cắt một hình tròn ở giữa ảnh
+    const auto onCap = [&](uint32_t vertex) {
+      const Vec3 &p = m.vertices[vertex].positon;
+      return Vec2(0.5f + p.x / radius / 2, 0.5f - p.z / radius / 2);
+    };
+    m.cornerUVs.insert(m.cornerUVs.end(), {{left, 0}, {left, 1}, {right, 1},
+                                           {left, 0}, {right, 1}, {right, 0},
+                                           onCap(bottom), onCap(a + 2), onCap(b + 2),
+                                           onCap(bottom + 1), onCap(b + 3), onCap(a + 3)});
     m.indices.insert(m.indices.end(), {a, a + 1, b + 1, a, b + 1, b});         // thân
     m.indices.insert(m.indices.end(), {bottom, a + 2, b + 2});                 // nắp dưới
     m.indices.insert(m.indices.end(), {bottom + 1, b + 3, a + 3});             // nắp trên

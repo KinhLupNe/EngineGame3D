@@ -2,11 +2,14 @@
 #include "engine/platform/FixedStep.h"
 #include "engine/platform/Input.h"
 #include "engine/platform/TerminalDisplay.h"
+#include "engine/platform/ImageFile.h"
 #include "engine/render/Rasterization.h"
 #include "engine/render/Render.h"
+#include "engine/voxel/BlockTextures.h"
 #include "engine/voxel/WorldMesh.h"
 #include <algorithm>
 #include <cstdio>
+#include <fstream>
 #include <memory>
 
 static int failures = 0;
@@ -151,6 +154,125 @@ static void testCurves() {
   };
   const int smooth = biggestStep(true), flat = biggestStep(false);
   check("mặt cong sáng tối chuyển mượt", smooth * 2 < flat);
+}
+
+static const Texel RED{{255, 0, 0}}, GREEN{{0, 255, 0}}, BLUE{{0, 0, 255}}, WHITE{{255, 255, 255}};
+
+static std::shared_ptr<const std::vector<Texture>> oneTexture(int size, std::vector<Texel> texels) {
+  return std::make_shared<std::vector<Texture>>(1, Texture(size, std::move(texels)));
+}
+
+// tấm vuông cạnh 2 đứng trước camera, ảnh phủ kín một lần
+static std::shared_ptr<Mesh> board(std::shared_ptr<const std::vector<Texture>> textures) {
+  auto mesh = std::make_shared<Mesh>();
+  mesh->addQuad(Vec3(0, 0, 0), Vec3(0, 0, 1), Color());
+  for (Vertex &v : mesh->vertices)
+    v.positon = v.positon * 2 - Vec3(1, 1, 0);
+  mesh->textures = std::move(textures);
+  return mesh;
+}
+
+// chiếu một điểm trong thế giới lên khung hình
+static Pixel seenAt(const Render &render, const Camera &view, const Vec3 &p) {
+  const Vec4 clip = view.getProjectionMatrix() * view.getViewMatrix() * Vec4(p.x, p.y, p.z, 1);
+  const FrameBuffer &frame = render.getFrameBuffer();
+  return frame.at(static_cast<int>((clip.x / clip.w + 1) / 2 * frame.getWidth()),
+                  static_cast<int>((clip.y / clip.w + 1) / 2 * frame.getHeight()));
+}
+
+static void testTexture() {
+  const Texture t(2, {RED, GREEN, BLUE, WHITE}); // dòng trên: đỏ, xanh lá
+  check("lấy đúng điểm trên ảnh, quá mép thì lặp lại",
+        t.sample(0.25f, 0.75f).color == RED.color && t.sample(0.75f, 0.25f).color == WHITE.color &&
+            t.sample(-0.75f, 1.75f).color == RED.color);
+  check("bản thu nhỏ là trung bình của ảnh gốc",
+        t.getLevelCount() == 2 && t.sample(0, 0, 1).color == Color{128, 128, 128});
+
+  Render render(SIZE, SIZE);
+  render.disableShadows();
+  render.getShader().setAmbientLight(AmbientLight(1, Vec3(1, 1, 1), Vec3(1, 1, 1)));
+  render.getScene().set_camera(&camera);
+  Model sign(Vec3(0, 0, 0), board(oneTexture(2, {RED, GREEN, BLUE, WHITE})));
+  render.getScene().addModel(&sign);
+  render.drawFrame();
+  check("ảnh dán đứng thẳng, không lộn ngược hay soi gương",
+        seenAt(render, camera, Vec3(-0.5f, 0.5f, 0)).color() == RED.color &&
+            seenAt(render, camera, Vec3(0.5f, 0.5f, 0)).color() == GREEN.color &&
+            seenAt(render, camera, Vec3(-0.5f, -0.5f, 0)).color() == BLUE.color);
+
+  // nghiêng tấm gần nằm ngang: ranh giới giữa hai nửa ảnh vẫn phải nằm đúng giữa tấm
+  sign.rotation = Vec3(-1.2f, 0, 0);
+  render.drawFrame();
+  const Mat4 world = sign.getWorldMatrix();
+  bool straight = true;
+  for (float y : {-0.8f, -0.4f, -0.15f, 0.15f, 0.4f, 0.8f}) {
+    const Vec4 p = world * Vec4(-0.5f, y, 0, 1);
+    straight = straight && seenAt(render, camera, Vec3(p.x, p.y, p.z)).color() ==
+                               (y > 0 ? RED : BLUE).color;
+  }
+  check("mặt nghiêng thì ảnh không bị méo", straight);
+
+  const auto blocks = makeBlockTextures();
+  bool upright = true;
+  for (int side = 0; side < 4; side++) {
+    World one(1, 1, 1);
+    one.setBlock(0, 0, 0, BlockType::GRASS);
+    Model block(Vec3(-0.5f, -0.5f, -0.5f), std::make_shared<Mesh>(buildWorldMesh(one, blocks)));
+    const Vec3 eyes[4] = {{0, 0, 2}, {2, 0, 0}, {0, 0, -2}, {-2, 0, 0}};
+    Camera around(eyes[side], side * 3.14159265f / 2, 0, 0.1f, 100, 1, 3.14159f / 3);
+    Render close(SIZE, SIZE);
+    close.disableShadows();
+    close.getShader().setAmbientLight(AmbientLight(1, Vec3(1, 1, 1), Vec3(1, 1, 1)));
+    close.getScene().set_camera(&around);
+    close.getScene().addModel(&block);
+    close.drawFrame();
+    const Vec3 face = eyes[side] * 0.25f;
+    const Pixel high = seenAt(close, around, face + Vec3(0, 0.46f, 0));
+    const Pixel low = seenAt(close, around, face - Vec3(0, 0.3f, 0));
+    upright = upright && high.g > high.r && low.r > low.g;
+  }
+  check("khối cỏ: cả bốn mặt bên đều có cỏ ở trên, đất ở dưới", upright);
+}
+
+static void testSeeThrough() {
+  const Texel hole{{0, 0, 0}, 0}, pane{{0, 0, 255}, 128};
+  Render render(SIZE, SIZE);
+  render.disableShadows();
+  render.getShader().setAmbientLight(AmbientLight(1, Vec3(1, 1, 1), Vec3(1, 1, 1)));
+  render.getScene().set_camera(&camera);
+  Model back(Vec3(0, 0, -1), board(oneTexture(1, {RED})));
+  Model leaf(Vec3(0, 0, 0), board(oneTexture(2, {GREEN, hole, hole, GREEN})));
+  render.getScene().addModel(&back);
+  render.getScene().addModel(&leaf);
+  render.drawFrame();
+  check("lá đục lỗ: qua lỗ thấy vật phía sau",
+        seenAt(render, camera, Vec3(-0.4f, 0.4f, 0)).color() == GREEN.color &&
+            seenAt(render, camera, Vec3(0.4f, 0.4f, 0)).color() == RED.color);
+
+  // hai tấm kính khác màu, thêm vào cảnh theo thứ tự ngược vẫn phải pha đúng
+  Model nearPane(Vec3(0, 0, 0.5f), board(oneTexture(1, {pane})));
+  Model farPane(Vec3(0, 0, 0), board(oneTexture(1, {Texel{{0, 255, 0}, 128}})));
+  render.getScene().removeModel(&leaf);
+  render.getScene().addModel(&nearPane);
+  render.getScene().addModel(&farPane);
+  render.drawFrame();
+  const Pixel mixed = seenAt(render, camera, Vec3(0.1f, 0.1f, 0));
+  check("kính pha màu theo đúng thứ tự xa gần", mixed.b > mixed.g && mixed.g > mixed.r && mixed.r > 40);
+}
+
+static void testImageFile() {
+  // tự ghi một file BMP 2 x 2 rồi đọc lại
+  const auto path = std::filesystem::temp_directory_path() / "enginegame3d_test.bmp";
+  unsigned char bmp[54 + 16] = {'B', 'M', 70, 0, 0, 0, 0, 0, 0, 0, 54, 0, 0, 0, 40, 0, 0, 0, 2};
+  bmp[22] = 2, bmp[26] = 1, bmp[28] = 24, bmp[34] = 16;
+  const unsigned char rows[16] = {255, 0, 0, 255, 255, 255, 0, 0, 0, 0, 255, 0, 255, 0, 0, 0};
+  std::copy(rows, rows + 16, bmp + 54); // dòng dưới: xanh dương, trắng. Dòng trên: đỏ, xanh lá
+  std::ofstream(path, std::ios::binary).write(reinterpret_cast<char *>(bmp), sizeof(bmp));
+  const Texture t = loadTexture(path);
+  std::filesystem::remove(path);
+  check("đọc ảnh từ file đúng màu, đúng chiều",
+        t.getSize() == 2 && t.sample(0, 0.9f).color == RED.color &&
+            t.sample(0.9f, 0.9f).color == GREEN.color && t.sample(0, 0).color == BLUE.color);
 }
 
 static void testShadow() {
@@ -322,6 +444,9 @@ int main() {
   testLighting();
   testOcclusion();
   testShadow();
+  testTexture();
+  testSeeThrough();
+  testImageFile();
   testCurves();
   testFixedStep();
   testColor();

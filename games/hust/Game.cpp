@@ -1,5 +1,6 @@
 #include "games/hust/Game.h"
 #include "engine/platform/AssetPath.h"
+#include "engine/voxel/BlockTextures.h"
 #include "engine/voxel/WorldMesh.h"
 #include "games/hust/Cube.h"
 // khung hình 16:9, điểm ảnh vuông
@@ -33,10 +34,12 @@ void Game::init() {
   player.init(&cam);
 
   // khổi tạo world , load vào game render
-  world = World(17, 7, 13);
+  world = World(17, 10, 13);
   // world.init();
   world.loadWorldFromFile(assetPath("worldMap.txt"));
-  auto worldMesh = std::make_shared<Mesh>(buildWorldMesh(world));
+  // muốn thay ảnh khối thì bỏ file vào assets/textures, xem tên trong BlockTextures.h
+  const auto blockImages = makeBlockTextures(assetPath("textures"));
+  auto worldMesh = std::make_shared<Mesh>(buildWorldMesh(world, blockImages));
 
   // sinh model từ mesh của world
   models.emplace_back(Vec3(0, 0, 0), worldMesh);
@@ -50,9 +53,11 @@ void Game::init() {
 
   // hai cột trụ đội quả cầu ở hai góc trước
   auto pillarMesh = std::make_shared<Mesh>(Mesh::createCylinder(0.5f, 2.0f));
+  pillarMesh->textures = blockImages; // ảnh số 0 là đá
+  pillarMesh->repeatTexture(3, 2);
   auto ballMesh = std::make_shared<Mesh>(Mesh::createSphere(0.9f));
   for (float x : {1.5f, 15.5f}) {
-    models.emplace_back(Vec3(x, 2.0f, 11.5f), pillarMesh).color = {176, 170, 158};
+    models.emplace_back(Vec3(x, 2.0f, 11.5f), pillarMesh).color = {255, 246, 228};
     models.emplace_back(Vec3(x, 3.8f, 11.5f), ballMesh).color = {64, 132, 214};
   }
 

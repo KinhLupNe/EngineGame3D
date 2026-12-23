@@ -1,0 +1,9 @@
+#ifndef IMAGE_FILE_H
+#define IMAGE_FILE_H
+#include "engine/render/Texture.h"
+#include <filesystem>
+
+// Đọc ảnh PNG, BMP, JPG... bằng bộ đọc ảnh có sẵn của Windows.
+// Ảnh phải vuông, cạnh là 16, 32, 64... Lỗi thì ném std::runtime_error.
+Texture loadTexture(const std::filesystem::path &path);
+#endif
