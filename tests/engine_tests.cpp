@@ -491,6 +491,13 @@ static void testTerminal() {
     bright.set(i % 2, i / 2, Pixel({255, 255, 255}, 255));
   const std::string ascii = TerminalEncoder().encode(bright, 2, 1, TerminalMode::ASCII);
   check("terminal: sáng nhất là ký tự @", ascii.find("@@") != std::string::npos);
+
+  bright.clear({120, 180, 230});
+  const std::string day = TerminalEncoder().encode(bright, 2, 1, TerminalMode::ASCII);
+  check("terminal: trời ngày hiện bằng ký tự, đúng màu", day.find("38;2;120;180;230mMM") != std::string::npos);
+  bright.clear({8, 10, 24});
+  const std::string night = TerminalEncoder().encode(bright, 2, 1, TerminalMode::ASCII);
+  check("terminal: trời đêm để trống", night.find("38;2") == std::string::npos);
 }
 
 static void testRaycast() {

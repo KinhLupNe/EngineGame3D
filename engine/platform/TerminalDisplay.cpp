@@ -10,6 +10,7 @@
 // ---------------------------- TerminalEncoder ----------------------------
 
 static const std::string RAMP = ".,:;+*omM@";
+static const int DARK_SKY = 48; // trời tối hơn mức này thì không vẽ ký tự
 
 // màu gốc của điểm trước khi bị tối đi, vì ký tự đã thể hiện độ sáng rồi
 static Color fullBright(const Pixel &pixel) {
@@ -41,6 +42,13 @@ TerminalEncoder::Cell TerminalEncoder::cellAt(const FrameBuffer &frame, int colu
     if (pixel.light > 0) {
       cell.glyph = RAMP[pixel.light * RAMP.size() / 256];
       cell.front = fullBright(pixel);
+    } else {
+      // Bầu trời: giữ nguyên màu thật, trời đêm thì để trống cho sao nổi lên
+      const int level = std::max({pixel.r, pixel.g, pixel.b});
+      if (level >= DARK_SKY) {
+        cell.glyph = RAMP[level * RAMP.size() / 256];
+        cell.front = pixel.color();
+      }
     }
   } else {
     cell.back = sample(1, 2).color();
