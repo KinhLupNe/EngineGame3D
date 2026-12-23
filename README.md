@@ -14,6 +14,12 @@ Lời nhắn : Dự án code chay lớn nhất mà tôi từng code, từ lượ
 
 ![Ban đêm có đuốc](./assets/demo-dem.png)
 
+![Đèn đường và đèn pin, đèn nào cũng đổ bóng](./assets/demo-den.png)
+
+Ánh sáng hắt giữa các vật, trái là tắt, phải là bật:
+
+![Ánh sáng hắt](./assets/demo-hat-sang.png)
+
 ![Vật lý: bắn văng một thùng khỏi kim tự tháp](./assets/demo-vat-ly.png)
 
 ![Mặt cong và bóng đổ](./assets/demo-mat-cong.png)
@@ -87,7 +93,7 @@ https://github.com/user-attachments/assets/3aa335b5-0aa1-4bc7-b1d4-7adcd95303ec
 6. **Rasterization** – tô tam giác bằng số nguyên, các mặt khít nhau không hở.
 7. **Texture mapping** – dán ảnh lên mặt, đúng phối cảnh, có bản thu nhỏ (mipmap) cho mặt ở xa, có lá đục lỗ và kính trong.
 8. **Bóng đổ** – vẽ cảnh thêm một lần từ phía mặt trời để biết chỗ nào bị che nắng.
-9. **Chiếu sáng** – chỉ tính cho điểm ảnh nhìn thấy được: nắng hoặc trăng theo giờ trong ngày, đuốc (không xuyên tường), ánh sáng nền, bóng đổ, góc khuất, đốm loáng, sương mù.
+9. **Chiếu sáng** – chỉ tính cho điểm ảnh nhìn thấy được: nắng hoặc trăng theo giờ trong ngày, đuốc và đèn nón có bóng đổ, ánh sáng hắt giữa các vật, ánh sáng nền, bóng đổ, góc khuất, đốm loáng, sương mù.
 10. **Hiện hình** – cửa sổ và terminal cùng đọc một `FrameBuffer`.
 
 ## Cấu trúc thư mục
@@ -148,7 +154,7 @@ Game tự mở một terminal riêng chữ nhỏ để đủ chỗ cho cả 320 
 
 Có rất nhiều game mà tôi sẽ phát triển dựa vào engine này, bạn vào thư mục game, chỉ cần gọi ra là trải nghiệm game đó
 
-Cảnh vật lý: chạy `out\build\x64-release\games\physics_demo\physics_demo.exe`. Chuột trái bắn bóng, chuột phải bắn thùng, `V` đổi góc nhìn thứ nhất và thứ ba, lăn chuột để lùi xa hay lại gần, giữ `C` để phóng to, `R` dựng lại.
+Cảnh vật lý: chạy `out\build\x64-release\games\physics_demo\physics_demo.exe`. Chuột trái bắn bóng, chuột phải bắn thùng, `V` đổi góc nhìn thứ nhất và thứ ba, lăn chuột để lùi xa hay lại gần, giữ `C` để phóng to, `R` dựng lại. `N` đổi ngày đêm, `L` bật tắt đèn pin. Thêm `--night` để vào thẳng ban đêm.
 
 ### Làm game mới
 

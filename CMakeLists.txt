@@ -49,14 +49,17 @@ add_library(engine STATIC
         engine/platform/CursorCover.cpp
         engine/platform/ImageFile.cpp
         engine/platform/MouseCapture.cpp
+        engine/platform/Parallel.cpp
         engine/platform/TerminalDisplay.cpp
         engine/platform/WindowDisplay.cpp
         engine/render/AmbientLight.cpp
+        engine/render/BounceLight.cpp
         engine/render/Culling.cpp
         engine/render/DayCycle.cpp
         engine/render/DistantLight.cpp
         engine/render/FragmentShader.cpp
         engine/render/FrameBuffer.cpp
+        engine/render/LampShadow.cpp
         engine/render/Pipeline.cpp
         engine/render/Render.cpp
         engine/render/ShadowMap.cpp

@@ -1,5 +1,6 @@
 #include "engine/render/Render.h"
 #include "engine/math/Math.h"
+#include "engine/platform/Parallel.h"
 #include "engine/render/Rasterization.h"
 #include <algorithm>
 #include <cmath>
@@ -7,21 +8,36 @@
 static const uint32_t NO_FACE = 0xFFFFFFFF;
 
 void Render::drawFrame() {
-  if (shadow)
-    drawShadows();
-
   const View view = makeView();
-  drawSurfaces(view);
-  assignLights(view);
-
-  // chiếu sáng: chỉ tính cho mặt nhìn thấy được
-  for (int y = 0; y < frameBuffer.getHeight(); y++)
-    for (int x = 0; x < frameBuffer.getWidth(); x++) {
-      const Surface &surface = surfaces[static_cast<size_t>(y) * frameBuffer.getWidth() + x];
-      uint8_t alpha;
-      frameBuffer.set(x, y, surface.face == NO_FACE ? Pixel(sky.at(view.rayAt(x, y)), 0)
-                                                    : shade(x, y, surface, view, alpha));
+  const bool needPosed =
+      shadow || std::any_of(scene.get_lights().begin(), scene.get_lights().end(),
+                            [](const PointLight *light) { return light->hasShadows(); });
+  // nhìn từ mặt trời và nhìn từ camera là hai việc riêng, làm cùng lúc
+  parallelFor(2, [&](int first, int last) {
+    for (int job = first; job < last; job++) {
+      if (job == 0) {
+        drawSurfaces(view);
+      } else if (needPosed) {
+        poseModels();
+        if (shadow)
+          drawSunShadow();
+      }
     }
+  });
+  assignLights(view);
+  if (bounceStrength > 0)
+    updateBounce(view);
+
+  // chiếu sáng: chỉ tính cho mặt nhìn thấy được, chia từng dòng cho các nhân CPU
+  parallelFor(frameBuffer.getHeight(), [&](int first, int last) {
+    for (int y = first; y < last; y++)
+      for (int x = 0; x < frameBuffer.getWidth(); x++) {
+        const Surface &surface = surfaces[static_cast<size_t>(y) * frameBuffer.getWidth() + x];
+        uint8_t alpha;
+        frameBuffer.set(x, y, surface.face == NO_FACE ? Pixel(sky.at(view.rayAt(x, y)), 0)
+                                                      : shade(x, y, surface, view, alpha));
+      }
+  });
 
   drawTranslucents(view);
   drawLines(view);
@@ -51,7 +67,7 @@ Vec3 Render::View::rayAt(int x, int y) const {
          up * (((y + 0.5f) * 2 / height - 1) * halfHeight);
 }
 
-// Ghi mỗi đèn vào những ô màn hình mà quả cầu sáng của nó phủ lên
+// Ghi mỗi đèn vào những ô màn hình mà quả cầu sáng của nó phủ lên, rồi tính bóng cho đèn cần bóng
 void Render::assignLights(const View &view) {
   const int width = frameBuffer.getWidth(), height = frameBuffer.getHeight();
   const int columns = (width + TILE - 1) / TILE, rows = (height + TILE - 1) / TILE;
@@ -59,7 +75,14 @@ void Render::assignLights(const View &view) {
   for (auto &lights : tileLights)
     lights.clear();
 
-  for (const PointLight *light : scene.get_lights()) {
+  const auto &lights = scene.get_lights();
+  lampShadows.resize(lights.size()); // cố định địa chỉ trước khi các ô trỏ tới
+  std::vector<int> shadowed;
+  for (size_t number = 0; number < lights.size(); number++) {
+    const PointLight *light = lights[number];
+    const LampShadow *lampShadow = light->hasShadows() ? &lampShadows[number] : nullptr;
+    if (lampShadow && bounceStrength > 0)
+      shadowed.push_back(static_cast<int>(number)); // ngoài màn hình vẫn hắt sáng vào
     const Vec3 offset = light->getPosition() - view.position;
     const float radius = light->getRadius(), ahead = Vec3::multi(offset, view.forward);
     if (ahead + radius < view.zNear)
@@ -82,10 +105,31 @@ void Render::assignLights(const View &view) {
     range(Vec3::multi(offset, view.up), view.halfHeight, height, bottom, top);
     if (left > right || bottom > top)
       continue;
+    if (lampShadow && bounceStrength <= 0)
+      shadowed.push_back(static_cast<int>(number));
     for (int row = bottom / TILE; row <= top / TILE; row++)
       for (int column = left / TILE; column <= right / TILE; column++)
-        tileLights[static_cast<size_t>(row) * columns + column].push_back(light);
+        tileLights[static_cast<size_t>(row) * columns + column].push_back({light, lampShadow});
   }
+
+  // mỗi đèn một bản đồ bóng riêng, nên mỗi nhân CPU lo vài đèn
+  parallelFor(static_cast<int>(shadowed.size()), [&](int first, int last) {
+    for (int i = first; i < last; i++) {
+      const PointLight &light = *lights[shadowed[i]];
+      LampShadow &map = lampShadows[shadowed[i]];
+      map.begin(light, bounceStrength > 0);
+      for (const Posed &item : posed) {
+        const Vec3 d = item.center - light.getPosition();
+        const float limit = light.getRadius() + item.radius;
+        if (Vec3::multi(d, d) > limit * limit)
+          continue; // ánh đèn không tới
+        eachBlocker(item, [&](const Vec3 &a, const Vec3 &b, const Vec3 &c, uint32_t triangle,
+                              const Texture *texture, const Vec2 *uv) {
+          map.addTriangle(a, b, c, triangle, texture, uv);
+        });
+      }
+    }
+  });
 }
 
 float Render::distanceAt(float depth, const View &view) {
@@ -100,34 +144,97 @@ static const Texture *textureOf(const Mesh &mesh, size_t triangle) {
   return &(*mesh.textures)[mesh.triangleTextures.empty() ? 0 : mesh.triangleTextures[triangle]];
 }
 
-// Lượt 1: vẽ từ phía mặt trời để biết chỗ nào bị che nắng
-void Render::drawShadows() {
-  const Camera &camera = *scene.get_camera();
-  const Vec3 center = camera.pos + camera.getForward() * (shadow->getRadius() * 0.7f);
-  shadow->begin(shader.getDistantLight().getDir().normalize(), center);
-
+// Đưa mọi đỉnh vào thế giới một lần, mặt trời và các đèn cùng dùng
+void Render::poseModels() {
+  posed.clear();
+  worldVertices.clear();
+  uint32_t triangles = 0;
   for (const Model *model : scene.get_models()) {
-    if (!model->mesh)
+    if (!model->mesh || model->mesh->vertices.empty())
       continue;
     const Mat4 world = model->getWorldMatrix();
-    shadowPoints.clear();
+    Posed item{model, static_cast<uint32_t>(worldVertices.size()), triangles, Vec3(), 0};
+    Vec3 low(1e9f, 1e9f, 1e9f), high(-1e9f, -1e9f, -1e9f);
     for (const Vertex &vertex : model->mesh->vertices) {
       const Vec3 &p = vertex.positon;
       const Vec4 moved = world * Vec4(p.x, p.y, p.z, 1);
-      shadowPoints.push_back(shadow->project(Vec3(moved.x, moved.y, moved.z)));
+      worldVertices.emplace_back(moved.x, moved.y, moved.z);
+      low = Vec3((std::min)(low.x, moved.x), (std::min)(low.y, moved.y), (std::min)(low.z, moved.z));
+      high = Vec3((std::max)(high.x, moved.x), (std::max)(high.y, moved.y), (std::max)(high.z, moved.z));
     }
-    const auto &indices = model->mesh->indices;
-    for (size_t k = 0; k + 2 < indices.size(); k += 3) {
-      const ScreenPoint &a = shadowPoints[indices[k]], &b = shadowPoints[indices[k + 1]],
-                        &c = shadowPoints[indices[k + 2]];
-      const Texture *texture = textureOf(*model->mesh, k / 3);
-      if (!texture || texture->getKind() == Texture::Kind::SOLID)
-        shadow->addTriangle(a, b, c);
-      else if (texture->getKind() == Texture::Kind::CUTOUT)
-        shadow->addTriangle(a, b, c, *texture, &model->mesh->cornerUVs[k]);
-      // kính thì nắng đi qua, không đổ bóng
-    }
+    item.center = (low + high) * 0.5f;
+    const Vec3 half = (high - low) * 0.5f;
+    item.radius = std::sqrt(Vec3::multi(half, half));
+    posed.push_back(item);
+    triangles += static_cast<uint32_t>(model->mesh->indices.size() / 3);
   }
+}
+
+template <typename Draw> void Render::eachBlocker(const Posed &item, Draw draw) const {
+  const Mesh &mesh = *item.model->mesh;
+  const Vec3 *vertices = &worldVertices[item.firstVertex];
+  for (size_t k = 0; k + 2 < mesh.indices.size(); k += 3) {
+    const Texture *texture = textureOf(mesh, k / 3);
+    if (texture && texture->getKind() == Texture::Kind::TRANSLUCENT)
+      continue; // kính thì ánh sáng đi qua, không đổ bóng
+    const bool cutout = texture && texture->getKind() == Texture::Kind::CUTOUT;
+    draw(vertices[mesh.indices[k]], vertices[mesh.indices[k + 1]], vertices[mesh.indices[k + 2]],
+         static_cast<uint32_t>(item.firstTriangle + k / 3), cutout ? texture : nullptr,
+         cutout ? &mesh.cornerUVs[k] : nullptr);
+  }
+}
+
+// Lượt 1: vẽ từ phía mặt trời để biết chỗ nào bị che nắng
+void Render::drawSunShadow() {
+  const Camera &camera = *scene.get_camera();
+  const Vec3 center = camera.pos + camera.getForward() * (shadow->getRadius() * 0.7f);
+  shadow->begin(shader.getDistantLight().getDir().normalize(), center, bounceStrength > 0);
+  for (const Posed &item : posed)
+    eachBlocker(item, [&](const Vec3 &a, const Vec3 &b, const Vec3 &c, uint32_t triangle,
+                          const Texture *texture, const Vec2 *uv) {
+      const ScreenPoint p = shadow->project(a), q = shadow->project(b), r = shadow->project(c);
+      if (texture)
+        shadow->addTriangle(p, q, r, triangle, *texture, uv);
+      else
+        shadow->addTriangle(p, q, r, triangle);
+    });
+}
+
+// Gom mọi chỗ đang được chiếu sáng làm nguồn hắt
+void Render::updateBounce(const View &view) {
+  patches.clear();
+  if (shadow)
+    shadow->collectPatches(shader.getDistantLight().getRadiance(Vec3()), patches);
+  const auto &lights = scene.get_lights();
+  for (size_t i = 0; i < lights.size(); i++)
+    if (lights[i]->hasShadows())
+      lampShadows[i].collectPatches(patches);
+
+  bounceSources.clear();
+  for (const LitPatch &patch : patches) {
+    // tam giác này của model nào
+    const auto after = std::upper_bound(
+        posed.begin(), posed.end(), patch.triangle,
+        [](uint32_t number, const Posed &item) { return number < item.firstTriangle; });
+    const Posed &item = after[-1];
+    const Mesh &mesh = *item.model->mesh;
+    const size_t triangle = patch.triangle - item.firstTriangle;
+    const Vec3 *vertices = &worldVertices[item.firstVertex];
+    const Vec3 &a = vertices[mesh.indices[triangle * 3]], &b = vertices[mesh.indices[triangle * 3 + 1]],
+               &c = vertices[mesh.indices[triangle * 3 + 2]];
+    const Color &color = triangle < mesh.triangleColors.size() ? mesh.triangleColors[triangle]
+                                                               : item.model->color;
+    Vec3 albedo(color.r / 255.0f, color.g / 255.0f, color.b / 255.0f);
+    if (const Texture *texture = textureOf(mesh, triangle)) {
+      const Color &average = texture->getAverage();
+      albedo = Vec3(albedo.x * average.r / 255, albedo.y * average.g / 255, albedo.z * average.b / 255);
+    }
+    bounceSources.push_back({patch.position, ((b - a) * (c - b)).normalize(),
+                             Vec3(patch.light.x * albedo.x, patch.light.y * albedo.y,
+                                  patch.light.z * albedo.z),
+                             patch.area});
+  }
+  bounce.update(bounceSources, view.position + view.forward * 7);
 }
 
 // Lượt 2: tìm xem mỗi điểm ảnh nhìn thấy mặt nào
@@ -307,7 +414,7 @@ Pixel Render::shade(int x, int y, const Surface &surface, const View &view,
   }
 
   const int columns = (frameBuffer.getWidth() + TILE - 1) / TILE;
-  for (const PointLight *lamp : tileLights[static_cast<size_t>(y / TILE) * columns + x / TILE]) {
+  for (const auto &[lamp, lampShadow] : tileLights[static_cast<size_t>(y / TILE) * columns + x / TILE]) {
     const Vec3 radiance = lamp->getRadiance(position);
     if (radiance.x <= 0 && radiance.y <= 0 && radiance.z <= 0)
       continue; // ngoài tầm
@@ -316,12 +423,19 @@ Pixel Render::shade(int x, int y, const Surface &surface, const View &view,
     const float facing = Vec3::multi(normal, toLamp) * 0.75f + 0.25f;
     if (facing <= 0)
       continue;
-    if (lightBlocker && lightBlocker(position + normal * 0.03f, lamp->getPosition()))
+    float reached = 1;
+    if (lampShadow)
+      reached = lampShadow->lightAt(position, normal);
+    else if (lightBlocker && lightBlocker(position + normal * 0.03f, lamp->getPosition()))
+      reached = 0;
+    if (reached <= 0)
       continue;
-    light = light + radiance * facing;
+    light = light + radiance * (facing * reached);
     if (model.gloss > 0)
-      shine = shine + radiance * shineFrom(toLamp);
+      shine = shine + radiance * (shineFrom(toLamp) * reached);
   }
+  if (bounceStrength > 0)
+    light = light + bounce.at(position, normal) * bounceStrength;
 
   const Vec3 ambient = shader.ambient(normal);
   const auto total = [&](float light, float ambient) {

@@ -39,5 +39,8 @@ public:
   int getLevelCount() const { return static_cast<int>(levels.size()); }
 
   Kind getKind() const { return kind; }
+
+  // màu trung bình của cả ảnh
+  const Color &getAverage() const { return levels.back()[0].color; }
 };
 #endif

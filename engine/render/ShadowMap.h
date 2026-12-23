@@ -7,6 +7,7 @@
 #ifndef SHADOW_MAP_H
 #define SHADOW_MAP_H
 #include "engine/math/Math.h"
+#include "engine/render/LitPatch.h"
 #include "engine/render/Texture.h"
 #include "engine/scene/Vertex.h"
 #include <vector>
@@ -16,6 +17,7 @@ private:
   int size;
   float radius;
   std::vector<float> depths;
+  std::vector<uint32_t> triangles; // tam giác nằm ở mỗi ô, chỉ ghi khi cần ánh sáng hắt
 
   // hệ trục nhìn từ mặt trời
   Vec3 right, up, toSun;
@@ -27,19 +29,24 @@ public:
   ShadowMap(int size, float radius);
 
   // bắt đầu một khung mới, toSun là hướng đi tới mặt trời
-  void begin(const Vec3 &toSun, const Vec3 &center);
+  // keepTriangles: nhớ cả tam giác, để gọi collectPatches
+  void begin(const Vec3 &toSun, const Vec3 &center, bool keepTriangles = false);
 
   ScreenPoint project(const Vec3 &world) const;
 
   // thêm một tam giác chắn nắng, các đỉnh đã qua project()
-  void addTriangle(const ScreenPoint &a, const ScreenPoint &b, const ScreenPoint &c);
+  void addTriangle(const ScreenPoint &a, const ScreenPoint &b, const ScreenPoint &c,
+                   uint32_t triangle);
 
   // như trên nhưng nắng lọt qua chỗ thủng trên ảnh
   void addTriangle(const ScreenPoint &a, const ScreenPoint &b, const ScreenPoint &c,
-                   const Texture &texture, const Vec2 *uv);
+                   uint32_t triangle, const Texture &texture, const Vec2 *uv);
 
   // phần nắng tới được điểm này: 0 là trong bóng, 1 là ngoài nắng
   float lightAt(const Vec3 &world, const Vec3 &normal) const;
+
+  // các mảnh đang có nắng, rải đều
+  void collectPatches(const Vec3 &sunlight, std::vector<LitPatch> &out) const;
 
   float getRadius() const { return radius; }
 };

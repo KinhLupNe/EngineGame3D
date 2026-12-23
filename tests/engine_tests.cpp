@@ -3,6 +3,7 @@
 #include "engine/physics/Physics.h"
 #include "engine/platform/FixedStep.h"
 #include "engine/platform/Input.h"
+#include "engine/platform/Parallel.h"
 #include "engine/platform/TerminalDisplay.h"
 #include "engine/platform/ImageFile.h"
 #include "engine/render/DayCycle.h"
@@ -12,7 +13,9 @@
 #include "modules/voxel/Raycast.h"
 #include "modules/voxel/WorldMesh.h"
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
+#include <deque>
 #include <fstream>
 #include <memory>
 
@@ -897,6 +900,144 @@ static void testCameraWalls() {
   check("camera: không bao giờ chui vào tường", inside);
 }
 
+static void testParallel() {
+  bool once = true;
+  for (int round = 0; round < 300; round++) {
+    const int count = round * 7 % 500;
+    std::vector<std::atomic<int>> done(count);
+    parallelFor(count, [&](int first, int last) {
+      for (int i = first; i < last; i++) {
+        done[i]++;
+        if (i % 50 == 0) // gọi lồng nhau không được treo
+          parallelFor(3, [&](int a, int b) { done[i] += (b - a) * 10; });
+      }
+    });
+    for (int i = 0; i < count; i++)
+      once = once && done[i] == (i % 50 == 0 ? 31 : 1);
+  }
+  check("nhiều nhân: việc nào cũng làm đúng một lần", once);
+}
+
+// Phòng tối hình vuông cạnh 10, camera đặt được ở bất kỳ đâu, chỉ có đèn do bài thử thêm vào
+struct DarkRoom {
+  Render render{SIZE * 2, SIZE * 2};
+  Camera eye{Vec3(), 0, 0, 0.1f, 100, 1, 1.4f};
+  std::deque<Model> models;
+
+  DarkRoom() {
+    render.disableShadows();
+    render.getShader().getDistantLight().setIntensity(0);
+    render.getShader().setAmbientLight(AmbientLight(1, Vec3(1, 1, 1), Vec3(0.02f, 0.02f, 0.02f)));
+    render.getScene().set_camera(&eye);
+    for (const Vec3 &side : {Vec3(1, 0, 0), Vec3(-1, 0, 0), Vec3(0, 1, 0), Vec3(0, -1, 0),
+                             Vec3(0, 0, 1), Vec3(0, 0, -1)})
+      add(Vec3(side.x ? 1 : 12, side.y ? 1 : 12, side.z ? 1 : 12), side * 5.5f);
+  }
+
+  Model &add(const Vec3 &size, const Vec3 &at) {
+    Model &m = models.emplace_back(at, std::make_shared<Mesh>(Mesh::createBox(size)));
+    render.getScene().addModel(&m);
+    return m;
+  }
+
+  int brightness(const Vec3 &from, const Vec3 &at) {
+    CameraRig rig;
+    rig.lookAt(from, at);
+    eye.pos = from;
+    eye.yaw = rig.yaw;
+    eye.pitch = rig.pitch;
+    render.drawFrame();
+    return seenAt(render, eye, at).light;
+  }
+};
+
+static void testSpot() {
+  DarkRoom room;
+  SpotLight spot(Vec3(0, 0, 0), Vec3(0, 0, -1), 0.4f, 12, Vec3(1, 1, 1), 1, 0.2f);
+  room.render.getScene().addLight(&spot);
+  const Vec3 eye(0, 0, 3);
+  const int middle = room.brightness(eye, Vec3(0, 0, -5));
+  const int inside = room.brightness(eye, Vec3(1.3f, 0, -5)); // 14 độ, nón rộng 23 độ
+  const int outside = room.brightness(eye, Vec3(2.6f, 0, -5)); // 27 độ
+  check("đèn nón: trong nón sáng, ngoài nón tối", middle > 100 && inside > 80 && outside < 10);
+  spot.setAim(Vec3(1, 0, 0));
+  check("đèn nón: quay đèn thì vệt sáng đi theo", room.brightness(eye, Vec3(0, 0, -5)) < 10);
+}
+
+static void testLampShadow() {
+  DarkRoom room;
+  PointLight lamp(Vec3(0, 0, 0), 12, Vec3(1, 1, 1));
+  room.render.getScene().addLight(&lamp);
+
+  // phòng trống: bật bóng hay không cũng phải sáng y như nhau, không lốm đốm
+  int speckles = 0;
+  for (int i = 0; i < 24; i++) {
+    room.eye.pos = Vec3(1, 0.5f, -0.7f);
+    room.eye.yaw = i * 0.7f;
+    room.eye.pitch = std::sin(i * 1.3f) * 1.2f;
+    lamp.setShadows(false);
+    room.render.drawFrame();
+    const Image open = room.render.getFrameBuffer().getPixels();
+    lamp.setShadows(true);
+    room.render.drawFrame();
+    for (size_t k = 0; k < open.size(); k++)
+      speckles += std::abs(open[k].light - room.render.getFrameBuffer().getPixels()[k].light) > 2;
+  }
+  check("bóng của đèn: phòng trống không bị lốm đốm hay hở góc", speckles <= 5); // trong 345.600 điểm
+
+  // chắn lần lượt sáu hướng quanh đèn
+  bool blocked = true, besideLit = true;
+  Model &shield = room.add(Vec3(1, 1, 1), Vec3(0, 0, -2));
+  for (const Vec3 &side : {Vec3(1, 0, 0), Vec3(-1, 0, 0), Vec3(0, 1, 0), Vec3(0, -1, 0),
+                           Vec3(0, 0, 1), Vec3(0, 0, -1)}) {
+    shield.position = side * 2;
+    const Vec3 beside(side.y ? 3.5f : 0, side.x || side.z ? 3.5f : 0, 0);
+    const Vec3 eye = side * 1.2f + beside;
+    blocked = blocked && room.brightness(eye, side * 5) < 10;
+    besideLit = besideLit && room.brightness(eye, side * 5 + beside) > 60;
+  }
+  check("bóng của đèn: vật chắn ở cả sáu hướng đều đổ bóng", blocked && besideLit);
+}
+
+static void testBounce() {
+  // sàn trắng, tường đỏ có nắng chiếu thẳng, chân tường nằm trong bóng của một mái che
+  Render render(SIZE * 2, SIZE * 2);
+  Camera eye(Vec3(-3, 3, 0), -1.5708f, -0.6f, 0.1f, 100, 1, 1.2f);
+  render.getScene().set_camera(&eye);
+  render.getShader().getDistantLight().setDir(Vec3(-1, 0.25f, 0));
+  render.getShader().setAmbientLight(AmbientLight(1, Vec3(1, 1, 1), Vec3(0.1f, 0.1f, 0.1f)));
+  Model floor(Vec3(0, -0.5f, 0), std::make_shared<Mesh>(Mesh::createBox(Vec3(30, 1, 30))));
+  Model wall(Vec3(3, 2.5f, 0), std::make_shared<Mesh>(Mesh::createBox(Vec3(1, 5, 12))));
+  Model fence(Vec3(-6, 0.8f, 0), std::make_shared<Mesh>(Mesh::createBox(Vec3(1, 1.6f, 30))));
+  wall.color = {230, 30, 30};
+  for (Model *model : {&floor, &wall, &fence})
+    render.getScene().addModel(model);
+  const auto redness = [&](float x) {
+    const Pixel p = seenAt(render, eye, Vec3(x, 0, 0));
+    return static_cast<float>(p.r - p.g); // sàn trắng, nên phần đỏ dư ra là do tường hắt
+  };
+  render.setBounce(0);
+  render.drawFrame();
+  const float off = redness(2);
+  render.setBounce(1);
+  for (int i = 0; i < 40; i++)
+    render.drawFrame();
+  const float close = redness(2), away = redness(-1.5f);
+  check("ánh sáng hắt: sàn cạnh tường đỏ thì ửng đỏ, càng xa càng nhạt",
+        off == 0 && close > 15 && away > 3 && away < close);
+
+  // đứng yên thì không nhấp nháy, camera nhích đi cũng không đổi độ sáng đột ngột
+  float jump = 0, last = redness(2);
+  for (int i = 0; i < 60; i++) {
+    eye.pos.z = i * 0.02f;
+    render.drawFrame();
+    const float now = redness(2);
+    jump = (std::max)(jump, std::abs(now - last));
+    last = now;
+  }
+  check("ánh sáng hắt: camera đi không bị nhấp nháy", jump <= 4);
+}
+
 static void testBigFloor() {
   // đứng giữa một tấm sàn lớn, nhìn chếch xuống: quay hướng nào cũng phải thấy sàn
   Model floor(Vec3(0, 0, 0), std::make_shared<Mesh>(Mesh::createBox(Vec3(60, 1, 60))));
@@ -1000,6 +1141,10 @@ int main() {
   testRaycast();
   testLamps();
   testDay();
+  testParallel();
+  testSpot();
+  testLampShadow();
+  testBounce();
   testBigFloor();
   testBody();
   testPhysics();

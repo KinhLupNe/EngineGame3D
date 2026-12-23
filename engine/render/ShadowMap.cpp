@@ -9,7 +9,8 @@ ShadowMap::ShadowMap(int size, float radius)
   : size(size), radius(radius), depths(static_cast<size_t>(size) * size, NOTHING) {
 }
 
-void ShadowMap::begin(const Vec3 &toSun, const Vec3 &center) {
+void ShadowMap::begin(const Vec3 &toSun, const Vec3 &center, bool keepTriangles) {
+  triangles.resize(keepTriangles ? depths.size() : 0);
   std::fill(depths.begin(), depths.end(), NOTHING);
   this->toSun = toSun;
   // mặt trời đứng bóng thì chọn trục khác, không thì hai hướng trùng nhau
@@ -27,23 +28,50 @@ ScreenPoint ShadowMap::project(const Vec3 &world) const {
           -Vec3::multi(toSun, world)};
 }
 
-void ShadowMap::addTriangle(const ScreenPoint &a, const ScreenPoint &b, const ScreenPoint &c) {
+void ShadowMap::addTriangle(const ScreenPoint &a, const ScreenPoint &b, const ScreenPoint &c,
+                            uint32_t triangle) {
   // mặt quay lưng với mặt trời tự bị bỏ, vì vật kín luôn có mặt trước che rồi
   rasterizeTriangle(a, b, c, size, size, [&](int x, int y, float z, float, float) {
-    float &depth = depths[static_cast<size_t>(y) * size + x];
-    depth = (std::min)(depth, z);
+    const size_t i = static_cast<size_t>(y) * size + x;
+    if (z >= depths[i])
+      return;
+    depths[i] = z;
+    if (!triangles.empty())
+      triangles[i] = triangle;
   });
 }
 
 void ShadowMap::addTriangle(const ScreenPoint &a, const ScreenPoint &b, const ScreenPoint &c,
-                            const Texture &texture, const Vec2 *uv) {
+                            uint32_t triangle, const Texture &texture, const Vec2 *uv) {
   rasterizeTriangle(a, b, c, size, size, [&](int x, int y, float z, float wb, float wc) {
-    float &depth = depths[static_cast<size_t>(y) * size + x];
+    const size_t i = static_cast<size_t>(y) * size + x;
     const float u = uv[0].x + wb * (uv[1].x - uv[0].x) + wc * (uv[2].x - uv[0].x);
     const float v = uv[0].y + wb * (uv[1].y - uv[0].y) + wc * (uv[2].y - uv[0].y);
-    if (z < depth && texture.sample(u, v).alpha >= 128)
-      depth = z;
+    if (z >= depths[i] || texture.sample(u, v).alpha < 128)
+      return;
+    depths[i] = z;
+    if (!triangles.empty())
+      triangles[i] = triangle;
   });
+}
+
+void ShadowMap::collectPatches(const Vec3 &sunlight, std::vector<LitPatch> &out) const {
+  const int stride = (std::max)(1, size / 24);
+  const float area = stride * texel * stride * texel;
+  // Lấy mẫu ở những chỗ cố định trong thế giới chứ không cố định trên bản đồ bóng,
+  // không thì camera nhích một chút là ánh sáng hắt nhấp nháy.
+  const auto firstOf = [&](float edge) {
+    const int column = static_cast<int>(std::lround(edge / texel));
+    return ((-column) % stride + stride) % stride;
+  };
+  for (int y = firstOf(bottom); y < size; y += stride)
+    for (int x = firstOf(left); x < size; x += stride) {
+      const size_t i = static_cast<size_t>(y) * size + x;
+      if (depths[i] == NOTHING)
+        continue;
+      out.push_back({right * (left + x * texel) + up * (bottom + y * texel) - toSun * depths[i],
+                     triangles[i], sunlight * area, area});
+    }
 }
 
 float ShadowMap::lightAt(const Vec3 &world, const Vec3 &normal) const {

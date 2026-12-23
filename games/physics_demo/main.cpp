@@ -1,6 +1,7 @@
 /**
  * Cảnh thử vật lý, không có khối nào của modules/voxel.
  * Chuột trái bắn bóng, chuột phải bắn thùng, R dựng lại từ đầu.
+ * L bật tắt đèn pin, N đổi ngày đêm.
  * V đổi góc nhìn thứ nhất và thứ ba, lăn chuột để lùi xa hay lại gần, giữ C để phóng to.
  */
 #include "engine/app/Game.h"
@@ -53,6 +54,12 @@ private:
   Model avatar[4];
   float facing = 0;
 
+  SpotLight torch{Vec3(), Vec3(0, 0, -1), 0.42f, 22, Vec3(1, 0.96f, 0.86f), 1.6f, 0.35f};
+  bool torchOn = false;
+  bool night = false;
+  std::deque<PointLight> lamps;
+  std::deque<Model> lampModels;
+
   std::shared_ptr<Mesh> boxMesh, plainBox, ballMesh, cylinderMesh;
   std::shared_ptr<const std::vector<Texture>> tiles, crate;
 
@@ -97,6 +104,30 @@ private:
     BodySettings fixed;
     fixed.motion = Motion::FIXED;
     addThing(mesh, Shape::box(size), Vec3(1, 1, 1), color, position, orientation, fixed);
+  }
+
+  void addLampPost(const Vec3 &ground, const Vec3 &color) {
+    Model &pole = lampModels.emplace_back(ground + Vec3(0, 1.6f, 0), cylinderMesh);
+    pole.scale = Vec3(0.12f, 3.2f, 0.12f);
+    pole.color = {70, 74, 84};
+    Model &bulb = lampModels.emplace_back(ground + Vec3(0, 3.4f, 0), avatar[1].mesh);
+    bulb.scale = Vec3(0.22f, 0.22f, 0.22f);
+    bulb.color = {static_cast<uint8_t>(color.x * 255), static_cast<uint8_t>(color.y * 255),
+                  static_cast<uint8_t>(color.z * 255)};
+    bulb.glow = 1;
+    scene->addModel(&pole);
+    scene->addModel(&bulb);
+    lamps.emplace_back(bulb.position, 13.0f, color, 1.5f);
+    lamps.back().setShadows(true);
+  }
+
+  void setNight(Engine &engine) {
+    setTimeOfDay(engine.render, night ? 21.5f : 9.3f);
+    for (PointLight &lamp : lamps)
+      if (night)
+        scene->addLight(&lamp);
+      else
+        scene->removeLight(&lamp);
   }
 
   void build() {
@@ -163,8 +194,9 @@ private:
     physics->addHinge(NO_BODY, door.body, Vec3(-9, 1.25f, 8), Vec3(0, 1, 0));
 
     // góc tường để thử camera né
-    addSolid(Vec3(0.4f, 4, 9), {224, 200, 180}, Vec3(5.2f, 2, 16.5f));
-    addSolid(Vec3(9, 4, 0.4f), {224, 200, 180}, Vec3(0.5f, 2, 20.8f));
+    // hai màu khác nhau để thấy ánh sáng hắt
+    addSolid(Vec3(0.4f, 4, 9), {232, 60, 48}, Vec3(5.2f, 2, 16.5f));
+    addSolid(Vec3(9, 4, 0.4f), {60, 190, 90}, Vec3(0.5f, 2, 20.8f));
 
     // dốc và bậc thang cho người đi
     addSolid(Vec3(3, 0.4f, 7), {214, 226, 200}, Vec3(14, 1.1f, 8), Quat::around(Vec3(1, 0, 0), 0.42f));
@@ -235,8 +267,10 @@ public:
     ballMesh->repeatTexture(1, 1);
     cylinderMesh = std::make_shared<Mesh>(Mesh::createCylinder(0.5f, 1, 20));
 
-    setTimeOfDay(engine.render, 9.3f);
     engine.render.setFog(35, 90);
+    engine.render.setBounce(1);
+    night = engine.option("--night").has_value();
+    torchOn = night;
     camera.aspect = engine.getAspect();
     scene->set_camera(&camera);
     avatar[0].mesh = cylinderMesh;
@@ -251,6 +285,13 @@ public:
     }
     avatar[3].color = {40, 44, 60};
     avatar[3].gloss = 0.8f;
+    addLampPost(Vec3(-4.5f, 0, -1), Vec3(1, 0.72f, 0.4f));
+    addLampPost(Vec3(5, 0, -8.5f), Vec3(0.5f, 0.7f, 1));
+    addLampPost(Vec3(-11, 0, 9), Vec3(1, 0.5f, 0.6f));
+    torch.setShadows(true);
+    setNight(engine);
+    if (torchOn)
+      scene->addLight(&torch);
     build();
   }
 
@@ -268,6 +309,24 @@ public:
       avatar[i].orientation = heading;
       avatar[i].visible = rig.getShownDistance() > 0.9f; // gần quá thì chỉ thấy lưng
     }
+  }
+
+  void updateLights(Engine &engine) {
+    if (engine.input.wasPressed(Key::N)) {
+      night = !night;
+      setNight(engine);
+    }
+    if (engine.input.wasPressed(Key::L)) {
+      torchOn = !torchOn;
+      if (torchOn)
+        scene->addLight(&torch);
+      else
+        scene->removeLight(&torch);
+    }
+    // cầm trước ngực, chĩa về hướng nhìn
+    const Vec3 forward = camera.getForward();
+    torch.setPosition(player->getPosition() + Vec3(0, 1.35f, 0) + forward * 0.45f);
+    torch.setAim(forward);
   }
 
   void moveCamera(const Input &input, float seconds) {
@@ -321,6 +380,7 @@ public:
     physics->step(engine.step);
     moveAvatar(engine.step);
     moveCamera(input, engine.step);
+    updateLights(engine);
   }
 };
 

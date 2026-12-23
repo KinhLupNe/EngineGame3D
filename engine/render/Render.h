@@ -6,8 +6,10 @@
  */
 #ifndef RENDER_H
 #define RENDER_H
+#include "engine/render/BounceLight.h"
 #include "engine/render/FragmentShader.h"
 #include "engine/render/FrameBuffer.h"
+#include "engine/render/LampShadow.h"
 #include "engine/render/Pipeline.h"
 #include "engine/render/ShadowMap.h"
 #include "engine/render/Sky.h"
@@ -63,6 +65,20 @@ private:
     Vec3 rayAt(int x, int y) const;
   };
 
+  // model đã đặt vào thế giới, dùng chung cho bóng của mặt trời và của mọi đèn
+  struct Posed {
+    const Model *model;
+    uint32_t firstVertex;   // đỉnh của nó bắt đầu ở đâu trong worldVertices
+    uint32_t firstTriangle; // tam giác của nó bắt đầu từ số mấy trong cả cảnh
+    Vec3 center;            // quả cầu bao quanh
+    float radius;
+  };
+
+  struct Lamp {
+    const PointLight *light;
+    const LampShadow *shadow; // nullptr là không đổ bóng
+  };
+
   Scene scene;
   FrameBuffer frameBuffer;
   FragmentShader shader;
@@ -80,11 +96,26 @@ private:
   // Màn hình chia thành ô TILE x TILE điểm, mỗi ô nhớ những đèn soi tới nó.
   // Nhờ vậy cảnh có trăm ngọn đuốc thì mỗi điểm cũng chỉ xét vài ngọn gần nhất.
   static const int TILE = 16;
-  std::vector<std::vector<const PointLight *>> tileLights;
-  std::vector<Line> lines;
-  std::vector<ScreenPoint> shadowPoints;
+  std::vector<std::vector<Lamp>> tileLights;
+  std::vector<LampShadow> lampShadows;
+  std::vector<Posed> posed;
+  std::vector<Vec3> worldVertices;
 
-  void drawShadows();
+  float bounceStrength = 0;
+  BounceLight bounce;
+  std::vector<LitPatch> patches;
+  std::vector<BounceLight::Source> bounceSources;
+  std::vector<Line> lines;
+
+  void poseModels();
+
+  void drawSunShadow();
+
+  // gọi draw(a, b, c, số thứ tự tam giác, ảnh đục lỗ hoặc nullptr, uv) cho mọi tam giác chắn sáng
+  template <typename Draw>
+  void eachBlocker(const Posed &item, Draw draw) const;
+
+  void updateBounce(const View &view);
 
   void drawSurfaces(const View &view);
 
@@ -127,6 +158,13 @@ public:
 
   void disableShadows() { shadow.reset(); }
 
+  // Ánh sáng hắt giữa các vật. 1 là đúng vật lý, 0 là tắt. Nguồn hắt là mọi chỗ có nắng và
+  // chỗ được chiếu bởi các đèn có bật đổ bóng.
+  void setBounce(float strength) {
+    bounceStrength = strength;
+    bounce = BounceLight();
+  }
+
   // ---------setter, getter----------------
   Scene &getScene() { return scene; }
 
@@ -152,6 +190,7 @@ public:
   void setLines(std::vector<Line> lines) { this->lines = std::move(lines); }
 
   // Hàm trả về true nếu giữa hai điểm có vật cản. Có nó thì ánh đuốc không xuyên tường.
+  // Chỉ dùng cho đèn không bật đổ bóng. Hàm bị gọi từ nhiều luồng cùng lúc.
   void setLightBlocker(std::function<bool(const Vec3 &from, const Vec3 &to)> blocker) {
     lightBlocker = std::move(blocker);
   }
