@@ -116,6 +116,10 @@ static void play(const GameConfig &config, Engine &engine, Game &first) {
   const int shrink = engine.option("--gpu-console") ? 1 : 2;
   int width = hasWindow ? config.width : config.width / shrink;
   int height = hasWindow ? config.height : config.height / shrink;
+  if (engine.settings.width > 0) {
+    width = engine.settings.width;
+    height = engine.settings.height;
+  }
   if (const auto text = engine.option("--size"))
     if (std::sscanf(text->c_str(), "%dx%d", &width, &height) != 2 || width < 16 || height < 16 ||
         width > 4096 || height > 4096)
@@ -148,6 +152,7 @@ static void play(const GameConfig &config, Engine &engine, Game &first) {
     engine.timers.clear();
     engine.audio.stopAll();
     engine.stage.clear();
+    engine.shortcuts.clear();
     engine.speed = 1;
     engine.paused = false;
     owned = std::move(engine.next);
@@ -168,6 +173,31 @@ static void play(const GameConfig &config, Engine &engine, Game &first) {
     displays.push_back(window.get());
   if (terminal)
     displays.push_back(terminal.get());
+
+  // đổi độ phân giải bằng F2 hay trong bảng Cài đặt đều qua đây
+  int wantedWidth = engine.settings.width, wantedHeight = engine.settings.height;
+  const auto followSize = [&] {
+    const Settings &s = engine.settings;
+    if (s.width <= 0 || (s.width == wantedWidth && s.height == wantedHeight))
+      return;
+    wantedWidth = s.width;
+    wantedHeight = s.height;
+    engine.render.resize(s.width, s.height);
+    if (Camera *camera = engine.render.getScene().get_camera())
+      camera->aspect = engine.getAspect();
+  };
+  std::string savedSettings = engine.settings.toData().toText();
+  const auto keepSettings = [&] {
+    std::string now = engine.settings.toData().toText();
+    if (now == savedSettings)
+      return;
+    savedSettings = std::move(now);
+    try {
+      saveData(savePath("settings.json"), engine.settings.toData());
+    } catch (const std::exception &error) {
+      Log::warn(std::string("Không lưu được cài đặt: ") + error.what());
+    }
+  };
 
   const auto hasMouse = [&] {
     for (const Display *display : displays)
@@ -274,10 +304,13 @@ static void play(const GameConfig &config, Engine &engine, Game &first) {
           next = size;
           break;
         }
-      engine.render.resize(next[0], next[1]);
-      if (Camera *camera = engine.render.getScene().get_camera())
-        camera->aspect = engine.getAspect();
+      engine.settings.width = next[0];
+      engine.settings.height = next[1];
+      wantedWidth = 0; // kể cả khi trùng cỡ đã lưu mà đang chạy bằng --size
     }
+
+    followSize();
+    engine.audio.setMasterVolume(engine.settings.volume);
 
     {
       ProfileScope scope("game");
@@ -316,8 +349,6 @@ static void play(const GameConfig &config, Engine &engine, Game &first) {
         noticeEnd = std::chrono::steady_clock::now() + std::chrono::seconds(2);
         wantPicture = false;
       }
-      if (photo.isActive())
-        photo.drawHint(engine, canvas, smallFont());
       if (engine.debug)
         drawDebug(engine, canvas, smallFont());
       if (std::chrono::steady_clock::now() < noticeEnd)
@@ -336,14 +367,18 @@ static void play(const GameConfig &config, Engine &engine, Game &first) {
     Profiler::get().endFrame(static_cast<double>(steps) / config.stepsPerSecond);
 
     if (currentTime - titleTime >= std::chrono::seconds(1)) {
-      const std::wstring hint = hasMouse() ? L" hình/giây - Esc để thả chuột"
-                                           : L" hình/giây - bấm chuột vào đây để nhìn quanh";
+      keepSettings();
+      std::wstring hint = hasMouse() ? L"Esc thả chuột" : L"bấm chuột để nhìn quanh";
+      if (const PathTracer *tracer = engine.render.getPhoto())
+        hint = L"Chụp ảnh, lượt " + std::to_wstring(tracer->getPasses()) + L", F4 thoát";
       for (Display *display : displays)
         display->setTitle(config.title + L" " + std::to_wstring(frame.getWidth()) + L"x" +
-                          std::to_wstring(frame.getHeight()) + L" (F2 đổi) - " + std::to_wstring(display->takeShownFrames()) + hint);
+                          std::to_wstring(frame.getHeight()) + L" - " + std::to_wstring(display->takeShownFrames()) +
+                          L" hình/giây - " + hint + L" - F12 xem phím tắt");
       titleTime = currentTime;
     }
   }
+  keepSettings();
 }
 
 int runGame(int argc, char **argv, const GameConfig &config, Game &game) {
@@ -366,6 +401,12 @@ int runGame(int argc, char **argv, const GameConfig &config, Game &game) {
   timeBeginPeriod(1);
   try {
     Engine engine(options);
+    try {
+      if (const auto saved = loadData(savePath("settings.json")))
+        engine.settings = Settings::fromData(*saved);
+    } catch (const std::exception &error) {
+      Log::warn(std::string("Không đọc được cài đặt, dùng mặc định: ") + error.what());
+    }
     Log::info("Mở game" + (engine.audio.isSilent() ? std::string(", không ra tiếng") : std::string()));
     play(config, engine, game);
     Log::info("Đóng game bình thường");

@@ -109,6 +109,10 @@ void Editor::Impl::drawToolbar() {
       removeSelected();
     ImGui::EndMenu();
   }
+  if (ImGui::MenuItem("Phím tắt"))
+    ImGui::SetWindowFocus("Phím tắt");
+  if (ImGui::MenuItem("Cài đặt"))
+    ImGui::SetWindowFocus("Cài đặt");
   ImGui::Dummy({ImGui::GetFontSize(), 0});
   const ImVec2 wide(ImGui::GetFontSize() * 5.5f, 0); // đổi chữ mà nút không nhảy chỗ
   if (held) {
@@ -1142,6 +1146,123 @@ void Editor::Impl::drawFiles() {
     }
     if (files.empty())
       ImGui::TextDisabled("thư mục assets đang trống");
+  }
+  ImGui::End();
+}
+
+// ---------------------------- phím tắt, cài đặt ----------------------------
+
+// Bố cục đã lưu từ trước khi có bảng này thì đặt nó thành thẻ nằm cạnh bảng kia, khỏi trôi lơ lửng
+void Editor::Impl::showBeside(const char *title, const char *neighbour) {
+  const ImGuiWindow *window = ImGui::FindWindowByName(neighbour);
+  if (window && window->DockId != 0 && !ImGui::FindWindowSettingsByID(ImHashStr(title)))
+    ImGui::SetNextWindowDockID(window->DockId, ImGuiCond_FirstUseEver);
+}
+
+static void keyTable(const char *title, const std::vector<Shortcut> &keys) {
+  if (keys.empty())
+    return;
+  ImGui::SeparatorText(title);
+  if (!ImGui::BeginTable(title, 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit))
+    return;
+  ImGui::TableSetupColumn("phím", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * 7.5f);
+  ImGui::TableSetupColumn("việc", ImGuiTableColumnFlags_WidthStretch);
+  for (const Shortcut &shortcut : keys) {
+    ImGui::TableNextRow();
+    ImGui::TableNextColumn();
+    ImGui::TextColored({1, 0.86f, 0.5f, 1}, "%s", shortcut.key.c_str());
+    ImGui::TableNextColumn();
+    ImGui::TextWrapped("%s", shortcut.what.c_str());
+  }
+  ImGui::EndTable();
+}
+
+void Editor::Impl::drawShortcuts() {
+  showBeside("Phím tắt", "Thuộc tính");
+  if (ImGui::Begin("Phím tắt")) {
+    static const std::vector<Shortcut> ALWAYS = {
+        {"F1", "terminal: ô màu hoặc ký tự"}, {"F2", "đổi độ phân giải"},
+        {"F3", "bảng đo tốc độ, khung va chạm"}, {"F4", "vào hoặc thoát chế độ chụp ảnh"},
+        {"F5", "lưu ảnh màn hình vào thư mục Ảnh"}, {"F12", "mở hoặc đóng cửa sổ này"},
+        {"Esc", "thả chuột, bấm lần nữa để thoát game"}};
+    static const std::vector<Shortcut> PHOTO = {
+        {"W A S D", "bay"}, {"Dấu cách, Shift", "lên, xuống"}, {"Ctrl", "giữ để bay nhanh"},
+        {"Lăn chuột", "phóng to, thu nhỏ"}, {"Z", "bật tắt độ sâu trường ảnh, chỉnh trong Cài đặt"}};
+    static const std::vector<Shortcut> EDITOR = {
+        {"Chuột trái", "chọn vật, kéo mũi tên"}, {"Giữ chuột phải", "bay bằng W A S D, Q xuống, E lên"},
+        {"W  E  R", "dời, xoay, co giãn"}, {"Giữ Ctrl khi kéo", "bắt theo nấc"}, {"F", "nhìn vào vật đang chọn"},
+        {"Ctrl+S", "lưu màn và kho vật liệu"}, {"Ctrl+Z, Ctrl+Y", "hoàn tác, làm lại"},
+        {"Ctrl+D", "nhân đôi"}, {"Delete", "xóa"}};
+    keyTable("Của game này", engine.shortcuts);
+    keyTable("Game nào cũng có", ALWAYS);
+    keyTable("Trong chế độ chụp ảnh", PHOTO);
+    keyTable("Trong cửa sổ biên tập", EDITOR);
+  }
+  ImGui::End();
+}
+
+void Editor::Impl::drawSettings() {
+  showBeside("Cài đặt", "Thuộc tính");
+  if (ImGui::Begin("Cài đặt")) {
+    Settings &s = engine.settings;
+    ImGui::SeparatorText("Hình và tiếng");
+    row("độ phân giải");
+    const FrameBuffer &frame = engine.render.getFrameBuffer();
+    const auto sizeName = [](int width, int height) { return std::to_string(width) + " x " + std::to_string(height); };
+    if (ImGui::BeginCombo("##cỡ hình", sizeName(frame.getWidth(), frame.getHeight()).c_str())) {
+      for (const auto &[width, height] : {std::pair(160, 90), std::pair(214, 120), std::pair(320, 180), std::pair(480, 270)})
+        if (ImGui::Selectable(sizeName(width, height).c_str(), width == frame.getWidth())) {
+          s.width = width;
+          s.height = height;
+        }
+      ImGui::EndCombo();
+    }
+    row("âm lượng");
+    float percent = s.volume * 100;
+    if (ImGui::SliderFloat("##âm lượng", &percent, 0, 100, "%.0f%%"))
+      s.volume = percent / 100;
+
+    ImGui::SeparatorText("Chụp ảnh (F4)");
+    if (const PathTracer *tracer = engine.render.getPhoto())
+      ImGui::TextDisabled("đang chụp bằng %s, lượt %d", tracer->isOnGpu() ? "card màn hình" : "CPU", tracer->getPasses());
+    else
+      ImGui::TextDisabled("bấm F4 trong game để vào");
+    row("tính bằng");
+    int machine = s.photoGpu ? 0 : 1;
+    if (ImGui::Combo("##máy", &machine, "card màn hình, nhanh\0CPU, chậm\0"))
+      s.photoGpu = machine == 0;
+    row("khử nhiễu");
+    ImGui::Checkbox("##khử nhiễu", &s.photoSmooth);
+
+    ImGui::SeparatorText("Ống kính (Z)");
+    ImGui::BeginDisabled(!engine.render.getPhoto());
+    row("bật");
+    ImGui::Checkbox("##ống kính", &s.lens);
+    ImGui::EndDisabled();
+    row("độ mở");
+    ImGui::SliderFloat("##độ mở", &s.aperture, 0, 1, "%.3f");
+    ImGui::SetItemTooltip("càng to thì chỗ ngoài điểm nét càng nhòe");
+    row("tự lấy nét");
+    ImGui::Checkbox("##tự nét", &s.autoFocus);
+    ImGui::SetItemTooltip("nét vào vật ở giữa màn hình");
+    ImGui::BeginDisabled(s.autoFocus);
+    row("nét ở cách");
+    ImGui::DragFloat("##nét", &s.focus, 0.05f, 0.1f, 200, "%.2f");
+    ImGui::EndDisabled();
+    row("tối góc");
+    ImGui::SliderFloat("##tối góc", &s.vignette, 0, 2, "%.2f");
+
+    ImGui::Spacing();
+    if (ImGui::Button("Về mặc định")) {
+      const bool lens = s.lens;
+      const int width = s.width, height = s.height;
+      s = Settings();
+      s.lens = lens;
+      s.width = width;
+      s.height = height;
+    }
+    ImGui::SameLine();
+    ImGui::TextDisabled("tự lưu");
   }
   ImGui::End();
 }

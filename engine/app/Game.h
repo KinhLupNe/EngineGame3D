@@ -6,6 +6,7 @@
 #ifndef GAME_H
 #define GAME_H
 #include "engine/app/Assets.h"
+#include "engine/app/Settings.h"
 #include "engine/app/Timers.h"
 #include "engine/audio/Audio.h"
 #include "engine/draw/Canvas.h"
@@ -34,6 +35,10 @@ struct Engine {
   Input input;
   Audio audio;
   Assets assets;
+  Settings settings;
+  // Phím riêng của game, hiện trong bảng Phím tắt của cửa sổ F12. Đặt trong start:
+  //   engine.shortcuts = {{"F", "chém"}, {"Space", "nhảy"}};
+  std::vector<Shortcut> shortcuts;
   Timers timers; // hẹn giờ, tính theo thời gian trong game
   MaterialLibrary materials{assets}; // vật liệu, tự đọc từ assets/materials.json
   Stage stage{render, assets, materials}; // màn chơi dựng bằng cửa sổ biên tập

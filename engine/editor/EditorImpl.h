@@ -50,6 +50,7 @@ struct Editor::Impl {
   UINT newWidth = 0, newHeight = 0; // cửa sổ vừa đổi cỡ, khung sau mới đổi theo
   std::string layoutFile;
   bool laidOut = false;
+  int frames = 0;
 
   // ---- chạy, dừng
   bool held = false;
@@ -145,6 +146,9 @@ struct Editor::Impl {
   void drawLog();
   void drawTiming();
   void drawFiles();
+  void drawShortcuts();
+  void drawSettings();
+  void showBeside(const char *title, const char *neighbour);
   void shortcuts();
 };
 

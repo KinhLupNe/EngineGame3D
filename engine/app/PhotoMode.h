@@ -13,9 +13,13 @@ private:
   Camera camera;               // bay riêng, camera của game giữ nguyên
   Camera *gameCamera = nullptr;
   bool wasSilent = false;      // game đã tự tắt tiếng từ trước
-  bool lens = false;           // làm mờ những gì không nằm ở điểm giữa
+  bool onGpu = true;           // đang xin tính bằng card hay CPU
+  float middle = 5;            // vật ở giữa màn hình cách bao xa
 
-  void focus(Engine &engine);
+  void begin(Engine &engine);
+
+  // đưa cài đặt ống kính vào bộ dò tia
+  void applySettings(Engine &engine);
 
 public:
   bool isActive() const { return active; }
@@ -26,7 +30,5 @@ public:
 
   // mỗi bước, thay cho game
   void update(Engine &engine);
-
-  void drawHint(Engine &engine, Canvas &canvas, const Font &font) const;
 };
 #endif

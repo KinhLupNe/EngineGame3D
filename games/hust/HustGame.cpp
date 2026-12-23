@@ -7,6 +7,9 @@
 #include <cstdlib>
 
 void HustGame::start(Engine &engine) {
+  engine.shortcuts = {{"W A S D", "đi"}, {"Ctrl", "giữ để chạy"}, {"Dấu cách", "nhảy, đang bay thì lên"},
+                      {"Shift", "đang bay thì xuống"}, {"F", "bật tắt bay"}, {"Chuột trái", "đập khối"},
+                      {"Chuột phải", "đặt gạch"}, {"T", "giữ để thời gian trôi nhanh"}};
   if (const auto text = engine.option("--hour"))
     hour = static_cast<float>(std::atof(text->c_str()));
   Render &renderer = engine.render;

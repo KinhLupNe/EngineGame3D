@@ -2,7 +2,7 @@
  * Cảnh thử vật lý, không có khối nào của modules/voxel.
  * Chuột trái bắn bóng, chuột phải bắn thùng, R dựng lại từ đầu.
  * L bật tắt đèn pin, N đổi ngày đêm, giữ G để quay chậm, P tạm dừng.
- * K lưu chỗ đang đứng, J quay lại chỗ đã lưu, H ẩn hiện bảng phím, F3 xem khung va chạm.
+ * K lưu chỗ đang đứng, J quay lại chỗ đã lưu, F3 xem khung va chạm.
  * F chém kiếm, đồ vật trước mặt văng đi.
  * V đổi góc nhìn thứ nhất và thứ ba, lăn chuột để lùi xa hay lại gần, giữ C để phóng to.
  */
@@ -97,7 +97,6 @@ private:
   SpotLight torch{Vec3(), Vec3(0, 0, -1), 0.42f, 22, Vec3(1, 0.96f, 0.86f), 1.6f, 0.35f};
   bool torchOn = false;
   bool night = false;
-  bool help = true;
   bool restarted = false; // mở lại bằng phím R
 
   std::shared_ptr<const Font> small, big;
@@ -394,6 +393,12 @@ public:
 
   void start(Engine &engine) override {
     this->engine = &engine;
+    engine.shortcuts = {{"W A S D", "đi"}, {"Ctrl", "giữ để chạy"}, {"Dấu cách", "nhảy"},
+                        {"Chuột trái, Q", "bắn bóng"}, {"Chuột phải, E", "bắn thùng"}, {"F", "chém kiếm"},
+                        {"V", "nhìn từ mắt hoặc từ sau lưng"}, {"Lăn chuột", "lùi xa, lại gần"},
+                        {"C", "giữ để phóng to"}, {"L", "bật tắt đèn pin"}, {"N", "đổi ngày đêm"},
+                        {"G", "giữ để quay chậm"}, {"P", "tạm dừng"}, {"K", "lưu chỗ đứng"},
+                        {"J", "về chỗ đã lưu"}, {"R", "làm lại từ đầu"}};
     scene = &engine.render.getScene();
     small = engine.assets.font("tahoma.ttf", 10);
     big = engine.assets.font("tahomabd.ttf", 20);
@@ -569,8 +574,6 @@ public:
       return;
     }
     engine.speed = input.isDown(Key::G) ? 0.25f : 1;
-    if (input.wasPressed(Key::H))
-      help = !help;
     if (input.wasPressed(Key::K))
       saveGame();
     if (input.wasPressed(Key::J))
@@ -614,13 +617,6 @@ public:
 
   void draw(Engine &engine, Canvas &canvas) override {
     const int middle = canvas.getWidth() / 2, bottom = canvas.getHeight();
-    if (help && !engine.debug) {
-      const std::string keys = "F chém   chuột bắn   G quay chậm   P dừng   F4 chụp ảnh\n"
-                               "K lưu   J về chỗ lưu   R làm lại   H ẩn dòng này";
-      const int height = 2 * small->getLineHeight() + 2;
-      canvas.fillRect({0, bottom - height, small->measure(keys) + 10, height}, {0, 0, 0}, 0.4f);
-      canvas.drawText(*small, keys, 5, bottom - height - 1, {{235, 235, 225}, 0.95f});
-    }
     if (!message.empty())
       canvas.drawText(*small, message, middle, bottom / 4, {{255, 226, 120}, 1, true, Align::CENTER});
     if (engine.paused) {

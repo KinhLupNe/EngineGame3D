@@ -39,6 +39,7 @@ private:
 
 public:
   void start(Engine &engine) override {
+    engine.shortcuts = {{"W A S D", "đi"}, {"Ctrl", "giữ để chạy"}, {"Dấu cách", "nhảy"}};
     engine.stage.load(engine.option("--stage").value_or("man1.json"));
     camera = Camera(startPlace(engine) + Vec3(0, 1.62f, 0), 0, -0.1f, 0.1f, 200, engine.getAspect(), 3.14159f / 3);
     engine.render.getScene().set_camera(&camera);

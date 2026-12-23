@@ -271,6 +271,8 @@ void Editor::Impl::chooseLayout(ImGuiID space) {
   ImGui::DockBuilderDockWindow("Cảnh", left);
   ImGui::DockBuilderDockWindow("Tài nguyên", leftLow);
   ImGui::DockBuilderDockWindow("Thuộc tính", right);
+  ImGui::DockBuilderDockWindow("Phím tắt", right);
+  ImGui::DockBuilderDockWindow("Cài đặt", right);
   ImGui::DockBuilderDockWindow("Vật liệu", rightLow);
   ImGui::DockBuilderDockWindow("Nhật ký###log", bottom);
   ImGui::DockBuilderDockWindow("Tốc độ", bottom);
@@ -327,6 +329,10 @@ void Editor::draw() {
   d.drawFiles();
   d.drawView();
   d.drawInspector();
+  d.drawShortcuts();
+  d.drawSettings();
+  if (++d.frames == 3)
+    ImGui::SetWindowFocus("Thuộc tính"); // bảng mới hiện ra sau hay giành chỗ
   d.drawMaterials();
   d.drawTiming();
   d.drawLog();

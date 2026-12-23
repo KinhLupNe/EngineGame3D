@@ -9,29 +9,39 @@ void PhotoMode::enter(Engine &engine) {
   gameCamera = scene.get_camera();
   camera = *gameCamera;
   scene.set_camera(&camera);
-  lens = false;
+  engine.settings.lens = false;
   wasSilent = engine.audio.isPaused();
   engine.audio.setPaused(true);
-  engine.render.startPhoto(!engine.option("--cpu"));
+  begin(engine);
+  const float distance = engine.render.getPhoto()->distanceTo(camera.pos, camera.getForward());
+  middle = distance > 0 ? distance : 30;
+}
+
+void PhotoMode::begin(Engine &engine) {
+  onGpu = engine.settings.photoGpu && !engine.option("--cpu");
+  engine.render.startPhoto(onGpu);
 }
 
 void PhotoMode::leave(Engine &engine) {
   if (!active)
     return;
   active = false;
+  engine.settings.lens = false;
   engine.render.stopPhoto();
   gameCamera->aspect = engine.getAspect(); // có thể vừa đổi độ phân giải
   engine.render.getScene().set_camera(gameCamera);
   engine.audio.setPaused(wasSilent);
 }
 
-void PhotoMode::focus(Engine &engine) {
-  PathTracer &tracer = *engine.render.getPhoto();
-  const float distance = tracer.distanceTo(camera.pos, camera.getForward());
-  tracer.settings.aperture = lens ? 0.16f : 0;
-  tracer.settings.vignette = lens ? 1.0f : 0;
-  if (lens)
-    tracer.settings.focus = distance > 0 ? distance : 30;
+void PhotoMode::applySettings(Engine &engine) {
+  const Settings &s = engine.settings;
+  if (onGpu != (s.photoGpu && !engine.option("--cpu")))
+    begin(engine);
+  PathTracer::Settings &tracer = engine.render.getPhoto()->settings;
+  tracer.smooth = s.photoSmooth;
+  tracer.aperture = s.lens ? s.aperture : 0;
+  tracer.vignette = s.lens ? s.vignette : 0;
+  tracer.focus = !s.lens ? 5 : s.autoFocus ? middle : s.focus;
 }
 
 void PhotoMode::update(Engine &engine) {
@@ -53,20 +63,11 @@ void PhotoMode::update(Engine &engine) {
 
   const bool moved = turn != 0 || tilt != 0 || input.getMouseX() != 0 || input.getMouseY() != 0 ||
                      Vec3::multi(way, way) > 0;
-  if (input.wasPressed(Key::Z)) {
-    lens = !lens;
-    focus(engine);
-  } else if (lens && moved) {
-    focus(engine);
+  if (input.wasPressed(Key::Z))
+    engine.settings.lens = !engine.settings.lens;
+  if (moved || input.wasPressed(Key::Z)) {
+    const float distance = engine.render.getPhoto()->distanceTo(camera.pos, camera.getForward());
+    middle = distance > 0 ? distance : 30;
   }
-}
-
-void PhotoMode::drawHint(Engine &engine, Canvas &canvas, const Font &font) const {
-  const PathTracer &tracer = *engine.render.getPhoto();
-  const std::string text = "Chụp ảnh" + std::string(tracer.isOnGpu() ? "" : " (CPU)") + ", lượt " + std::to_string(tracer.getPasses()) +
-                           "\nF4 thoát   F5 lưu   Z xóa phông";
-  const int height = 2 * font.getLineHeight() + 2;
-  canvas.fillRect({0, canvas.getHeight() - height, font.measure(text) + 10, height}, {0, 0, 0}, 0.4f);
-  canvas.drawText(font, text, 5, canvas.getHeight() - 2 * font.getLineHeight() - 3,
-                  {{235, 235, 225}, 0.85f});
+  applySettings(engine);
 }

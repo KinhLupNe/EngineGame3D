@@ -182,6 +182,8 @@ Bấm `F12` ở bất kỳ game nào, hoặc mở game với `--editor`. Cửa s
 | Thuộc tính | vị trí, vật liệu, vật lý, đèn, hạt, động tác của thứ đang chọn |
 | Vật liệu | kho vật liệu dùng chung. Sửa một cái là mọi vật dùng nó đổi theo. Kéo thả lên vật được |
 | Nhật ký | lỗi, nhắc nhở, tin, kèm file và dòng code |
+| Phím tắt | mọi phím đang dùng được, gồm cả phím riêng của game |
+| Cài đặt | độ phân giải, âm lượng, card hay CPU, khử nhiễu, ống kính. Tự lưu |
 | Tốc độ | mỗi phần của khung hình tốn mấy ms |
 
 `Chạy` cho game chạy, `Dừng` trả các vật về chỗ cũ, `Một bước` đi đúng một bước. `Ctrl+S` lưu, `Ctrl+Z` hoàn tác, `Ctrl+D` nhân đôi. Màn lưu vào `games/<tên>/assets`, kho vật liệu là `materials.json` cùng chỗ.
@@ -203,7 +205,7 @@ Code ném lỗi trong `update` hay `draw`: nếu cửa sổ biên tập đang m�
 
 ### Chế độ chụp ảnh
 
-Bấm `F4` ở bất kỳ game nào: thời gian đứng lại, camera bay tự do (`W A S D`, `dấu cách` lên, `Shift` xuống, giữ `Ctrl` để nhanh, lăn chuột để phóng to), và hình được vẽ bằng path tracing: gương, thủy tinh, bóng mềm, ánh sáng nảy qua lại. Tính bằng card màn hình (Direct3D 11, không cần CUDA) kèm khử nhiễu, nên bay vẫn mượt và ít lốm đốm, đứng yên một giây là sạch. Máy không có card phù hợp thì tự chuyển sang CPU, muốn ép dùng CPU thì thêm `--cpu`. `Z` xóa phông, lấy nét vào giữa màn hình.
+Bấm `F4` ở bất kỳ game nào: thời gian đứng lại, camera bay tự do (`W A S D`, `dấu cách` lên, `Shift` xuống, giữ `Ctrl` để nhanh, lăn chuột để phóng to), và hình được vẽ bằng path tracing: gương, thủy tinh, bóng mềm, ánh sáng nảy qua lại. Tính bằng card màn hình (Direct3D 11, không cần CUDA) kèm khử nhiễu, nên bay vẫn mượt và ít lốm đốm, đứng yên một giây là sạch. Máy không có card phù hợp thì tự chuyển sang CPU, muốn ép dùng CPU thì thêm `--cpu`. `Z` bật tắt độ sâu trường ảnh, chỉnh độ mở và khoảng cách nét trong bảng Cài đặt.
 
 Thuật toán vật liệu, ống kính và cách dồn lượt lấy từ [Path-tracing-Render-CUDA](https://github.com/KinhLupNe/Path-tracing-Render-CUDA), thêm phần dò tia vào tam giác. Mã nằm ở `engine/render/PathTracer` (CPU), `engine/render/GpuTracer` cùng `engine/render/shaders/PathTracer.hlsl` (card màn hình) và `engine/app/PhotoMode`. Hai bản dùng chung công thức và dãy số ngẫu nhiên, bài thử so hai hình với nhau, nên sửa một bên thì phải sửa cả bên kia.
 

@@ -1,6 +1,7 @@
 // Bài thử cho engine, chạy bằng: build.cmd test
 #include "engine/anim/AnimatedModel.h"
 #include "engine/app/Assets.h"
+#include "engine/app/Settings.h"
 #include "engine/app/Timers.h"
 #include "engine/audio/Audio.h"
 #include "engine/data/Data.h"
@@ -2261,7 +2262,23 @@ static void testStage() {
         copy.getObjects().size() == 3 && Log::count(LogLevel::FAIL) == 2 && Log::count(LogLevel::WARN) == 3);
 }
 
+static void testSettings() {
+  Settings s;
+  s.volume = 0.3f;
+  s.width = 320, s.height = 180;
+  s.photoGpu = false;
+  s.aperture = 0.4f;
+  s.lens = true;
+  const Settings back = Settings::fromData(Data::fromText(s.toData().toText()));
+  check("cài đặt lưu rồi đọc lại đúng, riêng ống kính thì luôn tắt lúc mới mở",
+        back.volume == 0.3f && back.width == 320 && !back.photoGpu && back.aperture == 0.4f && !back.lens);
+  const Settings odd = Settings::fromData(Data::fromText(R"({"volume":99,"width":3,"height":180,"focus":-5,"aperture":"to"})"));
+  check("file cài đặt sai số thì kẹp lại cho dùng được",
+        odd.volume == 1 && odd.width == 0 && odd.height == 0 && odd.focus == 0.1f && odd.aperture == 0.16f);
+}
+
 static void runAll() {
+  testSettings();
   testLog();
   testCrash();
   testThrowPlace();
