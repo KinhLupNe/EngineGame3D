@@ -6,6 +6,7 @@
 #define DISPLAY_H
 #include "engine/platform/Input.h"
 #include "engine/render/FrameBuffer.h"
+#include <string>
 
 class Display {
 public:
@@ -16,7 +17,9 @@ public:
   // ghi mọi phím và chuyển động chuột từ lần gọi trước vào input
   virtual void poll(Input &input) = 0;
 
-  // đang giữ chuột để nhìn quanh: bấm chuột vào màn hình thì bắt đầu giữ
+  virtual void setTitle(const std::wstring &title) = 0;
+
+  // Đang giữ chuột để nhìn quanh. Vào game là tự giữ, thả ra rồi thì bấm chuột để giữ lại.
   virtual bool hasMouse() const = 0;
 
   virtual void releaseMouse() = 0;

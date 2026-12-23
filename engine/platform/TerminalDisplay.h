@@ -43,9 +43,15 @@ private:
   TerminalEncoder encoder;
   TerminalMode mode;
   MouseCapture mouse;
+  bool autoCapture = true; // chỉ tự giữ chuột một lần lúc mới vào game
+  void *host = nullptr;    // cửa sổ đang chứa terminal
+
+  void captureMouse();
 
 public:
-  explicit TerminalDisplay(TerminalMode mode = TerminalMode::COLOR);
+  // width, height: kích thước khung hình. Trong terminal do openOwnTerminal mở thì chỉnh
+  // cỡ chữ để mỗi điểm ảnh có đúng một chỗ, hình nét như cửa sổ.
+  TerminalDisplay(TerminalMode mode, int width, int height);
 
   ~TerminalDisplay() override;
 
@@ -61,5 +67,11 @@ public:
   void releaseMouse() override { mouse.stop(); }
 
   void toggleMode();
+
+  void setTitle(const std::wstring &title) override;
 };
+
+// Chạy lại chính chương trình này trong một terminal mới. Các terminal khác không cho
+// chương trình đổi cỡ chữ nên hình sẽ thô. Trả về false nếu không mở được.
+bool openOwnTerminal(const std::wstring &arguments);
 #endif

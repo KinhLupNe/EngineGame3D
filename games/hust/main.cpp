@@ -11,6 +11,7 @@
 // hust.exe --window    : chỉ cửa sổ
 // hust.exe --terminal  : chỉ terminal
 // thêm --ascii         : terminal dùng ký tự thay cho ô màu (đang chơi bấm c để đổi)
+// thêm --here          : dùng luôn terminal đang gõ lệnh, không mở cái mới chữ nhỏ
 int main(int argc, char **argv) {
   const auto has = [&](const char *option) {
     for (int i = 1; i < argc; i++)
@@ -19,6 +20,14 @@ int main(int argc, char **argv) {
     return false;
   };
 
+  if (!has("--window") && !has("--here")) {
+    std::wstring arguments = L"--here";
+    for (int i = 1; i < argc; i++)
+      arguments += L' ' + std::wstring(argv[i], argv[i] + std::strlen(argv[i]));
+    if (openOwnTerminal(arguments))
+      return 0;
+  }
+
   Game game;
   const FrameBuffer &frame = game.getGameRender().getRenderer().getFrameBuffer();
 
@@ -26,9 +35,11 @@ int main(int argc, char **argv) {
   std::unique_ptr<TerminalDisplay> terminal;
   if (!has("--terminal"))
     window = std::make_unique<WindowDisplay>(L"HUST", frame.getWidth(), frame.getHeight());
-  if (!has("--window"))
-    terminal = std::make_unique<TerminalDisplay>(has("--ascii") ? TerminalMode::ASCII
-                                                                : TerminalMode::COLOR);
+  if (!has("--window")) {
+    terminal = std::make_unique<TerminalDisplay>(
+        has("--ascii") ? TerminalMode::ASCII : TerminalMode::COLOR, frame.getWidth(),
+        frame.getHeight());
+  }
   std::vector<Display *> displays;
   if (window)
     displays.push_back(window.get());
@@ -83,9 +94,12 @@ int main(int argc, char **argv) {
       framesShown++;
     }
 
-    if (window && currentTime - titleTime >= std::chrono::seconds(1)) {
-      window->setTitle(L"HUST - " + std::to_wstring(framesShown) + L" hình/giây" +
-                       (hasMouse() ? L"" : L" - bấm chuột vào đây để nhìn quanh"));
+    if (currentTime - titleTime >= std::chrono::seconds(1)) {
+      const std::wstring title = L"HUST - " + std::to_wstring(framesShown) + L" hình/giây" +
+                                 (hasMouse() ? L" - Esc để thả chuột"
+                                             : L" - bấm chuột vào đây để nhìn quanh");
+      for (Display *display : displays)
+        display->setTitle(title);
       framesShown = 0;
       titleTime = currentTime;
     }

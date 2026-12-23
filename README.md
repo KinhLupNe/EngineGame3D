@@ -115,15 +115,15 @@ Sau khi build, chạy `out\build\x64-release\games\hust\hust.exe`.
 | `hust.exe --terminal` | chỉ terminal, bằng ô màu |
 | `hust.exe --terminal --ascii` | chỉ terminal, bằng ký tự |
 
-Hình trong terminal tự co cho vừa. Muốn nét hơn thì phóng to terminal hoặc thu nhỏ chữ.
+Game tự mở một terminal riêng chữ nhỏ để đủ chỗ cho cả 320 x 180 điểm. Thêm `--here` nếu muốn chơi ngay trong terminal đang gõ lệnh, khi đó hình tự co cho vừa nên sẽ thô hơn.
 
 | Phím | Việc |
 |---|---|
 | `W A S D` | đi, giữ nhiều phím cùng lúc được |
-| chuột hoặc phím mũi tên | nhìn quanh, bấm chuột vào màn hình để bắt đầu |
+| chuột hoặc phím mũi tên | nhìn quanh |
 | `dấu cách`, `Shift` | lên, xuống |
 | `C` | terminal đổi giữa ô màu và ký tự |
-| `Esc` | thả chuột, bấm lần nữa để thoát |
+| `Esc` | thả chuột (bấm chuột vào game để giữ lại), bấm lần nữa để thoát |
 
 Có rất nhiều game mà tôi sẽ phát triển dựa vào engine này, bạn vào thư mục game, chỉ cần gọi ra là trải nghiệm game đó
 

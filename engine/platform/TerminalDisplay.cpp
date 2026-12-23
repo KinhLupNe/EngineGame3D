@@ -133,7 +133,46 @@ static BOOL WINAPI onConsoleClose(DWORD) {
   return FALSE; // để Windows đóng chương trình như bình thường
 }
 
-TerminalDisplay::TerminalDisplay(TerminalMode mode) : mode(mode) {
+// cửa sổ của console cổ điển, nullptr nếu đang chạy trong terminal khác
+static HWND classicConsole() {
+  HWND window = GetConsoleWindow();
+  wchar_t name[32] = L"";
+  GetClassNameW(window, name, 32);
+  return std::wstring(name) == L"ConsoleWindowClass" ? window : nullptr;
+}
+
+// đổi cỡ chữ và kích thước terminal để chứa đủ width x height điểm ảnh
+static void fitConsole(HANDLE output, int width, int height) {
+  const int columns = width, rows = (height + 1) / 2; // mỗi ô chứa hai điểm chồng nhau
+  COORD largest{};
+  // thử từ chữ to xuống nhỏ, lấy cỡ đầu tiên mà cả khung lọt màn hình
+  for (SHORT size = 24; size >= 4; size -= 2) {
+    CONSOLE_FONT_INFOEX font{};
+    font.cbSize = sizeof(font);
+    font.dwFontSize = {0, size};
+    font.FontFamily = FF_DONTCARE;
+    font.FontWeight = FW_NORMAL;
+    wcscpy_s(font.FaceName, L"Consolas");
+    SetCurrentConsoleFontEx(output, FALSE, &font);
+    largest = GetLargestConsoleWindowSize(output);
+    if (largest.X >= columns && largest.Y >= rows)
+      break;
+  }
+
+  // thu cửa sổ về một ô trước, vì vùng đệm không được nhỏ hơn cửa sổ
+  const COORD size{static_cast<SHORT>(std::min<int>(columns, largest.X)),
+                   static_cast<SHORT>(std::min<int>(rows, largest.Y))};
+  const SMALL_RECT tiny{0, 0, 0, 0};
+  const SMALL_RECT full{0, 0, static_cast<SHORT>(size.X - 1), static_cast<SHORT>(size.Y - 1)};
+  SetConsoleWindowInfo(output, TRUE, &tiny);
+  SetConsoleScreenBufferSize(output, size);
+  SetConsoleWindowInfo(output, TRUE, &full);
+  // thanh cuộn hiện ra lúc vùng đệm còn lớn hơn cửa sổ, nó chiếm mất mấy ô ở mép
+  ShowScrollBar(GetConsoleWindow(), SB_BOTH, FALSE);
+  SetConsoleWindowInfo(output, TRUE, &full);
+}
+
+TerminalDisplay::TerminalDisplay(TerminalMode mode, int width, int height) : mode(mode) {
   HANDLE output = GetStdHandle(STD_OUTPUT_HANDLE);
   if (GetConsoleMode(output, &originalMode))
     SetConsoleMode(output, originalMode | ENABLE_PROCESSED_OUTPUT |
@@ -147,7 +186,10 @@ TerminalDisplay::TerminalDisplay(TerminalMode mode) : mode(mode) {
   originalCodePage = GetConsoleOutputCP();
   SetConsoleOutputCP(CP_UTF8);
   SetConsoleCtrlHandler(onConsoleClose, TRUE);
+  if (classicConsole())
+    fitConsole(output, width, height); // phải làm trước khi sang màn hình phụ
   send("\x1b[?1049h\x1b[?25l"); // màn hình phụ, giấu con trỏ
+  host = GetForegroundWindow();
 }
 
 TerminalDisplay::~TerminalDisplay() {
@@ -178,6 +220,10 @@ void TerminalDisplay::poll(Input &input) {
       if (record.EventType == KEY_EVENT) {
         const KEY_EVENT_RECORD &key = record.Event.KeyEvent;
         input.setKey(static_cast<uint8_t>(key.wVirtualKeyCode), key.bKeyDown);
+        if (autoCapture && key.bKeyDown) {
+          host = GetForegroundWindow(); // gõ được phím nghĩa là terminal đang ở trước mặt
+          captureMouse();
+        }
       } else if (record.EventType == FOCUS_EVENT && !record.Event.FocusEvent.bSetFocus) {
         mouse.stop();
         input.releaseAll();
@@ -190,14 +236,50 @@ void TerminalDisplay::poll(Input &input) {
           input.setKey(Key::MouseRight, event.dwButtonState & RIGHTMOST_BUTTON_PRESSED);
         } else if (event.dwEventFlags == 0 && event.dwButtonState == 0) {
           // giữ chuột từ lúc nhả nút, để cú bấm này không lọt vào game
-          mouse.startHere();
+          host = GetForegroundWindow();
+          captureMouse();
+        } else if (autoCapture && event.dwEventFlags == MOUSE_MOVED) {
+          captureMouse(); // chuột vừa rê vào terminal
         }
       }
     }
   }
+  if (mouse.isActive() && GetForegroundWindow() != host) {
+    mouse.stop();
+    input.releaseAll();
+  }
   mouse.poll(input);
+}
+
+void TerminalDisplay::captureMouse() {
+  if (HWND console = classicConsole())
+    host = console;
+  if (GetForegroundWindow() != host)
+    return; // người chơi đang dùng chương trình khác, đừng giành chuột
+  mouse.startHere();
+  autoCapture = false;
 }
 
 void TerminalDisplay::toggleMode() {
   mode = mode == TerminalMode::COLOR ? TerminalMode::ASCII : TerminalMode::COLOR;
+}
+
+void TerminalDisplay::setTitle(const std::wstring &title) { SetConsoleTitleW(title.c_str()); }
+
+bool openOwnTerminal(const std::wstring &arguments) {
+  wchar_t program[MAX_PATH];
+  GetModuleFileNameW(nullptr, program, MAX_PATH);
+  std::wstring command = L"conhost.exe \"" + std::wstring(program) + L"\" " + arguments;
+  STARTUPINFOW startup{};
+  GetStartupInfoW(&startup); // giữ cách hiện cửa sổ mà người mở game yêu cầu
+  startup.dwFlags &= STARTF_USESHOWWINDOW;
+  startup.lpReserved2 = nullptr;
+  startup.cbReserved2 = 0;
+  PROCESS_INFORMATION process{};
+  if (!CreateProcessW(nullptr, command.data(), nullptr, nullptr, FALSE, CREATE_NEW_CONSOLE,
+                      nullptr, nullptr, &startup, &process))
+    return false;
+  CloseHandle(process.hThread);
+  CloseHandle(process.hProcess);
+  return true;
 }

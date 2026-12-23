@@ -12,20 +12,26 @@ struct WindowDisplay::Impl {
   HWND window = nullptr;
   bool open = true;
   bool lostFocus = false;
+  bool autoCapture = true; // chỉ tự giữ chuột một lần lúc mới vào game
   Input *input = nullptr; // chỉ có trong lúc poll()
   MouseCapture mouse;
 
-  // cú bấm đầu tiên chỉ để giữ chuột, từ cú sau mới tính cho game
+  void captureMouse() {
+    RECT client;
+    GetClientRect(window, &client);
+    POINT center{client.right / 2, client.bottom / 2};
+    ClientToScreen(window, &center);
+    mouse.start(center.x, center.y);
+    SetCursor(nullptr);
+    autoCapture = false;
+  }
+
+  // cú bấm để giữ lại chuột không tính cho game, từ cú sau mới tính
   void onMouseButton(Key key, bool isDown) {
     if (mouse.isActive() || !isDown) {
       input->setKey(key, isDown);
     } else if (GetFocus() == window) {
-      RECT client;
-      GetClientRect(window, &client);
-      POINT center{client.right / 2, client.bottom / 2};
-      ClientToScreen(window, &center);
-      mouse.start(center.x, center.y);
-      SetCursor(nullptr);
+      captureMouse();
     }
   }
 
@@ -148,6 +154,8 @@ void WindowDisplay::poll(Input &input) {
     impl->mouse.stop();
     input.releaseAll();
   }
+  if (impl->autoCapture && GetForegroundWindow() == impl->window)
+    impl->captureMouse();
   impl->mouse.poll(input);
 }
 

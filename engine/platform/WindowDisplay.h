@@ -29,6 +29,6 @@ public:
 
   bool isOpen() const override;
 
-  void setTitle(const std::wstring &title);
+  void setTitle(const std::wstring &title) override;
 };
 #endif
