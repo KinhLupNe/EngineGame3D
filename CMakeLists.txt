@@ -81,6 +81,7 @@ target_link_libraries(physics PUBLIC engine PRIVATE Jolt)
 add_library(voxel STATIC
         modules/voxel/World.cpp
         modules/voxel/WorldMesh.cpp
+        modules/voxel/WorldModels.cpp
 )
 target_link_libraries(voxel PUBLIC engine)
 

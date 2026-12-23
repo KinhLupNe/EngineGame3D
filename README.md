@@ -107,7 +107,7 @@ engine/       Phần dùng chung cho mọi thể loại game, không gọi tới
   app/        Vòng lặp chung: cửa sổ, terminal, phím chuột, nhịp thời gian
   platform/   Cửa sổ, terminal, phím và chuột, nhịp thời gian, đọc ảnh, tìm file assets
 modules/      Phần phụ, game nào cần thì bật trong CMakeLists.txt
-  voxel/      Thế giới ghép từ khối vuông, bắn tia; loại khối do game tự khai báo
+  voxel/      Thế giới ghép từ khối vuông, chia mảnh, bắn tia; loại khối do game tự khai báo
 games/        Mỗi game một thư mục, có assets riêng
   hust/       Chữ HUST bằng khối, đi lại, đập và đặt khối
   physics_demo/  Cảnh thử vật lý: kim tự tháp thùng, domino, dốc, cửa, bắn bóng

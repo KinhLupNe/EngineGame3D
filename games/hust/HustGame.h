@@ -6,13 +6,14 @@
 #define HUST_GAME_H
 #include "engine/app/Game.h"
 #include "games/hust/Player.h"
-#include "modules/voxel/World.h"
+#include "modules/voxel/WorldModels.h"
 #include <deque>
 
 class HustGame : public Game {
 private:
   Camera cam;
   World world;
+  std::unique_ptr<WorldModels> worldModels;
   Player player;
   // deque: thêm model mới không làm đổi địa chỉ các model cũ mà scene đang giữ
   std::deque<Model> models;
@@ -20,8 +21,6 @@ private:
   std::vector<Box> obstacles; // cột trụ, thứ duy nhất phải tránh mà không phải khối
   float hour = 9; // giờ trong game, từ 0 tới 24
   float time = 0; // giây, dùng cho lửa bập bùng
-
-  void rebuildWorld();
 
   // ngắm khối: hiện viền, chuột trái đập, chuột phải đặt gạch
   void updateAim(Engine &engine);

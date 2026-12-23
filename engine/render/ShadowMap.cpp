@@ -1,5 +1,4 @@
 #include "engine/render/ShadowMap.h"
-#include "engine/render/Rasterization.h"
 #include <algorithm>
 #include <cmath>
 
@@ -29,30 +28,29 @@ ScreenPoint ShadowMap::project(const Vec3 &world) const {
 }
 
 void ShadowMap::addTriangle(const ScreenPoint &a, const ScreenPoint &b, const ScreenPoint &c,
-                            uint32_t triangle) {
+                            uint32_t triangle, const Texture *texture, const Vec2 *uv,
+                            const Tile &tile) {
   // mặt quay lưng với mặt trời tự bị bỏ, vì vật kín luôn có mặt trước che rồi
-  rasterizeTriangle(a, b, c, size, size, [&](int x, int y, float z, float, float) {
+  rasterizeTriangle(a, b, c, tile, [&](int x, int y, float z, float wb, float wc) {
     const size_t i = static_cast<size_t>(y) * size + x;
     if (z >= depths[i])
       return;
+    if (texture) {
+      const float u = uv[0].x + wb * (uv[1].x - uv[0].x) + wc * (uv[2].x - uv[0].x);
+      const float v = uv[0].y + wb * (uv[1].y - uv[0].y) + wc * (uv[2].y - uv[0].y);
+      if (texture->sample(u, v).alpha < 128)
+        return;
+    }
     depths[i] = z;
     if (!triangles.empty())
       triangles[i] = triangle;
   });
 }
 
-void ShadowMap::addTriangle(const ScreenPoint &a, const ScreenPoint &b, const ScreenPoint &c,
-                            uint32_t triangle, const Texture &texture, const Vec2 *uv) {
-  rasterizeTriangle(a, b, c, size, size, [&](int x, int y, float z, float wb, float wc) {
-    const size_t i = static_cast<size_t>(y) * size + x;
-    const float u = uv[0].x + wb * (uv[1].x - uv[0].x) + wc * (uv[2].x - uv[0].x);
-    const float v = uv[0].y + wb * (uv[1].y - uv[0].y) + wc * (uv[2].y - uv[0].y);
-    if (z >= depths[i] || texture.sample(u, v).alpha < 128)
-      return;
-    depths[i] = z;
-    if (!triangles.empty())
-      triangles[i] = triangle;
-  });
+bool ShadowMap::reaches(const Vec3 &center, float radius) const {
+  const float x = Vec3::multi(right, center) - left, y = Vec3::multi(up, center) - bottom;
+  const float across = 2 * this->radius;
+  return x > -radius && y > -radius && x < across + radius && y < across + radius;
 }
 
 void ShadowMap::collectPatches(const Vec3 &sunlight, std::vector<LitPatch> &out) const {

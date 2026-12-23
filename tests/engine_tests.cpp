@@ -12,6 +12,7 @@
 #include "engine/scene/CameraRig.h"
 #include "modules/voxel/Raycast.h"
 #include "modules/voxel/WorldMesh.h"
+#include "modules/voxel/WorldModels.h"
 #include <algorithm>
 #include <atomic>
 #include <cstdio>
@@ -1038,6 +1039,106 @@ static void testBounce() {
   check("ánh sáng hắt: camera đi không bị nhấp nháy", jump <= 4);
 }
 
+// Cảnh lộn xộn: vẽ chung mọi vật, so với vẽ bằng cách tắt việc bỏ vật ngoài tầm nhìn.
+// Bỏ nhầm một vật là hình khác ngay.
+static void testCulling() {
+  std::deque<Model> models;
+  const auto box = std::make_shared<Mesh>(Mesh::createBox(Vec3(1, 1, 1)));
+  const auto ball = std::make_shared<Mesh>(Mesh::createSphere(0.6f, 12));
+  // cùng những vật đó nhưng gộp thành một lưới khổng lồ: luôn được coi là nằm trong tầm nhìn
+  auto all = std::make_shared<Mesh>();
+  for (int i = 0; i < 260; i++) {
+    Model &m = models.emplace_back(
+        Vec3(i * 37 % 41 - 20.0f, i * 17 % 13 - 6.0f, i * 29 % 43 - 21.0f), i % 3 ? box : ball);
+    m.rotation = Vec3(i * 0.7f, i * 0.3f, 0);
+    m.scale = Vec3(1, 0.5f + i % 5 * 0.6f, 1);
+    m.color = {static_cast<uint8_t>(i * 13), static_cast<uint8_t>(i * 7), static_cast<uint8_t>(i * 29)};
+  }
+  for (Model &m : models) {
+    const Mat4 world = m.getWorldMatrix();
+    const uint32_t first = static_cast<uint32_t>(all->vertices.size());
+    for (const Vertex &v : m.mesh->vertices) {
+      const Vec4 p = world * Vec4(v.positon.x, v.positon.y, v.positon.z, 1);
+      all->vertices.emplace_back(Vec3(p.x, p.y, p.z), Vec3());
+    }
+    for (uint32_t index : m.mesh->indices)
+      all->indices.push_back(first + index);
+    all->triangleColors.insert(all->triangleColors.end(), m.mesh->indices.size() / 3, m.color);
+  }
+  ball->smooth = false;
+  Model merged(Vec3(0, 0, 0), all);
+
+  Render apart(96, 64), together(96, 64);
+  Camera eye(Vec3(), 0, 0, 0.1f, 60, 1.5f, 1.0f);
+  for (Render *render : {&apart, &together}) {
+    render->getScene().set_camera(&eye);
+    render->getShader().getDistantLight().setDir(Vec3(0.4f, 0.8f, 0.3f));
+    render->setShadows(512, 16);
+  }
+  for (Model &m : models)
+    apart.getScene().addModel(&m);
+  together.getScene().addModel(&merged);
+  int different = 0;
+  for (int i = 0; i < 60; i++) {
+    eye.pos = Vec3(std::sin(i * 0.9f) * 12, std::sin(i * 0.4f) * 5, std::cos(i * 0.7f) * 12);
+    eye.yaw = i * 0.61f;
+    eye.pitch = std::sin(i * 1.1f);
+    apart.drawFrame();
+    together.drawFrame();
+    const Image &a = apart.getFrameBuffer().getPixels(), &b = together.getFrameBuffer().getPixels();
+    for (size_t k = 0; k < a.size(); k++)
+      different += std::abs(a[k].light - b[k].light) > 3;
+  }
+  // tọa độ tính theo hai đường khác nhau nên vài điểm ở mép lệch là bình thường
+  check("bỏ vật ngoài tầm nhìn: không bỏ nhầm vật nào", different < 60 * 96 * 64 / 1000);
+}
+
+static void testWorldModels() {
+  TestWorld world(40, 20, 40);
+  uint32_t seed = 7;
+  const auto random = [&](int limit) {
+    seed = seed * 1103515245 + 12345;
+    return static_cast<int>((seed >> 16 & 32767) % limit);
+  };
+  for (int i = 0; i < 6000; i++)
+    world.setBlock(random(40), random(20), random(40), static_cast<BlockId>(1 + random(3)));
+
+  Camera eye(Vec3(20, 24, 60), 0, -0.4f, 0.1f, 200, 1, 1.0f);
+  const auto picture = [&](Scene &source) {
+    Render render(SIZE, SIZE);
+    render.disableShadows();
+    render.getScene().set_camera(&eye);
+    for (Model *model : source.get_models())
+      render.getScene().addModel(model);
+    Image all;
+    for (int i = 0; i < 6; i++) {
+      eye.pos = Vec3(20 + std::sin(i * 1.05f) * 40, 24, 20 + std::cos(i * 1.05f) * 40);
+      eye.yaw = i * 1.05f;
+      render.drawFrame();
+      const Image &p = render.getFrameBuffer().getPixels();
+      all.insert(all.end(), p.begin(), p.end());
+    }
+    return all;
+  };
+  const auto whole = [&] {
+    Model model(Vec3(0, 0, 0), std::make_shared<Mesh>(buildWorldMesh(world)));
+    Scene scene;
+    scene.addModel(&model);
+    return picture(scene);
+  };
+  WorldModels chunks(world);
+  Scene scene;
+  chunks.addTo(scene);
+  const bool sameAtFirst = picture(scene) == whole();
+  for (int i = 0; i < 400; i++) { // đập và đặt lung tung, gồm cả khối ở mép các mảnh
+    const int x = i % 3 ? random(40) : 15 + random(2), y = random(20), z = random(40);
+    world.setBlock(x, y, z, static_cast<BlockId>(random(4)));
+    chunks.rebuildAround(x, y, z);
+  }
+  check("chia mảnh: hình giống hệt dựng cả thế giới một lần", sameAtFirst);
+  check("chia mảnh: đập và đặt 400 khối vẫn giống hệt", picture(scene) == whole());
+}
+
 static void testBigFloor() {
   // đứng giữa một tấm sàn lớn, nhìn chếch xuống: quay hướng nào cũng phải thấy sàn
   Model floor(Vec3(0, 0, 0), std::make_shared<Mesh>(Mesh::createBox(Vec3(60, 1, 60))));
@@ -1145,6 +1246,8 @@ int main() {
   testSpot();
   testLampShadow();
   testBounce();
+  testCulling();
+  testWorldModels();
   testBigFloor();
   testBody();
   testPhysics();

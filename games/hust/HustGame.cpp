@@ -4,7 +4,6 @@
 #include "games/hust/Blocks.h"
 #include "games/hust/Cube.h"
 #include "modules/voxel/Raycast.h"
-#include "modules/voxel/WorldMesh.h"
 #include <cstdlib>
 
 void HustGame::start(Engine &engine) {
@@ -29,11 +28,10 @@ void HustGame::start(Engine &engine) {
   world = World(17, 12, 21, blocks);
   world.loadWorldFromFile(assetPath("worldMap.txt"));
 
-  // sinh model từ mesh của world
-  models.emplace_back(Vec3(0, 0, 0));
-  rebuildWorld();
+  worldModels = std::make_unique<WorldModels>(world);
+  worldModels->addTo(renderer.getScene());
 
-  // model đối tượng thứ 2
+  // khối lập phương bay
   auto cubeMesh = std::make_shared<Mesh>(Mesh::createCube(1.0f, 1.0f, 1.0f));
   Cube cube(Vec3(10, 8, 7), Vec3(1.5, 1.5, 1.5),
             Vec3(3.14 / 8, 3.14 / 10, 3.14 / 12), cubeMesh);
@@ -62,10 +60,6 @@ void HustGame::start(Engine &engine) {
     renderer.getScene().addModel(&model);
 }
 
-void HustGame::rebuildWorld() {
-  models[0].mesh = std::make_shared<Mesh>(buildWorldMesh(world));
-}
-
 void HustGame::updateAim(Engine &engine) {
   Render &renderer = engine.render;
   const Input &input = engine.input;
@@ -84,14 +78,14 @@ void HustGame::updateAim(Engine &engine) {
 
   if (input.wasPressed(Key::MouseLeft)) {
     world.setBlock(hit->x, hit->y, hit->z, AIR);
-    rebuildWorld();
+    worldModels->rebuildAround(hit->x, hit->y, hit->z);
   } else if (input.wasPressed(Key::MouseRight)) {
     const int x = hit->x + hit->nx, y = hit->y + hit->ny, z = hit->z + hit->nz;
     const Vec3 place = corner(x, y, z);
     if (Box{place, place + Vec3(1, 1, 1)}.overlaps(player.getBody().box()))
       return; // không xây gạch vào người mình
     world.setBlock(x, y, z, BRICK);
-    rebuildWorld();
+    worldModels->rebuildAround(x, y, z);
   }
 }
 
@@ -133,9 +127,9 @@ void HustGame::update(Engine &engine) {
   if (a >= 6.28f) {
     a = 0;
   }
-  this->models[1].rotation =
-      this->models[1].rotation + Vec3(0.03f, 0.03f, 0.03f);
+  this->models[0].rotation =
+      this->models[0].rotation + Vec3(0.03f, 0.03f, 0.03f);
 
-  this->models[1].position.x = 8 + cos(a) * 12;
-  this->models[1].position.y = 3 + sin(a) * 8;
+  this->models[0].position.x = 8 + cos(a) * 12;
+  this->models[0].position.y = 3 + sin(a) * 8;
 }

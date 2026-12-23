@@ -11,6 +11,7 @@
 #include "engine/render/FrameBuffer.h"
 #include "engine/render/LampShadow.h"
 #include "engine/render/Pipeline.h"
+#include "engine/render/Rasterization.h"
 #include "engine/render/ShadowMap.h"
 #include "engine/render/Sky.h"
 #include "engine/scene/Scene.h"
@@ -72,6 +73,45 @@ private:
     uint32_t firstTriangle; // tam giác của nó bắt đầu từ số mấy trong cả cảnh
     Vec3 center;            // quả cầu bao quanh
     float radius;
+    bool seen;  // có thể nằm trong khung hình
+    bool casts; // có thể đổ bóng vào chỗ đang xét, nên cần tọa độ thế giới
+  };
+
+  // Một phần tam giác của một model. Chia nhỏ để các nhân CPU làm đều nhau.
+  struct Batch {
+    uint32_t item; // số thứ tự trong posed
+    uint32_t firstIndex, lastIndex;
+  };
+
+  // tam giác đã cắt xong, chờ tô
+  struct ScreenTriangle {
+    ScreenPoint points[3];
+    float inverseW[3];
+    float b[3], c[3]; // vị trí trong tam giác gốc, đã chia cho w
+    uint32_t face;
+    Tile area; // vùng màn hình nó chạm tới
+  };
+
+  // kết quả của một Batch, nối lại đúng thứ tự thì y như làm tuần tự
+  struct BatchResult {
+    std::vector<Face> faces;
+    std::vector<ScreenTriangle> triangles;
+    std::vector<Translucent> translucents;
+    uint32_t firstFace = 0;
+    Tile area; // vùng mà cả nhóm chạm tới, ô nào không liên quan thì bỏ qua cả nhóm
+  };
+
+  struct SunTriangle {
+    ScreenPoint points[3];
+    uint32_t triangle;
+    Tile area;
+    const Texture *texture;
+    const Vec2 *uv;
+  };
+
+  struct SunResult {
+    std::vector<SunTriangle> triangles;
+    Tile area;
   };
 
   struct Lamp {
@@ -99,6 +139,9 @@ private:
   std::vector<std::vector<Lamp>> tileLights;
   std::vector<LampShadow> lampShadows;
   std::vector<Posed> posed;
+  std::vector<Batch> batches;
+  std::vector<BatchResult> results;
+  std::vector<SunResult> sunResults;
   std::vector<Vec3> worldVertices;
 
   float bounceStrength = 0;
@@ -107,19 +150,24 @@ private:
   std::vector<BounceLight::Source> bounceSources;
   std::vector<Line> lines;
 
-  void poseModels();
+  // tìm chỗ đứng và quả cầu bao quanh của mọi model, vật nào không cần tới thì bỏ sớm
+  void poseModels(const View &view);
+
+  void makeBatches(bool Posed::*wanted);
 
   void drawSunShadow();
 
   // gọi draw(a, b, c, số thứ tự tam giác, ảnh đục lỗ hoặc nullptr, uv) cho mọi tam giác chắn sáng
   template <typename Draw>
-  void eachBlocker(const Posed &item, Draw draw) const;
+  void eachBlocker(const Posed &item, size_t firstIndex, size_t lastIndex, Draw draw) const;
 
   void updateBounce(const View &view);
 
   void drawSurfaces(const View &view);
 
-  void drawModel(const Model &model, const Mat4 &viewProjection, const View &view);
+  void drawTile(const Tile &tile, const View &view);
+
+  void prepareBatch(const Batch &batch, const View &view, BatchResult &result) const;
 
   void drawTranslucents(const View &view);
 
@@ -137,11 +185,14 @@ private:
   static float distanceAt(float depth, const View &view);
 
   // màu của ảnh dán tại điểm này, slant là độ nghiêng của mặt: 1 là nhìn thẳng, 0 là nhìn ngang
-  const Texel &texelAt(const Face &face, const Surface &surface, float distance, float slant,
-                       const View &view) const;
+  static const Texel &texelAt(const Face &face, const Surface &surface, float distance,
+                              float slant, const View &view);
 
   // màu sau khi chiếu sáng, alpha cho biết đục tới đâu
   Pixel shade(int x, int y, const Surface &surface, const View &view, uint8_t &alpha) const;
+
+  // vật nằm trong quả cầu này có thể lọt vào khung hình không
+  static bool isInView(const Vec3 &center, float radius, const View &view);
 
 public:
   Render() = default;

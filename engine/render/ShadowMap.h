@@ -8,6 +8,7 @@
 #define SHADOW_MAP_H
 #include "engine/math/Math.h"
 #include "engine/render/LitPatch.h"
+#include "engine/render/Rasterization.h"
 #include "engine/render/Texture.h"
 #include "engine/scene/Vertex.h"
 #include <vector>
@@ -34,13 +35,16 @@ public:
 
   ScreenPoint project(const Vec3 &world) const;
 
-  // thêm một tam giác chắn nắng, các đỉnh đã qua project()
+  // Thêm một tam giác chắn nắng, các đỉnh đã qua project(). texture khác nullptr thì nắng lọt
+  // qua chỗ thủng trên ảnh. Chỉ ghi phần nằm trong tile, nên nhiều luồng gọi cùng lúc được, miễn
+  // là mỗi luồng một ô.
   void addTriangle(const ScreenPoint &a, const ScreenPoint &b, const ScreenPoint &c,
-                   uint32_t triangle);
+                   uint32_t triangle, const Texture *texture, const Vec2 *uv, const Tile &tile);
 
-  // như trên nhưng nắng lọt qua chỗ thủng trên ảnh
-  void addTriangle(const ScreenPoint &a, const ScreenPoint &b, const ScreenPoint &c,
-                   uint32_t triangle, const Texture &texture, const Vec2 *uv);
+  int getSize() const { return size; }
+
+  // quả cầu này có thể đổ bóng vào vùng đang xét không
+  bool reaches(const Vec3 &center, float radius) const;
 
   // phần nắng tới được điểm này: 0 là trong bóng, 1 là ngoài nắng
   float lightAt(const Vec3 &world, const Vec3 &normal) const;

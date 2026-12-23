@@ -9,21 +9,10 @@ static const uint32_t NO_FACE = 0xFFFFFFFF;
 
 void Render::drawFrame() {
   const View view = makeView();
-  const bool needPosed =
-      shadow || std::any_of(scene.get_lights().begin(), scene.get_lights().end(),
-                            [](const PointLight *light) { return light->hasShadows(); });
-  // nhìn từ mặt trời và nhìn từ camera là hai việc riêng, làm cùng lúc
-  parallelFor(2, [&](int first, int last) {
-    for (int job = first; job < last; job++) {
-      if (job == 0) {
-        drawSurfaces(view);
-      } else if (needPosed) {
-        poseModels();
-        if (shadow)
-          drawSunShadow();
-      }
-    }
-  });
+  poseModels(view);
+  if (shadow)
+    drawSunShadow();
+  drawSurfaces(view);
   assignLights(view);
   if (bounceStrength > 0)
     updateBounce(view);
@@ -123,8 +112,9 @@ void Render::assignLights(const View &view) {
         const float limit = light.getRadius() + item.radius;
         if (Vec3::multi(d, d) > limit * limit)
           continue; // ánh đèn không tới
-        eachBlocker(item, [&](const Vec3 &a, const Vec3 &b, const Vec3 &c, uint32_t triangle,
-                              const Texture *texture, const Vec2 *uv) {
+        eachBlocker(item, 0, item.model->mesh->indices.size(),
+                    [&](const Vec3 &a, const Vec3 &b, const Vec3 &c, uint32_t triangle,
+                        const Texture *texture, const Vec2 *uv) {
           map.addTriangle(a, b, c, triangle, texture, uv);
         });
       }
@@ -144,36 +134,109 @@ static const Texture *textureOf(const Mesh &mesh, size_t triangle) {
   return &(*mesh.textures)[mesh.triangleTextures.empty() ? 0 : mesh.triangleTextures[triangle]];
 }
 
-// Đưa mọi đỉnh vào thế giới một lần, mặt trời và các đèn cùng dùng
-void Render::poseModels() {
+bool Render::isInView(const Vec3 &center, float radius, const View &view) {
+  const Vec3 d = center - view.position;
+  const float ahead = Vec3::multi(d, view.forward);
+  if (ahead + radius < view.zNear || ahead - radius > view.zFar)
+    return false;
+  // khoảng cách tới mặt bên của khung nhìn, âm là nằm ngoài
+  const auto outside = [&](const Vec3 &axis, float half) {
+    return ahead * half - std::abs(Vec3::multi(d, axis)) < -radius * std::sqrt(1 + half * half);
+  };
+  return !outside(view.right, view.halfWidth) && !outside(view.up, view.halfHeight);
+}
+
+void Render::poseModels(const View &view) {
   posed.clear();
-  worldVertices.clear();
-  uint32_t triangles = 0;
+  uint32_t vertices = 0, triangles = 0;
   for (const Model *model : scene.get_models()) {
     if (!model->mesh || model->mesh->vertices.empty())
-      continue;
-    const Mat4 world = model->getWorldMatrix();
-    Posed item{model, static_cast<uint32_t>(worldVertices.size()), triangles, Vec3(), 0};
-    Vec3 low(1e9f, 1e9f, 1e9f), high(-1e9f, -1e9f, -1e9f);
-    for (const Vertex &vertex : model->mesh->vertices) {
-      const Vec3 &p = vertex.positon;
-      const Vec4 moved = world * Vec4(p.x, p.y, p.z, 1);
-      worldVertices.emplace_back(moved.x, moved.y, moved.z);
-      low = Vec3((std::min)(low.x, moved.x), (std::min)(low.y, moved.y), (std::min)(low.z, moved.z));
-      high = Vec3((std::max)(high.x, moved.x), (std::max)(high.y, moved.y), (std::max)(high.z, moved.z));
-    }
-    item.center = (low + high) * 0.5f;
-    const Vec3 half = (high - low) * 0.5f;
-    item.radius = std::sqrt(Vec3::multi(half, half));
-    posed.push_back(item);
+      continue; // model chưa có lưới thì không có gì để vẽ
+    posed.push_back({model, vertices, triangles, Vec3(), 0, false, false});
+    vertices += static_cast<uint32_t>(model->mesh->vertices.size());
     triangles += static_cast<uint32_t>(model->mesh->indices.size() / 3);
+  }
+  clipPositions.resize(vertices);
+  normals.resize(vertices);
+  worldVertices.resize(vertices);
+
+  const auto &lights = scene.get_lights();
+  if (shadow) {
+    const Vec3 center = view.position + view.forward * (shadow->getRadius() * 0.7f);
+    shadow->begin(shader.getDistantLight().getDir().normalize(), center, bounceStrength > 0);
+  }
+  const Mat4 viewProjection = scene.get_camera()->getProjectionMatrix() *
+                              scene.get_camera()->getViewMatrix();
+
+  parallelFor(static_cast<int>(posed.size()), [&](int first, int last) {
+    for (int i = first; i < last; i++) {
+      Posed &item = posed[i];
+      const Model &model = *item.model;
+      const Mesh &mesh = *model.mesh;
+      const Mat4 world = model.getWorldMatrix();
+
+      // quả cầu bao quanh: đo hộp của lưới rồi đưa vào thế giới
+      Vec3 low = mesh.vertices[0].positon, high = low;
+      for (const Vertex &vertex : mesh.vertices) {
+        const Vec3 &p = vertex.positon;
+        low = Vec3((std::min)(low.x, p.x), (std::min)(low.y, p.y), (std::min)(low.z, p.z));
+        high = Vec3((std::max)(high.x, p.x), (std::max)(high.y, p.y), (std::max)(high.z, p.z));
+      }
+      const auto move = [&](const Vec3 &p) {
+        const Vec4 moved = world * Vec4(p.x, p.y, p.z, 1);
+        return Vec3(moved.x, moved.y, moved.z);
+      };
+      item.center = move((low + high) * 0.5f);
+      const Vec3 half = (high - low) * 0.5f;
+      const Vec3 stretched(half.x * model.scale.x, half.y * model.scale.y, half.z * model.scale.z);
+      item.radius = std::sqrt(Vec3::multi(stretched, stretched));
+
+      item.seen = model.visible && isInView(item.center, item.radius, view);
+      item.casts = shadow && shadow->reaches(item.center, item.radius);
+      for (size_t k = 0; k < lights.size() && !item.casts; k++) {
+        const Vec3 d = item.center - lights[k]->getPosition();
+        const float limit = lights[k]->getRadius() + item.radius;
+        item.casts = lights[k]->hasShadows() && Vec3::multi(d, d) <= limit * limit;
+      }
+
+      if (item.casts)
+        for (size_t k = 0; k < mesh.vertices.size(); k++)
+          worldVertices[item.firstVertex + k] = move(mesh.vertices[k].positon);
+      if (item.seen) {
+        // vertex shader: mỗi đỉnh một lần, các tam giác dùng chung
+        const Mat4 mvp = viewProjection * world;
+        for (size_t k = 0; k < mesh.vertices.size(); k++)
+          clipPositions[item.firstVertex + k] = Pipeline::vertexShader(mesh.vertices[k].positon, mvp);
+        if (mesh.smooth) {
+          const Mat4 normalMatrix = model.getNormalMatrix();
+          for (size_t k = 0; k < mesh.vertices.size(); k++) {
+            const Vec3 &n = mesh.vertices[k].normalize;
+            const Vec4 turned = normalMatrix * Vec4(n.x, n.y, n.z, 0.0f);
+            normals[item.firstVertex + k] = Vec3(turned.x, turned.y, turned.z).normalize();
+          }
+        }
+      }
+    }
+  });
+}
+
+void Render::makeBatches(bool Posed::*wanted) {
+  static const uint32_t SIZE = 3 * 1024;
+  batches.clear();
+  for (uint32_t i = 0; i < posed.size(); i++) {
+    if (!(posed[i].*wanted))
+      continue;
+    const uint32_t count = static_cast<uint32_t>(posed[i].model->mesh->indices.size() / 3 * 3);
+    for (uint32_t first = 0; first < count; first += SIZE)
+      batches.push_back({i, first, (std::min)(first + SIZE, count)});
   }
 }
 
-template <typename Draw> void Render::eachBlocker(const Posed &item, Draw draw) const {
+template <typename Draw>
+void Render::eachBlocker(const Posed &item, size_t firstIndex, size_t lastIndex, Draw draw) const {
   const Mesh &mesh = *item.model->mesh;
   const Vec3 *vertices = &worldVertices[item.firstVertex];
-  for (size_t k = 0; k + 2 < mesh.indices.size(); k += 3) {
+  for (size_t k = firstIndex; k + 2 < lastIndex; k += 3) {
     const Texture *texture = textureOf(mesh, k / 3);
     if (texture && texture->getKind() == Texture::Kind::TRANSLUCENT)
       continue; // kính thì ánh sáng đi qua, không đổ bóng
@@ -186,18 +249,48 @@ template <typename Draw> void Render::eachBlocker(const Posed &item, Draw draw) 
 
 // Lượt 1: vẽ từ phía mặt trời để biết chỗ nào bị che nắng
 void Render::drawSunShadow() {
-  const Camera &camera = *scene.get_camera();
-  const Vec3 center = camera.pos + camera.getForward() * (shadow->getRadius() * 0.7f);
-  shadow->begin(shader.getDistantLight().getDir().normalize(), center, bounceStrength > 0);
-  for (const Posed &item : posed)
-    eachBlocker(item, [&](const Vec3 &a, const Vec3 &b, const Vec3 &c, uint32_t triangle,
-                          const Texture *texture, const Vec2 *uv) {
-      const ScreenPoint p = shadow->project(a), q = shadow->project(b), r = shadow->project(c);
-      if (texture)
-        shadow->addTriangle(p, q, r, triangle, *texture, uv);
-      else
-        shadow->addTriangle(p, q, r, triangle);
-    });
+  makeBatches(&Posed::casts);
+  const int size = shadow->getSize();
+  if (sunResults.size() < batches.size())
+    sunResults.resize(batches.size());
+  parallelFor(static_cast<int>(batches.size()), [&](int first, int last) {
+    for (int i = first; i < last; i++) {
+      const Batch &batch = batches[i];
+      SunResult &out = sunResults[i];
+      out.triangles.clear();
+      out.area = Tile::nothing();
+      eachBlocker(posed[batch.item], batch.firstIndex, batch.lastIndex,
+                  [&](const Vec3 &a, const Vec3 &b, const Vec3 &c, uint32_t triangle,
+                      const Texture *texture, const Vec2 *uv) {
+                    SunTriangle t{{shadow->project(a), shadow->project(b), shadow->project(c)},
+                                  triangle, Tile(), texture, uv};
+                    const ScreenPoint *p = t.points;
+                    // quay lưng với mặt trời thì khỏi giữ lại. Nới một chút vì lúc tô mới làm tròn.
+                    if ((p[1].x - p[0].x) * (p[2].y - p[0].y) - (p[1].y - p[0].y) * (p[2].x - p[0].x) < -1)
+                      return;
+                    t.area = Tile::around(p, size, size);
+                    if (t.area.left >= t.area.right || t.area.bottom >= t.area.top)
+                      return;
+                    out.triangles.push_back(t);
+                    out.area.include(t.area);
+                  });
+    }
+  });
+
+  static const int COLUMNS = 8, ROWS = 8;
+  parallelFor(COLUMNS * ROWS, [&](int first, int last) {
+    for (int number = first; number < last; number++) {
+      const Tile tile = Tile::part(number, COLUMNS, ROWS, size, size);
+      for (size_t i = 0; i < batches.size(); i++) {
+        if (!sunResults[i].area.touches(tile))
+          continue;
+        for (const SunTriangle &t : sunResults[i].triangles)
+          if (t.area.touches(tile))
+            shadow->addTriangle(t.points[0], t.points[1], t.points[2], t.triangle, t.texture, t.uv,
+                                tile);
+      }
+    }
+  });
 }
 
 // Gom mọi chỗ đang được chiếu sáng làm nguồn hắt
@@ -239,57 +332,118 @@ void Render::updateBounce(const View &view) {
 
 // Lượt 2: tìm xem mỗi điểm ảnh nhìn thấy mặt nào
 void Render::drawSurfaces(const View &view) {
-  std::fill(surfaces.begin(), surfaces.end(), Surface{100.0f, NO_FACE, 0.0f, 0.0f});
-  faces.clear();
-  normals.clear();
+  makeBatches(&Posed::seen);
+  if (results.size() < batches.size())
+    results.resize(batches.size());
+  parallelFor(static_cast<int>(batches.size()), [&](int first, int last) {
+    for (int i = first; i < last; i++)
+      prepareBatch(batches[i], view, results[i]);
+  });
+
+  // nối kết quả lại theo đúng thứ tự
   translucents.clear();
-  const Mat4 viewProjection = scene.get_camera()->getProjectionMatrix() *
-                              scene.get_camera()->getViewMatrix();
-  for (const Model *model : scene.get_models())
-    if (model->mesh && model->visible) // model chưa có lưới thì không có gì để vẽ
-      drawModel(*model, viewProjection, view);
+  uint32_t faceCount = 0;
+  for (size_t i = 0; i < batches.size(); i++) {
+    BatchResult &result = results[i];
+    result.firstFace = faceCount;
+    faceCount += static_cast<uint32_t>(result.faces.size());
+    for (Translucent &item : result.translucents) {
+      item.face += result.firstFace;
+      translucents.push_back(item);
+    }
+  }
+
+  if (faces.size() < faceCount)
+    faces.resize(faceCount);
+  parallelFor(static_cast<int>(batches.size()), [&](int first, int last) {
+    for (int i = first; i < last; i++)
+      std::copy(results[i].faces.begin(), results[i].faces.end(), faces.begin() + results[i].firstFace);
+  });
+
+  // Mỗi nhân tô vài ô của màn hình. Chia ô vuông chứ không chia dải ngang, vì cảnh ngoài trời
+  // thì gần như mọi vật dồn vào mấy dòng quanh chân trời.
+  const int width = frameBuffer.getWidth(), height = frameBuffer.getHeight();
+  static const int COLUMNS = 10, ROWS = 12;
+  parallelFor(COLUMNS * ROWS, [&](int first, int last) {
+    for (int i = first; i < last; i++)
+      drawTile(Tile::part(i, COLUMNS, ROWS, width, height), view);
+  });
 }
 
-void Render::drawModel(const Model &model, const Mat4 &viewProjection, const View &view) {
-  // vertex shader: mỗi đỉnh một lần, các tam giác dùng chung
-  const Mat4 mvp = viewProjection * model.getWorldMatrix();
-  const Mat4 normalMatrix = model.getNormalMatrix();
-  const Mesh &mesh = *model.mesh;
-  clipPositions.clear();
-  for (const Vertex &vertex : mesh.vertices)
-    clipPositions.push_back(Pipeline::vertexShader(vertex.positon, mvp));
-  // đèn nằm trong thế giới nên pháp tuyến cũng phải xoay theo vật
-  const auto toWorld = [&](const Vec3 &local) {
-    const Vec4 world = normalMatrix * Vec4(local.x, local.y, local.z, 0.0f);
-    return Vec3(world.x, world.y, world.z);
-  };
-  const uint32_t firstNormal = static_cast<uint32_t>(normals.size());
-  if (mesh.smooth)
-    for (const Vertex &vertex : mesh.vertices)
-      normals.push_back(toWorld(vertex.normalize).normalize());
+void Render::drawTile(const Tile &tile, const View &view) {
+  const int width = frameBuffer.getWidth();
+  for (int y = tile.bottom; y < tile.top; y++)
+    std::fill(surfaces.begin() + static_cast<size_t>(y) * width + tile.left,
+              surfaces.begin() + static_cast<size_t>(y) * width + tile.right,
+              Surface{100.0f, NO_FACE, 0.0f, 0.0f});
 
-  for (size_t k = 0; k + 2 < mesh.indices.size(); k += 3) {
-    const uint32_t i0 = mesh.indices[k], i1 = mesh.indices[k + 1], i2 = mesh.indices[k + 2];
-    if (!Pipeline::backFaceCull(clipPositions[i0], clipPositions[i1], clipPositions[i2]))
+  for (size_t i = 0; i < batches.size(); i++) {
+    if (!results[i].area.touches(tile))
       continue;
-    ClipPolygon polygon(clipPositions[i0], clipPositions[i1], clipPositions[i2]);
+    for (const ScreenTriangle &t : results[i].triangles) {
+      if (!t.area.touches(tile))
+        continue;
+      const uint32_t number = results[i].firstFace + t.face;
+      const Face &face = faces[number];
+      const bool hasHoles = face.texture && face.texture->getKind() == Texture::Kind::CUTOUT;
+      // Trên màn hình chỉ có 1/w và (giá trị/w) là thay đổi đều, nên nội suy hai thứ đó
+      // rồi chia lại, không thì mặt nghiêng sẽ bị méo.
+      const float invP = t.inverseW[0], invQ = t.inverseW[1], invR = t.inverseW[2];
+      const float bP = t.b[0], bQ = t.b[1], bR = t.b[2], cP = t.c[0], cQ = t.c[1], cR = t.c[2];
+      rasterizeTriangle(t.points[0], t.points[1], t.points[2], tile,
+                        [&](int x, int y, float z, float wq, float wr) {
+                          Surface &nearest = surfaces[static_cast<size_t>(y) * width + x];
+                          if (z >= nearest.depth)
+                            return;
+                          const float w = 1 / (invP + wq * (invQ - invP) + wr * (invR - invP));
+                          const Surface surface{z, number, (bP + wq * (bQ - bP) + wr * (bR - bP)) * w,
+                                                (cP + wq * (cQ - cP) + wr * (cR - cP)) * w};
+                          if (hasHoles &&
+                              texelAt(face, surface, distanceAt(z, view), 1, view).alpha < 128)
+                            return; // rơi trúng lỗ thủng, nhìn xuyên ra sau
+                          nearest = surface;
+                        });
+    }
+  }
+}
+
+// Bỏ tam giác không thấy, cắt phần thừa, tính sẵn những gì cả tam giác dùng chung
+void Render::prepareBatch(const Batch &batch, const View &view, BatchResult &result) const {
+  result.faces.clear();
+  result.triangles.clear();
+  result.translucents.clear();
+  result.area = Tile::nothing();
+  const Posed &item = posed[batch.item];
+  const Model &model = *item.model;
+  const Mesh &mesh = *model.mesh;
+  const Vec4 *positions = &clipPositions[item.firstVertex];
+  const Mat4 normalMatrix = model.getNormalMatrix();
+
+  for (size_t k = batch.firstIndex; k < batch.lastIndex; k += 3) {
+    const uint32_t i0 = mesh.indices[k], i1 = mesh.indices[k + 1], i2 = mesh.indices[k + 2];
+    if (!Pipeline::backFaceCull(positions[i0], positions[i1], positions[i2]))
+      continue;
+    ClipPolygon polygon(positions[i0], positions[i1], positions[i2]);
     if (!Pipeline::primitiveClipping(polygon))
       continue;
 
     // Mặt phẳng và mặt trời ở xa vô tận nên cả tam giác nhận nắng như nhau.
+    // Đèn nằm trong thế giới nên pháp tuyến cũng phải xoay theo vật.
     const Vec3 &a = mesh.vertices[i0].positon, &b = mesh.vertices[i1].positon,
                &c = mesh.vertices[i2].positon;
-    const Vec3 cross = toWorld((b - a) * (c - b)); // độ dài bằng hai lần diện tích
+    const Vec3 local = (b - a) * (c - b);
+    const Vec4 turned = normalMatrix * Vec4(local.x, local.y, local.z, 0.0f);
+    const Vec3 cross(turned.x, turned.y, turned.z); // độ dài bằng hai lần diện tích
     const size_t triangle = k / 3;
-    const uint32_t faceIndex = static_cast<uint32_t>(faces.size());
-    Face &face = faces.emplace_back();
+    const uint32_t faceIndex = static_cast<uint32_t>(result.faces.size());
+    Face &face = result.faces.emplace_back();
     face.normal = cross.normalize();
     face.direct = shader.direct(face.normal);
     face.color = triangle < mesh.triangleColors.size() ? mesh.triangleColors[triangle]
                                                        : model.color;
     face.model = &model;
     face.firstIndex = static_cast<uint32_t>(k);
-    face.firstNormal = firstNormal;
+    face.firstNormal = item.firstVertex;
     face.texture = textureOf(mesh, triangle);
     if (face.texture) {
       const Vec2 *uv = &mesh.cornerUVs[k];
@@ -299,19 +453,33 @@ void Render::drawModel(const Model &model, const Mat4 &viewProjection, const Vie
           face.texture->getSize() * std::sqrt(onImage / std::sqrt(Vec3::multi(cross, cross)));
 
       if (face.texture->getKind() == Texture::Kind::TRANSLUCENT) {
-        const float distance = (clipPositions[i0].w + clipPositions[i1].w + clipPositions[i2].w) / 3;
-        translucents.push_back({distance, faceIndex, polygon});
+        const float distance = (positions[i0].w + positions[i1].w + positions[i2].w) / 3;
+        result.translucents.push_back({distance, faceIndex, polygon});
         continue;
       }
     }
 
-    const bool hasHoles = face.texture && face.texture->getKind() == Texture::Kind::CUTOUT;
-    rasterizePolygon(polygon, faceIndex, view, [&](int x, int y, const Surface &surface) {
-      if (hasHoles &&
-          texelAt(face, surface, distanceAt(surface.depth, view), 1, view).alpha < 128)
-        return; // rơi trúng lỗ thủng, nhìn xuyên ra sau
-      surfaces[static_cast<size_t>(y) * frameBuffer.getWidth() + x] = surface;
-    });
+    ScreenPoint points[ClipPolygon::MAX_VERTICES];
+    float inverse[ClipPolygon::MAX_VERTICES];
+    for (int i = 0; i < polygon.count; i++) {
+      points[i] = Pipeline::toScreen(view.viewport, polygon.vertices[i].position);
+      inverse[i] = 1 / polygon.vertices[i].position.w;
+    }
+    for (int i = 1; i + 1 < polygon.count; i++) {
+      ScreenTriangle t;
+      const int corners[3] = {0, i, i + 1};
+      for (int n = 0; n < 3; n++) {
+        const int corner = corners[n];
+        t.points[n] = points[corner];
+        t.inverseW[n] = inverse[corner];
+        t.b[n] = polygon.vertices[corner].b * inverse[corner];
+        t.c[n] = polygon.vertices[corner].c * inverse[corner];
+      }
+      t.face = faceIndex;
+      t.area = Tile::around(t.points, view.width, view.height);
+      result.area.include(t.area);
+      result.triangles.push_back(t);
+    }
   }
 }
 
@@ -344,7 +512,7 @@ void Render::rasterizePolygon(const ClipPolygon &polygon, uint32_t face, const V
 }
 
 const Texel &Render::texelAt(const Face &face, const Surface &surface, float distance,
-                             float slant, const View &view) const {
+                             float slant, const View &view) {
   const Vec2 *uv = &face.model->mesh->cornerUVs[face.firstIndex];
   const float u = uv[0].x + (uv[1].x - uv[0].x) * surface.b + (uv[2].x - uv[0].x) * surface.c;
   const float v = uv[0].y + (uv[1].y - uv[0].y) * surface.b + (uv[2].y - uv[0].y) * surface.c;

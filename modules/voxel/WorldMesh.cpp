@@ -70,6 +70,10 @@ struct QuadBuilder {
 };
 
 Mesh buildWorldMesh(const World &world) {
+  return buildWorldMesh(world, 0, 0, 0, world.getWidth(), world.getHeight(), world.getDepth());
+}
+
+Mesh buildWorldMesh(const World &world, int x0, int y0, int z0, int x1, int y1, int z1) {
   // góc có 0, 1, 2 hay 3 khối kề bên chắn thì tối dần
   static const float OPENNESS[4] = {1.0f, 0.8f, 0.62f, 0.45f};
 
@@ -116,9 +120,9 @@ Mesh buildWorldMesh(const World &world) {
                                                   : kind.sideImage);
   };
 
-  for (int z = 0; z < world.getDepth(); ++z)
-    for (int y = 0; y < world.getHeight(); ++y)
-      for (int x = 0; x < world.getWidth(); ++x) {
+  for (int z = z0; z < z1; ++z)
+    for (int y = y0; y < y1; ++y)
+      for (int x = x0; x < x1; ++x) {
         const Cell cell{x, y, z};
         if (idAt(cell) == AIR)
           continue;
