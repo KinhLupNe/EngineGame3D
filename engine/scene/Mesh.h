@@ -104,6 +104,8 @@ public:
           if (!grid.get(x, y, z - 1))
             mb.addQuad(Vec3{static_cast<float>(x), static_cast<float>(y), static_cast<float>(z)}, Vec3{0, 0, -1});
         }
+    // bảng tra chỉ cần lúc dựng, giữ lại tốn bộ nhớ hơn cả chính cái lưới
+    std::unordered_map<Vec3, uint32_t>().swap(mb.vertexMap);
   }
 };
 #endif

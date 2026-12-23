@@ -6,6 +6,7 @@
 #define GAME_H
 #include "games/hust/Player.h"
 #include "games/hust/GameRender.h"
+#include <deque>
 
 class Game {
 private:
@@ -13,7 +14,8 @@ private:
   Camera cam;
   World world;
   Player player;
-  std::vector<Model> models;
+  // deque: thêm model mới không làm đổi địa chỉ các model cũ mà scene đang giữ
+  std::deque<Model> models;
 
   // khởi tạo thông số ban đầu của game và enigne
   void init();
@@ -22,6 +24,10 @@ public:
   Game();
 
   ~Game();
+
+  // scene giữ địa chỉ của cam và models, chép Game sang chỗ khác là hỏng
+  Game(const Game &) = delete;
+  Game &operator=(const Game &) = delete;
 
   void updateLogic();
 

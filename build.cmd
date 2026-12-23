@@ -1,6 +1,7 @@
 @echo off
 rem build.cmd        : bản Release, chạy nhanh
 rem build.cmd debug  : bản Debug, chậm hơn nhiều, chỉ dùng khi cần dò lỗi
+rem build.cmd test   : build rồi chạy các bài thử của engine
 chcp 65001 >nul
 setlocal
 cd /d "%~dp0"
@@ -20,6 +21,10 @@ call "%VSINST%\Common7\Tools\VsDevCmd.bat" -arch=x64 >nul || goto ERR
 :BUILD
 cmake --preset %PRESET% || goto ERR
 cmake --build out\build\%PRESET% || goto ERR
+if /i "%~1"=="test" (
+  out\build\%PRESET%\engine_tests.exe
+  exit /b
+)
 echo.
 echo Đã build xong. Chạy: out\build\%PRESET%\games\hust\hust.exe
 exit /b 0

@@ -29,7 +29,6 @@ add_library(engine STATIC
         engine/render/FrameBuffer.cpp
         engine/render/Pipeline.cpp
         engine/render/Render.cpp
-        engine/scene/Buffer.cpp
         engine/scene/Camera.cpp
         engine/scene/Mesh.cpp
         engine/scene/Model.cpp
@@ -55,3 +54,7 @@ add_game(hust
         games/hust/GameRender.cpp
         games/hust/Player.cpp
 )
+
+# ---------------- bài thử cho engine: build.cmd test ----------------
+add_executable(engine_tests tests/engine_tests.cpp)
+target_link_libraries(engine_tests PRIVATE engine)

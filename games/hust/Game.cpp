@@ -30,14 +30,14 @@ void Game::init() {
   // neibor face-culling)
   VoxelGrid grid(20, 10, 16);
   grid.loadGridFromWorld(&world);
-  Mesh mWorld;
-  Mesh::buildMesh(grid, mWorld);
+  auto worldMesh = std::make_shared<Mesh>();
+  Mesh::buildMesh(grid, *worldMesh);
 
   // sinh model từ mesh của world
-  models.emplace_back(Vec3(0, 0, 0), &mWorld);
+  models.emplace_back(Vec3(0, 0, 0), worldMesh);
 
   // model đối tượng thứ 2
-  Mesh cubeMesh = Mesh::createCube(1.0f, 1.0f, 1.0f);
+  auto cubeMesh = std::make_shared<Mesh>(Mesh::createCube(1.0f, 1.0f, 1.0f));
   Cube cube(Vec3(10, 8, 3), Vec3(1.5, 1.5, 1.5),
             Vec3(3.14 / 8, 3.14 / 10, 3.14 / 12), cubeMesh);
   models.emplace_back(cube);

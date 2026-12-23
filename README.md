@@ -78,6 +78,7 @@ engine/       Phần dùng chung cho mọi game, không gọi tới games/
   platform/   Phần dính tới Windows, tìm file assets
 games/        Mỗi game một thư mục, có assets riêng
   hust/       Chữ HUST bằng khối và khối lập phương bay quanh
+tests/        Bài thử cho engine, chạy bằng build.cmd test
 ```
 
 ## Biên dịch

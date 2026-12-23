@@ -4,7 +4,6 @@
  */
 #ifndef RENDER_H
 #define RENDER_H
-#include "engine/scene/Buffer.h"
 #include "engine/render/FragmentShader.h"
 #include "engine/render/Pipeline.h"
 #include "engine/scene/Scene.h"
@@ -15,9 +14,6 @@ using namespace std;
 // inout :scene
 class Render {
 private:
-  vector<Buffer> buffers;
-  vector<IndexBuffer> ibos;
-  vector<VertexBuffer> vbos;
   Scene scene;
   int width;
   int height;
@@ -37,17 +33,9 @@ public:
 
   ~Render() = default;
 
-  // load các model vào buffer(vbo, ibo)
-  void loadFromModel(const Model &model) {
-    Buffer buffer;
-    buffer.loadFromMesh(*model.mesh);
-    ibos.push_back(buffer.getIBO());
-    vbos.push_back(buffer.getVBO());
-    buffers.push_back(buffer);
-  }
-
   // ánh sáng chung của cả tam giác
-  char shadeTriangle(const Vec3 &a, const Vec3 &b, const Vec3 &c);
+  char shadeTriangle(const Vec3 &a, const Vec3 &b, const Vec3 &c,
+                     const Mat4 &normalMatrix);
 
   // vẽ đa giác đã cắt theo frustum
   void drawPolygon(const ClipPolygon &polygon, const Mat4 &viewport, char shade);
@@ -56,30 +44,6 @@ public:
   void present();
 
   // ---------setter, gettter----------------
-  vector<Buffer> &getBuffers() {
-    return buffers;
-  }
-
-  void setBuffer(const vector<Buffer> &buffers) {
-    this->buffers = buffers;
-  }
-
-  vector<IndexBuffer> &betIbos() {
-    return ibos;
-  }
-
-  void setIbos(const vector<IndexBuffer> &ibos) {
-    this->ibos = ibos;
-  }
-
-  vector<VertexBuffer> &getVbos() {
-    return vbos;
-  }
-
-  void setVbos(const vector<VertexBuffer> &vbos) {
-    this->vbos = vbos;
-  }
-
   Scene &getScene() {
     return scene;
   }

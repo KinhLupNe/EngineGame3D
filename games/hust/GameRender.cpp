@@ -12,8 +12,6 @@ GameRender::GameRender(const int &width, const int &height)
     : renderer(width, height) {}
 // TODO: cung cấp api hữu ích từ engine cho game dev
 void GameRender::loadModelToGame(Model &model) {
-  // load mesh từ model vào game render
-  this->getRenderer().loadFromModel(model);
-  // thêm model vào scene
+  // scene chỉ giữ địa chỉ, model phải còn sống tới khi removeModel
   this->getRenderer().getScene().addModel(&model);
 }

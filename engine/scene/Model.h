@@ -1,9 +1,12 @@
 #ifndef MODEL_H
 #define MODEL_H
 #include "engine/scene/Mesh.h"
+#include <memory>
+
 class Model {
 public:
-    Mesh *mesh;
+    // Nhiều model dùng chung một lưới được, lưới tự hủy khi không còn ai dùng.
+    std::shared_ptr<Mesh> mesh;
     Vec3 position;
     Vec3 rotation{0,0,0};
     Vec3 scale{1, 1, 1};
@@ -11,9 +14,11 @@ public:
     Model();
     ~Model();
 
-    Model(Mesh *m);
+    Model(std::shared_ptr<Mesh> m);
     Model(const Vec3& pos);
-    Model(const Vec3& pos, Mesh *m);
-    Mat4 getWorldMatrix();
+    Model(const Vec3& pos, std::shared_ptr<Mesh> m);
+    Mat4 getWorldMatrix() const;
+    // đưa pháp tuyến từ không gian vật sang thế giới, đúng cả khi scale lệch trục
+    Mat4 getNormalMatrix() const;
 };
 #endif

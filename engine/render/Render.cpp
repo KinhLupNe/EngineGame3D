@@ -9,8 +9,12 @@
  * @detail mặt phẳng và đèn chiếu từ một hướng cố định nên mọi điểm sáng như nhau,
  * chỉ cần tính một lần
  */
-char Render::shadeTriangle(const Vec3 &a, const Vec3 &b, const Vec3 &c) {
-  const Vec3 normal = ((b - a) * (c - b)).normalize();
+char Render::shadeTriangle(const Vec3 &a, const Vec3 &b, const Vec3 &c,
+                           const Mat4 &normalMatrix) {
+  // đèn nằm trong thế giới nên pháp tuyến cũng phải xoay theo vật
+  const Vec3 local = (b - a) * (c - b);
+  const Vec4 world = normalMatrix * Vec4(local.x, local.y, local.z, 0.0f);
+  const Vec3 normal = Vec3(world.x, world.y, world.z).normalize();
   shader.getFragmentPayLoad() =
       FragmentPayLoad(normal, 0, a, Vec3(1.0f, 1.0f, 1.0f));
   return shader.shade();
@@ -46,16 +50,18 @@ void Render::present() {
                               scene.get_camera()->getViewMatrix();
   const Mat4 viewport = Mat4::viewport(2, 2, width, height, 0, 1);
 
-  const auto &models = scene.get_models();
-  for (size_t i = 0; i < models.size(); i++) {
+  for (Model *model : scene.get_models()) {
+    if (!model->mesh)
+      continue; // model chưa có lưới thì không có gì để vẽ
     // vertex shader: mỗi đỉnh một lần, các tam giác dùng chung
-    const Mat4 mvp = viewProjection * models[i]->getWorldMatrix();
-    const auto &vertices = vbos[i].getData();
+    const Mat4 mvp = viewProjection * model->getWorldMatrix();
+    const Mat4 normalMatrix = model->getNormalMatrix();
+    const auto &vertices = model->mesh->vertices;
     clipPositions.clear(); // giữ lại vùng nhớ của khung trước
     for (const auto &vertex : vertices)
       clipPositions.push_back(Pipeline::vertexShader(vertex.positon, mvp));
 
-    const auto &indices = ibos[i].getData();
+    const auto &indices = model->mesh->indices;
     for (size_t k = 0; k + 2 < indices.size(); k += 3) {
       const uint32_t i0 = indices[k], i1 = indices[k + 1], i2 = indices[k + 2];
       ClipPolygon polygon;
@@ -70,7 +76,7 @@ void Render::present() {
       if (!Pipeline::primitiveClipping(polygon))
         continue;
       const char shade = shadeTriangle(vertices[i0].positon, vertices[i1].positon,
-                                       vertices[i2].positon);
+                                       vertices[i2].positon, normalMatrix);
       drawPolygon(polygon, viewport, shade);
     }
   }

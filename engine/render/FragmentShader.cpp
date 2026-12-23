@@ -1,4 +1,5 @@
 #include "engine/render/FragmentShader.h"
+#include <algorithm>
 
 
 FragmentPayLoad::FragmentPayLoad(const Vec3 &normal,
@@ -37,8 +38,9 @@ char FragmentShader::shade() const {
   } else if (I > 1.0f) {
     I = 1.0f; // đảm bảo không có giá trị vượt quá 1
   }
-  const float step = 1.0f / static_cast<float>(ramp.size());
-  return ramp[static_cast<int>(I / step)];
+  // I = 1 rơi đúng vào cuối bảng, phải kéo về ký tự sáng nhất
+  const size_t level = static_cast<size_t>(I * static_cast<float>(ramp.size()));
+  return ramp[(std::min)(level, ramp.size() - 1)];
 }
 
 
