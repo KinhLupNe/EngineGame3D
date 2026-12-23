@@ -12,9 +12,11 @@ struct Settings {
   float volume = 1;           // âm lượng chung, 0 là im
   int width = 0, height = 0;  // độ phân giải, 0 là để game tự chọn
 
+  bool rayTraced = false;     // vừa chơi vừa dò tia bằng card màn hình (F6)
+
   // chế độ chụp ảnh (F4)
   bool photoGpu = true;       // tính bằng card màn hình, không thì CPU
-  bool photoSmooth = true;    // khử nhiễu
+  bool photoSmooth = true;    // khử nhiễu, cho cả lúc chơi
   bool lens = false;          // độ sâu trường ảnh: chỗ ngoài điểm nét thì nhòe. Không lưu.
   float aperture = 0.16f;     // ống kính mở rộng cỡ nào, càng to càng nhòe
   bool autoFocus = true;      // lấy nét vào vật ở giữa màn hình
@@ -26,6 +28,7 @@ struct Settings {
     data["volume"] = volume;
     data["width"] = width;
     data["height"] = height;
+    data["rayTraced"] = rayTraced;
     data["photoGpu"] = photoGpu;
     data["photoSmooth"] = photoSmooth;
     data["aperture"] = aperture;
@@ -43,6 +46,7 @@ struct Settings {
     s.height = data["height"].whole();
     if (s.width < 16 || s.height < 16 || s.width > 4096 || s.height > 4096)
       s.width = s.height = 0;
+    s.rayTraced = data["rayTraced"].flag(s.rayTraced);
     s.photoGpu = data["photoGpu"].flag(s.photoGpu);
     s.photoSmooth = data["photoSmooth"].flag(s.photoSmooth);
     s.aperture = std::clamp(data["aperture"].number(s.aperture), 0.0f, 2.0f);

@@ -1183,7 +1183,8 @@ void Editor::Impl::drawShortcuts() {
     static const std::vector<Shortcut> ALWAYS = {
         {"F1", "terminal: ô màu hoặc ký tự"}, {"F2", "đổi độ phân giải"},
         {"F3", "bảng đo tốc độ, khung va chạm"}, {"F4", "vào hoặc thoát chế độ chụp ảnh"},
-        {"F5", "lưu ảnh màn hình vào thư mục Ảnh"}, {"F12", "mở hoặc đóng cửa sổ này"},
+        {"F5", "lưu ảnh màn hình vào thư mục Ảnh"},
+        {"F6", "bật tắt path tracing ngay lúc chơi"}, {"F12", "mở hoặc đóng cửa sổ này"},
         {"Esc", "thả chuột, bấm lần nữa để thoát game"}};
     static const std::vector<Shortcut> PHOTO = {
         {"W A S D", "bay"}, {"Dấu cách, Shift", "lên, xuống"}, {"Ctrl", "giữ để bay nhanh"},
@@ -1222,6 +1223,16 @@ void Editor::Impl::drawSettings() {
     if (ImGui::SliderFloat("##âm lượng", &percent, 0, 100, "%.0f%%"))
       s.volume = percent / 100;
 
+    row("cách vẽ");
+    int drawing = s.rayTraced ? 1 : 0;
+    if (ImGui::Combo("##cách vẽ", &drawing, "thường, bằng CPU\0path tracing, bằng card (F6)\0"))
+      s.rayTraced = drawing == 1;
+    row("khử nhiễu");
+    ImGui::Checkbox("##khử nhiễu", &s.photoSmooth);
+    ImGui::SetItemTooltip("cho path tracing, cả lúc chơi lẫn chụp ảnh");
+    if (const GpuTracer *tracer = engine.render.getLiveTracer())
+      ImGui::TextDisabled("%d tia mỗi điểm mỗi khung, card mất %.1f ms", tracer->getSamples(), tracer->getMilliseconds());
+
     ImGui::SeparatorText("Chụp ảnh (F4)");
     if (const PathTracer *tracer = engine.render.getPhoto())
       ImGui::TextDisabled("đang chụp bằng %s, lượt %d", tracer->isOnGpu() ? "card màn hình" : "CPU", tracer->getPasses());
@@ -1231,8 +1242,6 @@ void Editor::Impl::drawSettings() {
     int machine = s.photoGpu ? 0 : 1;
     if (ImGui::Combo("##máy", &machine, "card màn hình, nhanh\0CPU, chậm\0"))
       s.photoGpu = machine == 0;
-    row("khử nhiễu");
-    ImGui::Checkbox("##khử nhiễu", &s.photoSmooth);
 
     ImGui::SeparatorText("Ống kính (Z)");
     ImGui::BeginDisabled(!engine.render.getPhoto());

@@ -19,10 +19,7 @@
 #pragma comment(lib, "dxgi.lib")
 
 using Microsoft::WRL::ComPtr;
-using Float3 = GpuScene::Float3;
-
-static_assert(sizeof(GpuScene::Node) == 32 && sizeof(GpuScene::Facet) == 48 &&
-              sizeof(GpuScene::Surface) == 112 && sizeof(GpuScene::Lamp) == 64);
+using Float3 = TreePoint;
 
 namespace {
 // mở một lần rồi mọi lần chụp ảnh dùng chung
@@ -80,6 +77,7 @@ struct Buffer {
   ComPtr<ID3D11Buffer> data;
   ComPtr<ID3D11ShaderResourceView> read;
   ComPtr<ID3D11UnorderedAccessView> write;
+  UINT room = 0;
 
   bool create(ID3D11Device *device, UINT stride, UINT count, const void *initial) {
     data.Reset();
@@ -100,6 +98,31 @@ struct Buffer {
   template <typename T> bool load(ID3D11Device *device, const std::vector<T> &items) {
     static const T empty{};
     return create(device, sizeof(T), static_cast<UINT>(items.size()), items.empty() ? &empty : items.data());
+  }
+
+  // chỉ gửi phần vừa đổi. Mảng to ra thì xin chỗ mới, chừa dư để khỏi xin lại hoài.
+  template <typename T> bool follow(ID3D11Device *device, ID3D11DeviceContext *context, GpuWorld::Part<T> &part) {
+    const UINT count = static_cast<UINT>(part.items.size());
+    bool good = true;
+    if (!data || count > room) {
+      room = count + count / 4 + 16;
+      good = create(device, sizeof(T), room, nullptr);
+      part.all = true;
+    }
+    if (part.all) {
+      part.changed.clear();
+      if (count > 0)
+        part.changed.push_back({0, count});
+    }
+    for (const GpuWorld::Range &range : part.changed)
+      if (good) {
+        const D3D11_BOX box{static_cast<UINT>(range.first * sizeof(T)), 0, 0,
+                            static_cast<UINT>((range.first + range.count) * sizeof(T)), 1, 1};
+        context->UpdateSubresource(data.Get(), 0, &box, &part.items[range.first], 0, 0);
+      }
+    part.changed.clear();
+    part.all = false;
+    return good;
   }
 };
 
@@ -123,30 +146,46 @@ struct Frame {
   Float3 oldForward; uint32_t smoothing;
   Float3 oldRight; uint32_t stride;
   Float3 oldUp; float pixelSize;
+  uint32_t live, extraRoot; float pad[2];
 };
-static_assert(sizeof(Frame) == 18 * 16);
+static_assert(sizeof(Frame) == 19 * 16);
 
 Float3 times(const Float3 &v, float t) { return {v.x * t, v.y * t, v.z * t}; }
 
 bool same(const Float3 &a, const Float3 &b) { return a.x == b.x && a.y == b.y && a.z == b.z; }
 } // namespace
 
-bool GpuView::operator==(const GpuView &o) const {
+GpuView GpuView::from(const Camera &camera, int width, int height) {
+  const auto point = [](const Vec3 &v) { return TreePoint{v.x, v.y, v.z}; };
+  GpuView view{};
+  view.eye = point(camera.pos);
+  view.forward = point(camera.getForward());
+  view.right = point(camera.getRight());
+  view.up = point(camera.getUp());
+  view.halfHeight = std::tan(camera.fovY * 0.5f);
+  view.halfWidth = view.halfHeight * camera.aspect;
+  view.width = width;
+  view.height = height;
+  return view;
+}
+
+bool GpuView::sameEye(const GpuView &o) const {
   return same(eye, o.eye) && same(forward, o.forward) && same(right, o.right) && same(up, o.up) &&
          halfWidth == o.halfWidth && halfHeight == o.halfHeight && width == o.width && height == o.height &&
-         bounces == o.bounces && aperture == o.aperture && focus == o.focus;
+         bounces == o.bounces && aperture == o.aperture && focus == o.focus && live == o.live;
 }
 
 struct GpuTracer::Impl {
   Card &card;
-  Buffer nodes, facets, surfaces, lamps, images, texels, linearOf;
-  Buffer fresh, tint, bare, guide[2], sum[2], sumTint[2], sumBare[2], soft[2], picture;
-  ComPtr<ID3D11Buffer> constants, staging[2];
+  Buffer nodes, facets, oldFacets, details, looks, lamps, images, texels, linearOf;
+  Buffer fresh, tint, bare, was, guide[2], sum[2], sumTint[2], sumBare[2], soft[2], picture;
+  ComPtr<ID3D11Buffer> constants, staging;
   Frame frame{};
   GpuView last{};
-  bool restart = true;  // cảnh vừa đổi, bỏ hết những gì đã dồn
+  bool restart = true;  // bỏ hết những gì đã dồn
+  bool sceneMoved = false; // cảnh khác khung trước, không cộng dồn thẳng được
+  bool waiting = false; // đã giao việc mà chưa lấy hình về
   int turn = 0;         // khung này ghi vào bộ nào trong hai bộ
-  int filled = 0;       // có mấy khung đã gửi mà chưa lấy hình về
   uint32_t seed = 0;
   int passes = 0;
   float samples = 1;    // tự chỉnh theo sức của card
@@ -187,22 +226,22 @@ struct GpuTracer::Impl {
     width = w;
     height = h;
     restart = true;
-    filled = 0;
+    waiting = false;
     const UINT count = static_cast<UINT>(w) * h;
     ID3D11Device *device = card.device.Get();
     bool good = fresh.create(device, 16, count, nullptr) && tint.create(device, 16, count, nullptr) &&
-                bare.create(device, 16, count, nullptr) &&
+                bare.create(device, 16, count, nullptr) && was.create(device, 16, count, nullptr) &&
                 picture.create(device, 4, count, nullptr);
     for (int i = 0; i < 2; i++) {
       good = good && guide[i].create(device, 16, count, nullptr) && sum[i].create(device, 16, count, nullptr) &&
              sumTint[i].create(device, 16, count, nullptr) && sumBare[i].create(device, 16, count, nullptr) &&
              soft[i].create(device, 16, count, nullptr);
-      D3D11_BUFFER_DESC desc{};
-      desc.ByteWidth = count * 4;
-      desc.Usage = D3D11_USAGE_STAGING;
-      desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-      good = good && SUCCEEDED(device->CreateBuffer(&desc, nullptr, &staging[i]));
     }
+    D3D11_BUFFER_DESC desc{};
+    desc.ByteWidth = count * 4;
+    desc.Usage = D3D11_USAGE_STAGING;
+    desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    good = good && SUCCEEDED(device->CreateBuffer(&desc, nullptr, staging.ReleaseAndGetAddressOf()));
     shown.assign(count, 0);
     return good;
   }
@@ -222,29 +261,20 @@ struct GpuTracer::Impl {
 
   void run(ID3D11ComputeShader *shader, std::initializer_list<Bind> inputs, std::initializer_list<const Buffer *> outputs) {
     ID3D11DeviceContext *context = card.context.Get();
-    ID3D11UnorderedAccessView *writes[4] = {};
+    ID3D11UnorderedAccessView *writes[5] = {};
     UINT count = 0;
     for (const Buffer *output : outputs)
       writes[count++] = output->write.Get();
     for (const Bind &input : inputs)
       context->CSSetShaderResources(input.slot, 1, input.buffer->read.GetAddressOf());
-    context->CSSetUnorderedAccessViews(0, 4, writes, nullptr);
+    context->CSSetUnorderedAccessViews(0, 5, writes, nullptr);
     context->CSSetShader(shader, nullptr, 0);
     context->Dispatch((width + 7) / 8, (height + 7) / 8, 1);
     // gỡ ra ngay, vì bước sau đọc đúng thứ bước này vừa ghi
-    ID3D11UnorderedAccessView *none[4] = {};
+    ID3D11UnorderedAccessView *none[5] = {};
     ID3D11ShaderResourceView *nothing[14] = {};
-    context->CSSetUnorderedAccessViews(0, 4, none, nullptr);
+    context->CSSetUnorderedAccessViews(0, 5, none, nullptr);
     context->CSSetShaderResources(0, 14, nothing);
-  }
-
-  bool fetch(int which) {
-    D3D11_MAPPED_SUBRESOURCE map;
-    if (FAILED(card.context->Map(staging[which].Get(), 0, D3D11_MAP_READ, 0, &map)))
-      return false;
-    std::memcpy(shown.data(), map.pData, shown.size() * 4);
-    card.context->Unmap(staging[which].Get(), 0);
-    return true;
   }
 
   // chỉnh số tia cho vừa thời gian được cấp
@@ -291,6 +321,8 @@ const std::string &GpuTracer::getCardName() { return Card::current()->name; }
 
 int GpuTracer::getPasses() const { return impl->passes; }
 
+int GpuTracer::getSamples() const { return static_cast<int>(impl->frame.samples); }
+
 float GpuTracer::getMilliseconds() const { return impl->milliseconds; }
 
 Color GpuTracer::colorAt(int x, int y) const {
@@ -298,40 +330,53 @@ Color GpuTracer::colorAt(int x, int y) const {
   return {static_cast<uint8_t>(packed), static_cast<uint8_t>(packed >> 8), static_cast<uint8_t>(packed >> 16)};
 }
 
-void GpuTracer::setScene(const GpuScene &scene) {
+void GpuTracer::setWorld(GpuWorld &world) {
   Impl &d = *impl;
   ID3D11Device *device = d.card.device.Get();
-  d.nodes.load(device, scene.nodes);
-  d.facets.load(device, scene.facets);
-  d.surfaces.load(device, scene.surfaces);
-  d.lamps.load(device, scene.lamps);
-  d.images.load(device, scene.images);
-  d.texels.load(device, scene.texels);
+  ID3D11DeviceContext *context = d.card.context.Get();
+  // hình khung trước: chép ngay trên card, trước khi hình mới đè lên
+  if (!world.oldFacets.all && d.oldFacets.data && d.facets.data && d.oldFacets.room == d.facets.room)
+    context->CopyResource(d.oldFacets.data.Get(), d.facets.data.Get());
+  d.nodes.follow(device, context, world.nodes);
+  d.facets.follow(device, context, world.facets);
+  if (d.oldFacets.room != d.facets.room) { // hai mảng phải bằng nhau thì mới chép qua lại được
+    d.oldFacets.create(device, sizeof(GpuFacet), d.facets.room, nullptr);
+    d.oldFacets.room = d.facets.room;
+    context->CopyResource(d.oldFacets.data.Get(), d.facets.data.Get());
+  }
+  d.oldFacets.follow(device, context, world.oldFacets);
+  d.details.follow(device, context, world.details);
+  d.looks.follow(device, context, world.looks);
+  d.lamps.follow(device, context, world.lamps);
+  d.images.follow(device, context, world.images);
+  d.texels.follow(device, context, world.texels);
   Frame &f = d.frame;
-  f.nodeCount = static_cast<uint32_t>(scene.nodes.size());
-  f.lampCount = static_cast<uint32_t>(scene.lamps.size());
-  f.toSun = scene.toSun;
-  f.sun = scene.sun;
-  f.ambientUp = scene.ambientUp;
-  f.ambientDown = scene.ambientDown;
-  f.horizon = scene.horizon;
-  f.zenith = scene.zenith;
-  f.skySun = scene.skySun;
-  f.sunColor = scene.sunColor;
-  f.fogStart = scene.fogStart;
-  f.fogEnd = scene.fogEnd;
-  f.stars = scene.stars;
-  f.skyHasSun = scene.skyHasSun;
-  d.restart = true;
+  const GpuSky &sky = world.sky;
+  f.nodeCount = static_cast<uint32_t>(world.nodes.items.size());
+  f.extraRoot = world.extraRoot;
+  f.lampCount = static_cast<uint32_t>(world.lamps.items.size());
+  f.toSun = sky.toSun;
+  f.sun = sky.sun;
+  f.ambientUp = sky.ambientUp;
+  f.ambientDown = sky.ambientDown;
+  f.horizon = sky.horizon;
+  f.zenith = sky.zenith;
+  f.skySun = sky.skySun;
+  f.sunColor = sky.sunColor;
+  f.fogStart = sky.fogStart;
+  f.fogEnd = sky.fogEnd;
+  f.stars = sky.stars;
+  f.skyHasSun = sky.skyHasSun;
+  d.sceneMoved = world.changed;
 }
 
-bool GpuTracer::trace(const GpuView &view, float milliseconds, bool wait, int fixedSamples) {
+bool GpuTracer::submit(const GpuView &view, float milliseconds, int fixedSamples) {
   Impl &d = *impl;
   if ((view.width != d.width || view.height != d.height) && !d.resize(view.width, view.height))
     return false;
   d.readClocks(milliseconds);
   Frame &f = d.frame;
-  const bool still = !d.restart && view == d.last;
+  const bool still = !d.restart && !d.sceneMoved && view.sameEye(d.last);
   f.mode = d.restart ? 0 : still ? 1 : view.aperture != d.last.aperture || view.focus != d.last.focus ? 0 : 2;
   if (f.mode == 0)
     d.seed = 0;
@@ -357,63 +402,70 @@ bool GpuTracer::trace(const GpuView &view, float milliseconds, bool wait, int fi
   f.vignette = view.vignette;
   f.bounces = view.bounces;
   f.smoothing = view.smooth;
+  f.live = view.live;
   f.pixelSize = 2 * view.halfHeight / view.height;
   f.seed = d.seed;
   f.samples = fixedSamples > 0 ? fixedSamples : static_cast<uint32_t>(d.samples + 0.5f);
 
   // đứng yên đủ lâu thì hình đã sạch, cho card nghỉ
-  const bool enough = still && d.passes >= 6000 && view.vignette == d.last.vignette && view.smooth == d.last.smooth;
-  if (!enough) {
-    ID3D11DeviceContext *context = d.card.context.Get();
-    Impl::Clock &clock = d.clocks[d.clock];
-    const bool timing = clock.samples == 0;
-    if (timing) {
-      context->Begin(clock.disjoint.Get());
-      context->End(clock.start.Get());
-    }
-    f.stride = 1;
-    d.sendFrame();
-    context->CSSetConstantBuffers(0, 1, d.constants.GetAddressOf());
-    const int now = d.turn, before = 1 - d.turn;
-    d.run(d.card.trace.Get(), {{0, &d.nodes}, {1, &d.facets}, {2, &d.surfaces}, {3, &d.lamps}, {4, &d.images},
-                               {5, &d.texels}, {6, &d.linearOf}},
-          {&d.fresh, &d.tint, &d.guide[now], &d.bare});
-    d.run(d.card.gather.Get(), {{7, &d.fresh}, {8, &d.tint}, {9, &d.guide[now]}, {10, &d.sum[before]},
-                                {11, &d.sumTint[before]}, {12, &d.guide[before]}, {0, &d.bare}, {1, &d.sumBare[before]}},
-          {&d.sum[now], &d.sumTint[now], &d.sumBare[now]});
-    int softest = 0;
-    if (view.smooth) {
-      d.run(d.card.prepare.Get(), {{10, &d.sum[now]}, {11, &d.sumTint[now]}, {12, &d.sumBare[now]}}, {&d.soft[0]});
-      for (const uint32_t stride : {1u, 2u, 4u, 8u}) {
-        f.stride = stride;
-        d.sendFrame();
-        d.run(d.card.smooth.Get(), {{9, &d.guide[now]}, {13, &d.soft[softest]}}, {&d.soft[1 - softest]});
-        softest = 1 - softest;
-      }
-    }
-    d.run(d.card.finish.Get(), {{9, &d.guide[now]}, {10, &d.sum[now]}, {11, &d.sumTint[now]}, {12, &d.sumBare[now]}, {13, &d.soft[softest]}},
-          {&d.picture});
-    context->CopyResource(d.staging[now].Get(), d.picture.data.Get());
-    if (timing) {
-      context->End(clock.end.Get());
-      context->End(clock.disjoint.Get());
-      clock.samples = static_cast<int>(f.samples);
-      d.clock = (d.clock + 1) % 4;
-    }
-    context->Flush();
-    d.seed += f.samples;
-    d.passes += static_cast<int>(f.samples);
-    d.filled = (std::min)(2, d.filled + 1);
-    d.turn = before;
-    d.restart = false;
-    d.last = view;
-    // hình của khung trước thì card đã xong rồi, lấy về ngay không phải chờ
-    if (!d.fetch(wait || d.filled < 2 ? now : before))
-      return false;
-  } else if (d.filled > 0) {
-    if (!d.fetch(1 - d.turn))
-      return false;
-    d.filled = 0;
+  if (still && d.passes >= 6000 && view.vignette == d.last.vignette && view.smooth == d.last.smooth)
+    return true;
+  ID3D11DeviceContext *context = d.card.context.Get();
+  Impl::Clock &clock = d.clocks[d.clock];
+  const bool timing = clock.samples == 0;
+  if (timing) {
+    context->Begin(clock.disjoint.Get());
+    context->End(clock.start.Get());
   }
+  f.stride = 1;
+  d.sendFrame();
+  context->CSSetConstantBuffers(0, 1, d.constants.GetAddressOf());
+  const int now = d.turn, before = 1 - d.turn;
+  d.run(d.card.trace.Get(), {{0, &d.nodes}, {1, &d.facets}, {2, &d.details}, {3, &d.lamps}, {4, &d.images}, {5, &d.texels},
+                             {6, &d.linearOf}, {7, &d.looks}, {8, &d.oldFacets}},
+        {&d.fresh, &d.tint, &d.guide[now], &d.bare, &d.was});
+  d.run(d.card.gather.Get(), {{7, &d.fresh}, {8, &d.tint}, {9, &d.guide[now]}, {10, &d.sum[before]},
+                              {11, &d.sumTint[before]}, {12, &d.guide[before]}, {0, &d.bare}, {1, &d.sumBare[before]}, {2, &d.was}},
+        {&d.sum[now], &d.sumTint[now], &d.sumBare[now]});
+  int softest = 0;
+  if (view.smooth) {
+    d.run(d.card.prepare.Get(), {{10, &d.sum[now]}, {11, &d.sumTint[now]}, {12, &d.sumBare[now]}}, {&d.soft[0]});
+    for (const uint32_t stride : {1u, 2u, 4u, 8u}) {
+      f.stride = stride;
+      d.sendFrame();
+      d.run(d.card.smooth.Get(), {{9, &d.guide[now]}, {13, &d.soft[softest]}}, {&d.soft[1 - softest]});
+      softest = 1 - softest;
+    }
+  }
+  d.run(d.card.finish.Get(), {{9, &d.guide[now]}, {10, &d.sum[now]}, {11, &d.sumTint[now]}, {12, &d.sumBare[now]}, {13, &d.soft[softest]}},
+        {&d.picture});
+  context->CopyResource(d.staging.Get(), d.picture.data.Get());
+  if (timing) {
+    context->End(clock.end.Get());
+    context->End(clock.disjoint.Get());
+    clock.samples = static_cast<int>(f.samples);
+    d.clock = (d.clock + 1) % 4;
+  }
+  context->Flush(); // bắt đầu làm ngay, đừng gom việc
+  d.seed += f.samples;
+  d.passes += static_cast<int>(f.samples);
+  d.turn = before;
+  d.restart = false;
+  d.sceneMoved = false;
+  d.last = view;
+  d.waiting = true;
   return SUCCEEDED(d.card.device->GetDeviceRemovedReason());
+}
+
+bool GpuTracer::fetch() {
+  Impl &d = *impl;
+  if (!d.waiting)
+    return true; // không có gì mới, hình cũ vẫn đúng
+  d.waiting = false;
+  D3D11_MAPPED_SUBRESOURCE map;
+  if (FAILED(d.card.context->Map(d.staging.Get(), 0, D3D11_MAP_READ, 0, &map)))
+    return false;
+  std::memcpy(d.shown.data(), map.pData, d.shown.size() * 4);
+  d.card.context->Unmap(d.staging.Get(), 0);
+  return true;
 }

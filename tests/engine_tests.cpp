@@ -17,6 +17,7 @@
 #include "engine/platform/TerminalDisplay.h"
 #include "engine/platform/ImageFile.h"
 #include "engine/render/DayCycle.h"
+#include "engine/render/GpuTracer.h"
 #include "engine/render/Rasterization.h"
 #include "engine/render/Render.h"
 #include "engine/scene/Pick.h"
@@ -2049,6 +2050,124 @@ static void testGpuTracer() {
   check("camera đang bay thì dùng lại được khung trước", flying < raw * 0.4);
 }
 
+// Cảnh động đậy nhiều khung liền: thêm, xóa, dời vật, nhân vật cử động, đổi màu, thay lưới. Cảnh
+// trên card sau từng ấy lần sửa phải cho ra hình y như gửi mới từ đầu.
+static void testLiveWorld() {
+  const auto card = GpuTracer::create();
+  if (!card)
+    return;
+  Render render(SIZE, SIZE);
+  Scene &scene = render.getScene();
+  setTimeOfDay(render, 10);
+  const Camera view(Vec3(0, 2.5f, 7), 0, -0.25f, 0.1f, 100, 1, 1);
+  Model floor(Vec3(0, -0.5f, 0), std::make_shared<Mesh>(Mesh::createBox(Vec3(20, 1, 20), 2)));
+  scene.addModel(&floor);
+  AnimatedModel knight(loadModelFile(KNIGHT_FILE));
+  knight.play("Running_A", 0);
+  knight.addTo(scene);
+  const auto box = std::make_shared<Mesh>(Mesh::createBox(Vec3(1, 1, 1)));
+  std::deque<Model> things;
+  PointLight lamp(Vec3(0, 3, 2), 8, Vec3(1, 0.6f, 0.3f), 1.2f);
+  scene.addLight(&lamp);
+  GpuWorld world;
+  const auto shoot = [&](GpuTracer &tracer, GpuWorld &source) {
+    tracer.setWorld(source);
+    GpuView look = GpuView::from(view, SIZE, SIZE);
+    look.smooth = false;
+    look.live = true;
+    tracer.submit(look, 10, 8);
+    tracer.fetch();
+  };
+  const auto colors = [&](const GpuTracer &tracer) {
+    std::vector<Color> out;
+    for (int y = 0; y < SIZE; y++)
+      for (int x = 0; x < SIZE; x++)
+        out.push_back(tracer.colorAt(x, y));
+    return out;
+  };
+  double worst = 0;
+  int compared = 0;
+  bool quiet = false;
+  for (int step = 0; step < 90; step++) {
+    if (step < 80) {
+      knight.position = Vec3(std::sin(step * 0.1f) * 2, 0, 1);
+      knight.orientation = Quat::around(Vec3(0, 1, 0), step * 0.05f);
+      knight.update(1 / 60.0f);
+      if (step % 9 == 0) {
+        Model &thing = things.emplace_back(Vec3(step * 0.05f - 2, 0.5f, -1 - step * 0.02f), box);
+        thing.color = {static_cast<uint8_t>(step * 3), 200, 90};
+        scene.addModel(&thing);
+      }
+      if (step % 25 == 24)
+        things.pop_front(); // tự rời khỏi cảnh
+      for (size_t i = 0; i < things.size(); i++)
+        things[i].position.y = 0.5f + std::abs(std::sin(step * 0.2f + i));
+      if (step == 40)
+        things.back().mesh = std::make_shared<Mesh>(Mesh::createSphere(0.6f, 16));
+      if (step == 50)
+        things.back().color = {255, 0, 0};
+      lamp.setPosition(Vec3(std::cos(step * 0.1f), 3, 2));
+    }
+    world.update(scene, render.getShader(), render.getSky(), 0, 0);
+    shoot(*card, world);
+    quiet = !world.changed;
+    if (step % 7 == 6) {
+      // so với gửi mới hoàn toàn, bắn cùng dãy số ngẫu nhiên
+      const auto again = GpuTracer::create();
+      GpuWorld clean;
+      clean.update(scene, render.getShader(), render.getSky(), 0, 0);
+      shoot(*again, clean);
+      const auto same = GpuTracer::create();
+      world.nodes.all = world.facets.all = world.oldFacets.all = world.details.all = world.looks.all = world.lamps.all =
+          world.images.all = world.texels.all = true;
+      shoot(*same, world);
+      const auto a = colors(*again), b = colors(*same);
+      double sum = 0;
+      for (size_t i = 0; i < a.size(); i++)
+        sum += std::abs(a[i].r - b[i].r) + std::abs(a[i].g - b[i].g) + std::abs(a[i].b - b[i].b);
+      worst = (std::max)(worst, sum / (a.size() * 3));
+      compared++;
+    }
+  }
+  check("cảnh sửa dần qua nhiều khung vẫn y như gửi mới từ đầu", compared > 10 && worst < 0.5);
+  check("mọi thứ đứng yên thì báo là không đổi, để còn cộng dồn", quiet);
+
+  // quả cầu đỏ lăn ngang, bóng chạy theo. Khung cuối phải gần với hình sạch của đúng khung đó.
+  Render plain(SIZE, SIZE);
+  setTimeOfDay(plain, 9);
+  Model ground(Vec3(0, -0.5f, 0), std::make_shared<Mesh>(Mesh::createBox(Vec3(20, 1, 20))));
+  Model ball(Vec3(), std::make_shared<Mesh>(Mesh::createSphere(0.8f, 20)));
+  ball.color = {220, 40, 40};
+  plain.getScene().addModel(&ground);
+  plain.getScene().addModel(&ball);
+  const auto roll = [&](bool smooth, bool still) {
+    const auto tracer = GpuTracer::create();
+    GpuWorld stage;
+    for (int i = still ? 40 : 0; i <= 40; i++) {
+      ball.position = Vec3(-3 + i * 0.08f, 0.8f, 1);
+      stage.update(plain.getScene(), plain.getShader(), plain.getSky(), 0, 0);
+      tracer->setWorld(stage);
+      GpuView look = GpuView::from(view, SIZE, SIZE);
+      look.smooth = smooth;
+      look.live = !still;
+      for (int k = 0; k < (still ? 300 : 1); k++) // hình sạch thì bắn thật nhiều
+        tracer->submit(look, 10, still ? 8 : 3);
+      tracer->fetch();
+    }
+    return colors(*tracer);
+  };
+  const auto apart = [](const std::vector<Color> &a, const std::vector<Color> &b) {
+    double sum = 0;
+    for (size_t i = 0; i < a.size(); i++)
+      sum += std::abs(a[i].r - b[i].r) + std::abs(a[i].g - b[i].g) + std::abs(a[i].b - b[i].b);
+    return sum / (a.size() * 3);
+  };
+  const auto truth = roll(false, true);
+  const double moving = apart(roll(true, false), truth), rough = apart(roll(false, false), truth);
+  std::printf("        quả cầu đang lăn: chưa khử nhiễu %.2f, khử nhiễu %.2f\n", rough, moving);
+  check("vật đang chạy không kéo vệt, bóng theo kịp", moving < 3);
+}
+
 static std::string readAll(const std::filesystem::path &path) {
   std::ifstream stream(path, std::ios::binary);
   std::stringstream text;
@@ -2287,6 +2406,7 @@ static void runAll() {
   testStage();
   testPathTracer();
   testGpuTracer();
+  testLiveWorld();
   testCanvas();
   testFont();
   testAudio();

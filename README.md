@@ -162,6 +162,7 @@ Game tự mở một terminal riêng chữ nhỏ, đủ 320 x 180 điểm. Máy 
 | `F4` | chế độ chụp ảnh, bấm lần nữa để chơi tiếp |
 | `F5` | lưu ảnh màn hình vào thư mục Ảnh\EngineGame3D |
 | `T` | giữ để thời gian trôi nhanh |
+| `F6` | vừa chơi vừa path tracing bằng card màn hình |
 | `F12` | mở hay đóng cửa sổ biên tập |
 | `Esc` | thả chuột (bấm chuột vào game để giữ lại), bấm lần nữa để thoát |
 
@@ -210,6 +211,12 @@ Bấm `F4` ở bất kỳ game nào: thời gian đứng lại, camera bay tự 
 Thuật toán vật liệu, ống kính và cách dồn lượt lấy từ [Path-tracing-Render-CUDA](https://github.com/KinhLupNe/Path-tracing-Render-CUDA), thêm phần dò tia vào tam giác. Mã nằm ở `engine/render/PathTracer` (CPU), `engine/render/GpuTracer` cùng `engine/render/shaders/PathTracer.hlsl` (card màn hình) và `engine/app/PhotoMode`. Hai bản dùng chung công thức và dãy số ngẫu nhiên, bài thử so hai hình với nhau, nên sửa một bên thì phải sửa cả bên kia.
 
 Trong code: `model.gloss = 1` là kim loại soi gương, `model.refraction = 1.5f` là thủy tinh, `model.glow = 1` là tự phát sáng.
+
+### Path tracing ngay lúc chơi
+
+Bấm `F6`, hoặc chọn trong bảng Cài đặt. Game vẫn chạy bình thường, camera vẫn theo nhân vật, chỉ khác là hình được dò tia: gương, thủy tinh, bóng mềm, sáng hắt thật. Cần card màn hình hỗ trợ Direct3D 11. Máy tự chỉnh số tia để giữ 60 hình/giây.
+
+Cảnh nằm trong `engine/render/GpuWorld`: mọi tam giác chung một cây hộp bao, vật nào động đậy thì chỉ sửa hộp của nó, còn dựng lại cây cho gọn thì một luồng khác làm ngầm.
 
 ### Đưa nhân vật vào game
 

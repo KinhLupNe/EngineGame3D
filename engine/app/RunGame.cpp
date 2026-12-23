@@ -295,6 +295,11 @@ static void play(const GameConfig &config, Engine &engine, Game &first) {
         photo.enter(engine);
     }
     wantPicture = engine.input.takePress(Key::F5) || wantPicture;
+    if (engine.input.takePress(Key::F6)) {
+      engine.settings.rayTraced = !engine.settings.rayTraced;
+      notice = engine.settings.rayTraced ? "Path tracing: bật" : "Path tracing: tắt";
+      noticeEnd = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    }
     if (engine.input.takePress(Key::F2)) {
       // cỡ kế tiếp lớn hơn cỡ đang dùng, hết thì quay về nhỏ nhất
       static const int SIZES[][2] = {{160, 90}, {214, 120}, {320, 180}, {480, 270}};
@@ -310,6 +315,12 @@ static void play(const GameConfig &config, Engine &engine, Game &first) {
     }
 
     followSize();
+    if (engine.settings.rayTraced != engine.render.isLive() && !engine.render.setLive(engine.settings.rayTraced)) {
+      engine.settings.rayTraced = false;
+      notice = "Máy không có card màn hình phù hợp";
+      noticeEnd = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    }
+    engine.render.setLiveSmooth(engine.settings.photoSmooth);
     engine.audio.setMasterVolume(engine.settings.volume);
 
     {

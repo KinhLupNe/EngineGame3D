@@ -9,6 +9,7 @@
 #include "engine/render/BounceLight.h"
 #include "engine/render/FragmentShader.h"
 #include "engine/render/FrameBuffer.h"
+#include "engine/render/GpuTracer.h"
 #include "engine/render/LampShadow.h"
 #include "engine/render/Line.h"
 #include "engine/render/PathTracer.h"
@@ -158,6 +159,14 @@ private:
   std::vector<Sprite> sprites;
   std::optional<PathTracer> photo; // đang chụp ảnh bằng cách dò tia
 
+  // dò tia ngay trong lúc chơi
+  struct Live {
+    GpuWorld world;
+    std::unique_ptr<GpuTracer> tracer;
+  };
+  std::unique_ptr<Live> live;
+  bool liveSmooth = true;
+
   // tìm chỗ đứng và quả cầu bao quanh của mọi model, vật nào không cần tới thì bỏ sớm
   void poseModels(const View &view);
 
@@ -185,6 +194,11 @@ private:
   void drawParticles(const View &view);
 
   void drawPhoto(const View &view);
+
+  // gửi cảnh cho card rồi về ngay, card làm trong lúc CPU lo phần còn lại
+  bool startLive();
+
+  void drawLive(const View &view);
 
   void drawLines(const std::vector<Line> &lines, const View &view);
 
@@ -222,8 +236,20 @@ public:
     surfaces.resize(static_cast<size_t>(width) * height);
   }
 
-  // vẽ cảnh hiện tại vào khung hình
-  void drawFrame();
+  // Vẽ cảnh hiện tại vào khung hình. plain: vẽ kiểu thường dù đang bật dò tia, cho những góc nhìn
+  // phụ, vì bộ khử nhiễu chỉ theo được một góc nhìn.
+  void drawFrame(bool plain = false);
+
+  // Dò tia ngay trong lúc chơi: gương, thủy tinh, bóng mềm, sáng hắt thật. Cần card màn hình, không
+  // có thì trả về false và vẫn vẽ kiểu thường.
+  bool setLive(bool on);
+
+  bool isLive() const { return live != nullptr; }
+
+  void setLiveSmooth(bool smooth) { liveSmooth = smooth; }
+
+  // đang dò tia thì mỗi điểm bao nhiêu tia mỗi khung, và card mất mấy ms
+  const GpuTracer *getLiveTracer() const { return live ? live->tracer.get() : nullptr; }
 
   // Từ giờ vẽ bằng cách dò tia, camera đứng yên càng lâu thì hình càng sạch. Trong lúc đó vật và
   // đèn phải đứng yên và không được hủy, đổi gì thì gọi lại startPhoto.

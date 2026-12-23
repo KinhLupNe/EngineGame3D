@@ -368,7 +368,10 @@ std::optional<Data> loadData(const std::filesystem::path &path) {
 
 std::filesystem::path savePath(const std::string &name) {
   wchar_t folder[MAX_PATH], program[MAX_PATH];
-  const DWORD length = GetEnvironmentVariableW(L"APPDATA", folder, MAX_PATH);
+  // bài thử tự động đặt biến này để không đụng vào ván lưu và cài đặt thật của người chơi
+  DWORD length = GetEnvironmentVariableW(L"ENGINE_SAVE_FOLDER", folder, MAX_PATH);
+  if (length == 0)
+    length = GetEnvironmentVariableW(L"APPDATA", folder, MAX_PATH);
   if (length == 0 || length >= MAX_PATH)
     throw std::runtime_error("Could not find the user data folder");
   GetModuleFileNameW(nullptr, program, MAX_PATH);

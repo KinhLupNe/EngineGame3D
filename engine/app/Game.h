@@ -93,6 +93,7 @@ public:
 //   --here      dùng luôn terminal đang gõ lệnh, không mở cái mới chữ nhỏ
 // F2 đổi độ phân giải ngay trong lúc chơi. F3 bật tắt bảng soi lỗi: mỗi phần tốn mấy ms.
 // F4 chế độ chụp ảnh: thời gian đứng lại, bay tự do, vẽ bằng cách dò tia. F5 lưu ảnh màn hình.
+// F6 vừa chơi vừa dò tia (path tracing) bằng card màn hình.
 // F12 mở cửa sổ biên tập kiểu Godot, mở game với --editor thì có sẵn và game đứng yên chờ.
 // Esc thả chuột, bấm lần nữa để thoát.
 int runGame(int argc, char **argv, const GameConfig &config, Game &game);

@@ -60,3 +60,4 @@ Lấy từ https://github.com/KayKit-Game-Assets/KayKit-Character-Pack-Adventure
 - Bố cục cửa sổ biên tập theo Godot: https://docs.godotengine.org/en/stable/getting_started/introduction/first_look_at_the_editor.html
 - Ghi lại lúc sập: https://learn.microsoft.com/en-us/windows/win32/dxtecharts/crash-dump-analysis
 - Khử nhiễu dùng lại khung trước và làm mịn theo bề mặt (SVGF): https://cg.ivd.kit.edu/publications/2017/svgf/svgf_preprint.pdf
+- Path tracing lúc chơi, bỏ ánh sáng cũ khi cảnh động đậy: https://developer.nvidia.com/blog/path-tracing-quake-ii

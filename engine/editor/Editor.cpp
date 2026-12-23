@@ -306,7 +306,7 @@ void Editor::draw() {
     Camera *const theirs = scene.get_camera();
     d.eye.aspect = d.engine.getAspect();
     scene.set_camera(&d.eye);
-    d.engine.render.drawFrame();
+    d.engine.render.drawFrame(true); // khử nhiễu chỉ theo được một góc nhìn, nhường cho game
     scene.set_camera(theirs);
   }
   d.picture.upload(d.device.Get(), d.context.Get(), d.engine.render.getFrameBuffer());

@@ -1,12 +1,12 @@
 #include "engine/render/PathTracer.h"
 #include "engine/platform/Log.h"
 #include "engine/platform/Parallel.h"
+#include "engine/render/BoxTree.h"
 #include "engine/render/GpuTracer.h"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstring>
-#include <unordered_map>
 
 namespace {
 // Vec3 của engine nằm ở file .cpp khác. Ở đây mỗi giây tính hàng tỉ phép nên cần loại gọn hẳn.
@@ -117,41 +117,14 @@ struct Hit {
   float b, c;
 };
 
-struct Box {
-  V min{1e30f, 1e30f, 1e30f}, max{-1e30f, -1e30f, -1e30f};
-
-  void include(V p) {
-    min = low(min, p);
-    max = high(max, p);
-  }
-
-  void include(const Box &b) {
-    min = low(min, b.min);
-    max = high(max, b.max);
-  }
-
-  float area() const {
-    const V d = max - min;
-    return d.x < 0 ? 0 : d.x * d.y + d.y * d.z + d.z * d.x;
-  }
-};
-
-// Nút của cây hộp bao, đúng 32 byte. count > 0 là lá: các tam giác từ first.
-// Không thì hai con nằm ở first và first + 1.
-struct Node {
-  V min;
-  uint32_t first;
-  V max;
-  uint32_t count;
-};
-
-inline float part(V v, int axis) { return axis == 0 ? v.x : axis == 1 ? v.y : v.z; }
+inline V from(const TreePoint &p) { return {p.x, p.y, p.z}; }
+inline TreePoint point(V v) { return {v.x, v.y, v.z}; }
 } // namespace
 
 struct PathTracer::Impl {
   std::vector<Facet> triangles;
   std::vector<Surface> surfaces;
-  std::vector<Node> nodes;
+  std::vector<TreeNode> nodes;
   std::vector<const PointLight *> lamps;
   const FragmentShader *shader = nullptr;
   Sky sky;
@@ -163,8 +136,6 @@ struct PathTracer::Impl {
   Camera camera;
   Settings used;
   std::unique_ptr<GpuTracer> gpu; // trống là tính bằng CPU
-
-  GpuScene packed() const;
 
   // false nếu card gặp sự cố, khi đó đã chuyển sang CPU
   bool traceOnGpu(const Settings &settings, const Camera &camera, int width, int height, float milliseconds,
@@ -236,92 +207,18 @@ void PathTracer::Impl::addModel(const Model &model) {
   }
 }
 
-// Chia đôi dần đám tam giác, chọn chỗ chia sao cho tia ít phải thử nhất (SAH, 12 ngăn mỗi trục)
 void PathTracer::Impl::build() {
-  nodes.clear();
-  const uint32_t count = static_cast<uint32_t>(triangles.size());
-  if (count == 0)
-    return;
-  std::vector<Box> boxes(count);
-  std::vector<V> centers(count);
-  std::vector<uint32_t> order(count);
-  for (uint32_t i = 0; i < count; i++) {
+  std::vector<TreeBox> boxes(triangles.size());
+  for (size_t i = 0; i < triangles.size(); i++) {
     const Facet &t = triangles[i];
-    boxes[i].include(t.a);
-    boxes[i].include(t.a + t.ab);
-    boxes[i].include(t.a + t.ac);
-    centers[i] = (boxes[i].min + boxes[i].max) * 0.5f;
-    order[i] = i;
+    boxes[i].include(point(t.a));
+    boxes[i].include(point(t.a + t.ab));
+    boxes[i].include(point(t.a + t.ac));
   }
-  nodes.reserve(static_cast<size_t>(count) * 2);
-  nodes.push_back({{}, 0, {}, count});
-  std::vector<uint32_t> todo{0};
-  while (!todo.empty()) {
-    const uint32_t number = todo.back();
-    todo.pop_back();
-    const uint32_t first = nodes[number].first, size = nodes[number].count;
-    Box bounds, middle;
-    for (uint32_t i = first; i < first + size; i++) {
-      bounds.include(boxes[order[i]]);
-      middle.include(centers[order[i]]);
-    }
-    nodes[number].min = bounds.min;
-    nodes[number].max = bounds.max;
-    if (size <= 2)
-      continue;
-
-    static const int BINS = 12;
-    float bestCost = bounds.area() * size;
-    int bestAxis = -1, bestSplit = 0;
-    for (int axis = 0; axis < 3; axis++) {
-      const float start = part(middle.min, axis), length = part(middle.max, axis) - start;
-      if (length < 1e-6f)
-        continue;
-      Box bins[BINS];
-      uint32_t amounts[BINS] = {};
-      for (uint32_t i = first; i < first + size; i++) {
-        const int bin = (std::min)(BINS - 1, static_cast<int>((part(centers[order[i]], axis) - start) / length * BINS));
-        bins[bin].include(boxes[order[i]]);
-        amounts[bin]++;
-      }
-      float rightCost[BINS];
-      Box side;
-      uint32_t amount = 0;
-      for (int i = BINS - 1; i > 0; i--) {
-        side.include(bins[i]);
-        amount += amounts[i];
-        rightCost[i] = side.area() * amount;
-      }
-      side = Box();
-      amount = 0;
-      for (int i = 1; i < BINS; i++) {
-        side.include(bins[i - 1]);
-        amount += amounts[i - 1];
-        const float cost = side.area() * amount + rightCost[i] + bounds.area() * 0.5f;
-        if (amount > 0 && amount < size && cost < bestCost) {
-          bestCost = cost;
-          bestAxis = axis;
-          bestSplit = i;
-        }
-      }
-    }
-    if (bestAxis < 0)
-      continue; // chia nữa cũng không lợi
-    const float start = part(middle.min, bestAxis), length = part(middle.max, bestAxis) - start;
-    const auto border = std::partition(order.begin() + first, order.begin() + first + size, [&](uint32_t i) {
-      return (std::min)(BINS - 1, static_cast<int>((part(centers[i], bestAxis) - start) / length * BINS)) < bestSplit;
-    });
-    const uint32_t left = static_cast<uint32_t>(border - order.begin()) - first;
-    const uint32_t child = static_cast<uint32_t>(nodes.size());
-    nodes[number].first = child;
-    nodes[number].count = 0;
-    nodes.push_back({{}, first, {}, left});
-    nodes.push_back({{}, first + left, {}, size - left});
-    todo.push_back(child);
-    todo.push_back(child + 1);
-  }
+  std::vector<uint32_t> order;
+  buildTree(boxes, nodes, order);
   std::vector<Facet> sorted;
-  sorted.reserve(count);
+  sorted.reserve(triangles.size());
   for (uint32_t i : order)
     sorted.push_back(triangles[i]);
   triangles = std::move(sorted);
@@ -342,86 +239,18 @@ void PathTracer::setScene(const Scene &scene, const FragmentShader &shader, cons
   impl->fogStart = fogStart;
   impl->fogEnd = fogEnd;
   impl->passes = 0;
-  if (impl->gpu)
-    impl->gpu->setScene(impl->packed());
+  if (impl->gpu) {
+    GpuWorld world;
+    world.update(scene, shader, sky, fogStart, fogEnd);
+    impl->gpu->setWorld(world);
+  }
 }
 
-// ---------------------------- gửi cho card màn hình ----------------------------
-
-GpuScene PathTracer::Impl::packed() const {
-  const auto f = [](V v) { return GpuScene::Float3{v.x, v.y, v.z}; };
-  const auto g = [](const Vec3 &v) { return GpuScene::Float3{v.x, v.y, v.z}; };
-  const auto h = [](const Color &c) { return GpuScene::Float3{float(c.r), float(c.g), float(c.b)}; };
-  GpuScene out;
-  for (const Node &n : nodes)
-    out.nodes.push_back({f(n.min), n.first, f(n.max), n.count});
-  for (const Facet &t : triangles)
-    out.facets.push_back({f(t.a), t.surface, f(t.ab), 0, f(t.ac), 0});
-  std::unordered_map<const Texture *, int> images;
-  for (const Surface &s : surfaces) {
-    int image = -1;
-    if (s.texture) {
-      const auto [found, added] = images.try_emplace(s.texture, static_cast<int>(images.size()));
-      image = found->second;
-      if (added) {
-        out.images.push_back({static_cast<uint32_t>(out.texels.size()), static_cast<uint32_t>(s.texture->getSize())});
-        for (const Texel &texel : s.texture->getTexels())
-          out.texels.push_back(texel.color.r | texel.color.g << 8 | texel.color.b << 16 |
-                               static_cast<uint32_t>(texel.alpha) << 24);
-      }
-    }
-    GpuScene::Surface p{};
-    p.normal = f(s.normal);
-    p.flags = (s.smooth ? 1 : 0) | (s.hidden ? 2 : 0) | (s.cutout ? 4 : 0) | (s.translucent ? 8 : 0);
-    p.n0 = f(s.corner[0]), p.n1 = f(s.corner[1]), p.n2 = f(s.corner[2]);
-    p.image = image;
-    p.gloss = s.gloss, p.glow = s.glow, p.refraction = s.refraction;
-    if (s.texture)
-      for (int i = 0; i < 3; i++)
-        p.uv[i * 2] = s.uv[i].x, p.uv[i * 2 + 1] = s.uv[i].y;
-    p.color = f(linear(s.color));
-    out.surfaces.push_back(p);
-  }
-  for (const PointLight *light : lamps) {
-    GpuScene::Lamp p{};
-    p.position = g(light->getPosition());
-    p.radius = light->getRadius();
-    p.color = g(light->getColor() * light->getIntensity());
-    if (const auto *spot = dynamic_cast<const SpotLight *>(light)) {
-      p.spot = 1;
-      p.aim = g(spot->getAim());
-      p.edge = std::cos(spot->getConeAngle());
-      p.full = std::cos(spot->getConeAngle() * (1 - spot->getSoftness()));
-    }
-    out.lamps.push_back(p);
-  }
-  out.toSun = f(toSun);
-  out.sun = f(sun);
-  out.ambientUp = g(shader->ambient(Vec3(0, 1, 0)));
-  out.ambientDown = g(shader->ambient(Vec3(0, -1, 0)));
-  out.horizon = h(sky.horizon);
-  out.zenith = h(sky.zenith);
-  out.skySun = g(sky.toSun);
-  out.sunColor = h(sky.sunColor);
-  out.stars = sky.stars;
-  out.skyHasSun = sky.hasSun;
-  out.fogStart = fogStart;
-  out.fogEnd = fogEnd;
-  return out;
-}
+// ---------------------------- tính bằng card màn hình ----------------------------
 
 bool PathTracer::Impl::traceOnGpu(const Settings &settings, const Camera &camera, int width, int height,
                                   float milliseconds, int exactly) {
-  const auto g = [](const Vec3 &v) { return GpuScene::Float3{v.x, v.y, v.z}; };
-  GpuView view{};
-  view.eye = g(camera.pos);
-  view.forward = g(camera.getForward());
-  view.right = g(camera.getRight());
-  view.up = g(camera.getUp());
-  view.halfHeight = std::tan(camera.fovY * 0.5f);
-  view.halfWidth = view.halfHeight * camera.aspect;
-  view.width = width;
-  view.height = height;
+  GpuView view = GpuView::from(camera, width, height);
   view.bounces = settings.bounces;
   view.aperture = settings.aperture;
   view.focus = (std::max)(0.05f, settings.focus);
@@ -430,9 +259,9 @@ bool PathTracer::Impl::traceOnGpu(const Settings &settings, const Camera &camera
   bool good = true;
   if (exactly > 0) // chia nhỏ, một lần gửi quá nặng thì Windows tưởng card bị treo
     for (int done = 0; done < exactly && good; done += 8)
-      good = gpu->trace(view, milliseconds, done + 8 >= exactly, (std::min)(8, exactly - done));
+      good = gpu->submit(view, milliseconds, (std::min)(8, exactly - done)) && (done + 8 < exactly || gpu->fetch());
   else
-    good = gpu->trace(view, milliseconds);
+    good = gpu->submit(view, milliseconds) && gpu->fetch();
   if (good)
     return true;
   Log::warn("Card màn hình gặp sự cố, chuyển sang tính bằng CPU");
@@ -460,8 +289,8 @@ void PathTracer::Impl::walk(const Ray &ray, float limit, Visit visit) const {
     return;
   const auto flip = [](float v) { return 1 / (std::abs(v) < 1e-12f ? (v < 0 ? -1e-12f : 1e-12f) : v); };
   const V inverse{flip(ray.way.x), flip(ray.way.y), flip(ray.way.z)};
-  const auto enter = [&](const Node &node) {
-    const V t0 = (node.min - ray.from) * inverse, t1 = (node.max - ray.from) * inverse;
+  const auto enter = [&](const TreeNode &node) {
+    const V t0 = (from(node.low) - ray.from) * inverse, t1 = (from(node.high) - ray.from) * inverse;
     const V near_ = low(t0, t1), far_ = high(t0, t1);
     const float in = (std::max)({near_.x, near_.y, near_.z, 0.0f});
     const float out = (std::min)({far_.x, far_.y, far_.z}) * 1.000001f;
@@ -477,7 +306,7 @@ void PathTracer::Impl::walk(const Ray &ray, float limit, Visit visit) const {
   if (enter(nodes[0]) >= 1e30f)
     return;
   while (true) {
-    const Node &node = nodes[current];
+    const TreeNode &node = nodes[current];
     if (node.count > 0) {
       for (uint32_t i = node.first; i < node.first + node.count; i++)
         limit = visit(i, limit);

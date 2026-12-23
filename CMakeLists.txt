@@ -81,12 +81,14 @@ add_library(engine STATIC
         engine/platform/WindowDisplay.cpp
         engine/render/AmbientLight.cpp
         engine/render/BounceLight.cpp
+        engine/render/BoxTree.cpp
         engine/render/Culling.cpp
         engine/render/DayCycle.cpp
         engine/render/DistantLight.cpp
         engine/render/FragmentShader.cpp
         engine/render/FrameBuffer.cpp
         engine/render/GpuTracer.cpp
+        engine/render/GpuWorld.cpp
         engine/render/LampShadow.cpp
         engine/render/PathTracer.cpp
         engine/render/Pipeline.cpp

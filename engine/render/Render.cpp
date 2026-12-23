@@ -9,18 +9,19 @@
 
 static const uint32_t NO_FACE = 0xFFFFFFFF;
 
-void Render::drawFrame() {
+void Render::drawFrame(bool plain) {
   if (!scene.get_camera()) {
     Log::error("Chưa có camera nên không vẽ được, gọi scene.set_camera trước");
     frameBuffer.clear({40, 0, 40});
     return;
   }
   const View view = makeView();
+  const bool traced = live && !photo && !plain && startLive();
   {
     ProfileScope scope("đặt vật");
     poseModels(view);
   }
-  if (shadow) {
+  if (shadow && (!traced || !scene.get_particles().empty())) { // dò tia thì chỉ khói cần tới bóng này
     ProfileScope scope("bóng nắng");
     drawSunShadow();
   }
@@ -30,6 +31,10 @@ void Render::drawFrame() {
   }
   if (photo) {
     drawPhoto(view);
+    return;
+  }
+  if (traced) {
+    drawLive(view);
     return;
   }
   {
@@ -57,6 +62,53 @@ void Render::drawFrame() {
 
   ProfileScope scope("kính, hạt, nét");
   drawTranslucents(view);
+  drawParticles(view);
+  drawLines(lines, view);
+  drawLines(debugLines, view);
+}
+
+bool Render::setLive(bool on) {
+  if (!on) {
+    live.reset();
+    return true;
+  }
+  if (live)
+    return true;
+  auto fresh = std::make_unique<Live>();
+  fresh->tracer = GpuTracer::create();
+  if (!fresh->tracer)
+    return false;
+  live = std::move(fresh);
+  return true;
+}
+
+bool Render::startLive() {
+  ProfileScope scope("gửi cảnh cho card");
+  live->world.update(scene, shader, sky, fogStart, fogEnd);
+  live->tracer->setWorld(live->world);
+  GpuView view = GpuView::from(*scene.get_camera(), frameBuffer.getWidth(), frameBuffer.getHeight());
+  view.bounces = 4; // nảy thêm nữa thì khó nhận ra mà tốn tia
+  view.smooth = liveSmooth;
+  view.live = true;
+  if (live->tracer->submit(view, 8.5f)) // cả khung hình có 16,7 ms, chừa phần cho CPU và đưa ra màn hình
+    return true;
+  Log::warn("Card màn hình gặp sự cố, quay về cách vẽ thường");
+  live.reset();
+  return false;
+}
+
+void Render::drawLive(const View &view) {
+  {
+    ProfileScope scope("chờ card dò tia");
+    live->tracer->fetch();
+  }
+  for (int y = 0; y < view.height; y++)
+    for (int x = 0; x < view.width; x++) {
+      const Color color = live->tracer->colorAt(x, y);
+      const bool empty = surfaces[static_cast<size_t>(y) * view.width + x].face == NO_FACE;
+      frameBuffer.set(x, y, Pixel(color, empty ? 0 : (std::max)({color.r, color.g, color.b, uint8_t{1}})));
+    }
+  ProfileScope scope("kính, hạt, nét");
   drawParticles(view);
   drawLines(lines, view);
   drawLines(debugLines, view);
