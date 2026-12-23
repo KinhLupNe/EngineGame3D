@@ -1,24 +1,33 @@
-﻿@echo off
-
+@echo off
 rem build.cmd        : bản Release, chạy nhanh
 rem build.cmd debug  : bản Debug, chậm hơn nhiều, chỉ dùng khi cần dò lỗi
+chcp 65001 >nul
+setlocal
+cd /d "%~dp0"
 set PRESET=x64-release
-if /i "%1"=="debug" set PRESET=x64-debug
+if /i "%~1"=="debug" set PRESET=x64-debug
 
-cd E:\IT\devGame3D\Engine3D
+rem Tìm Visual Studio nếu chưa mở sẵn môi trường biên dịch
+where cl >nul 2>&1
+if not errorlevel 1 goto BUILD
+set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
+if not exist "%VSWHERE%" goto NOVS
+set "PATH=%PATH%;%ProgramFiles(x86)%\Microsoft Visual Studio\Installer"
+for /f "usebackq delims=" %%I in (`"%VSWHERE%" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSINST=%%~I"
+if not defined VSINST goto NOVS
+call "%VSINST%\Common7\Tools\VsDevCmd.bat" -arch=x64 >nul || goto ERR
 
-
-cmake --preset %PRESET%
-if errorlevel 1 exit /b 1
-
-
-cmake --build out\build\%PRESET%
-if errorlevel 1 exit /b 1
-
-
-cd E:\IT\devGame3D\Engine3D\out\build\%PRESET%
-
+:BUILD
+cmake --preset %PRESET% || goto ERR
+cmake --build out\build\%PRESET% || goto ERR
 echo.
-echo Đã build xong và đang ở:
-echo %CD%
-pause
+echo Đã build xong. Chạy: out\build\%PRESET%\games\hust\hust.exe
+exit /b 0
+
+:NOVS
+echo Không tìm thấy Visual Studio có bộ biên dịch C++.
+exit /b 1
+
+:ERR
+echo Build bị lỗi.
+exit /b 1

@@ -1,79 +1,57 @@
-﻿cmake_minimum_required(VERSION 3.10)
+cmake_minimum_required(VERSION 3.15)
 
-project(Engine3D LANGUAGES CXX)
+project(EngineGame3D LANGUAGES CXX)
 
-# Nếu chưa chỉ định, ép build Debug
 if (NOT CMAKE_BUILD_TYPE)
-    set(CMAKE_BUILD_TYPE Debug CACHE STRING "Build type" FORCE)
+    set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
 endif ()
 
-# MSVC: Enable Edit&Continue cho Debug
-if (POLICY CMP0141)
-    cmake_policy(SET CMP0141 NEW)
-    set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT
-            "$<IF:$<AND:$<C_COMPILER_ID:MSVC>,$<CXX_COMPILER_ID:MSVC>>,"
-            " $<$<CONFIG:Debug,RelWithDebInfo>:EditAndContinue>,"
-            " $<$<CONFIG:Debug,RelWithDebInfo>:ProgramDatabase>>")
-endif ()
-
-# C++20
-set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
-
 # Release: cho phép gộp hàm giữa các file .cpp (Vec3, Mat4... nằm trong Math.cpp)
 set(CMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE ON)
 
-# Khai báo executable và sources
-add_executable(Engine3D
-        Engine3D.cpp Engine3D.h
-        Geometry/Mesh.cpp Geometry/Mesh.h
-        Geometry/Vertex.cpp Geometry/Vertex.h
-        Geometry/Model.cpp Geometry/Model.h
-        Core/Buffer.cpp Core/Buffer.h
-        Core/Camera.cpp Core/Camera.h
-        Render/Render.cpp Render/Render.h
-        Render/FrameBuffer.cpp Render/FrameBuffer.h
-        Math/Math.cpp Math/Math.h
-        Pipeline/Pipeline.cpp Pipeline/Pipeline.h
-        Pipeline/Culling.cpp Pipeline/Culling.h
-        Pipeline/Rasterization.cpp Pipeline/Rasterization.h
-        Scene/Scene.cpp Scene/Scene.h
-        Game/GameRender/GameRender.cpp Game/GameRender/GameRender.h
-        Game/World/Block.cpp Game/World/Block.h
-        Game/World/World.cpp Game/World/World.h
-        Game/Game/Game.cpp Game/Game/Game.h
-        Game/Entities/Player.cpp Game/Entities/Player.h
-        Pipeline/FragmentShader.cpp Pipeline/FragmentShader.h
-        Core/Light/DistantLight.cpp Core/Light/DistantLight.h
-        Core/Light/Light.h
-        Core/Light/AmbientLight.cpp Core/Light/AmbientLight.h
-        Core/VoxelGrid.cpp
-        Game/World/Cube.h
-)
-
-# Flags chung cho Debug/Release
 if (MSVC)
-    # MSVC: chỉ tối ưu Release
-    target_compile_options(Engine3D PRIVATE
-            $<$<CONFIG:Release>:/O2 /DNDEBUG>
-    )
-else ()
-    # GCC/Clang trên UNIX (Linux/macOS): cho phép sanitizers
-    if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang" AND UNIX)
-        target_compile_options(Engine3D PRIVATE
-                $<$<CONFIG:Debug>:-g;-O0;-fsanitize=address,undefined>
-                $<$<CONFIG:Release>:-O2;-DNDEBUG>
-        )
-        target_link_options(Engine3D PRIVATE
-                $<$<CONFIG:Debug>:-fsanitize=address,undefined>
-        )
-    else ()
-        # Trên Windows (MinGW) hoặc các compiler khác, không bật sanitizer
-        target_compile_options(Engine3D PRIVATE
-                $<$<CONFIG:Debug>:-g;-O0>
-                $<$<CONFIG:Release>:-O2;-DNDEBUG>
-        )
-    endif ()
+    add_compile_options(/utf-8) # mã nguồn có chú thích tiếng Việt
 endif ()
 
+# Mọi #include đều viết từ thư mục gốc: "engine/...", "games/..."
+include_directories(${CMAKE_SOURCE_DIR})
 
+# ---------------- engine: dùng chung, không được gọi tới games ----------------
+add_library(engine STATIC
+        engine/math/Math.cpp
+        engine/platform/AssetPath.cpp
+        engine/render/AmbientLight.cpp
+        engine/render/Culling.cpp
+        engine/render/DistantLight.cpp
+        engine/render/FragmentShader.cpp
+        engine/render/FrameBuffer.cpp
+        engine/render/Pipeline.cpp
+        engine/render/Render.cpp
+        engine/scene/Buffer.cpp
+        engine/scene/Camera.cpp
+        engine/scene/Mesh.cpp
+        engine/scene/Model.cpp
+        engine/scene/Scene.cpp
+        engine/voxel/VoxelGrid.cpp
+        engine/voxel/World.cpp
+)
+
+# ---------------- games: mỗi game một thư mục, một file chạy ----------------
+# add_game(tên file.cpp...): biên dịch games/<tên> và chép assets ra cạnh file chạy
+function(add_game NAME)
+    add_executable(${NAME} ${ARGN})
+    target_link_libraries(${NAME} PRIVATE engine)
+    set_target_properties(${NAME} PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/games/${NAME})
+    add_custom_command(TARGET ${NAME} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_directory
+            ${CMAKE_SOURCE_DIR}/games/${NAME}/assets $<TARGET_FILE_DIR:${NAME}>/assets)
+endfunction()
+
+add_game(hust
+        games/hust/main.cpp
+        games/hust/Game.cpp
+        games/hust/GameRender.cpp
+        games/hust/Player.cpp
+)

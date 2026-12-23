@@ -70,22 +70,21 @@ https://github.com/user-attachments/assets/3aa335b5-0aa1-4bc7-b1d4-7adcd95303ec
 ## Cấu trúc thư mục
 
 ```
-Core/       Tiện ích Buffer và Camera, ánh sáng
-Geometry/   Định nghĩa Mesh, Model và Vertex
-Pipeline/   Logic pipeline và cắt xén
-Render/     Bộ kết xuất ASCII
-Scene/      Quản lý cảnh
-Math/       Toán vector và ma trận
-Engine3D.cpp  Điểm vào chương trình
-Tools hàm tiện ích
-Game/ game dựa trên engine
+engine/       Phần dùng chung cho mọi game, không gọi tới games/
+  math/       Toán vector và ma trận
+  render/     Pipeline, cắt xén, tô tam giác, ánh sáng, khung hình
+  scene/      Camera, mesh, model, cảnh
+  voxel/      Thế giới khối
+  platform/   Phần dính tới Windows, tìm file assets
+games/        Mỗi game một thư mục, có assets riêng
+  hust/       Chữ HUST bằng khối và khối lập phương bay quanh
 ```
 
 ## Biên dịch
 
 ### Yêu cầu
 
-- CMake 3.8 trở lên
+- CMake 3.15 trở lên và Ninja (có sẵn trong Visual Studio)
 - Trình biên dịch hỗ trợ C++20 MSVC: cl
 
 ### Cấu hình và build
@@ -98,7 +97,7 @@ Chỉnh chiều ngang terminal lên trên 300, chiều dọc trên 105 , cũng n
 
 ## Chạy
 
-Sau khi build, chạy file thực thi (`Engine3D.exe` trên Windows).
+Sau khi build, chạy `out\build\x64-release\games\hust\hust.exe`.
 Có rất nhiều game mà tôi sẽ phát triển dựa vào engine này, bạn vào thư mục game, chỉ cần gọi ra là trải nghiệm game đó
 
 ## Giấy phép
