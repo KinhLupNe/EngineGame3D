@@ -2,10 +2,13 @@
  * Cảnh thử vật lý, không có khối nào của modules/voxel.
  * Chuột trái bắn bóng, chuột phải bắn thùng, R dựng lại từ đầu.
  * L bật tắt đèn pin, N đổi ngày đêm.
+ * F chém kiếm, đồ vật trước mặt văng đi.
  * V đổi góc nhìn thứ nhất và thứ ba, lăn chuột để lùi xa hay lại gần, giữ C để phóng to.
  */
+#include "engine/anim/AnimatedModel.h"
 #include "engine/app/Game.h"
 #include "engine/physics/Physics.h"
+#include "engine/platform/AssetPath.h"
 #include "engine/render/DayCycle.h"
 #include "engine/scene/CameraRig.h"
 #include <algorithm>
@@ -42,6 +45,7 @@ private:
   struct Thing {
     Model model;
     BodyId body = NO_BODY;
+    bool loose = false; // chém trúng thì văng
   };
 
   Scene *scene = nullptr;
@@ -50,9 +54,10 @@ private:
   float viewDistance = 4.5f; // khoảng cách khi nhìn từ sau
   bool behind = true;        // đang nhìn góc thứ ba
 
-  // thân nhân vật: trụ, hai đầu tròn, kính che mắt để biết đang quay mặt đi đâu
-  Model avatar[4];
+  std::unique_ptr<AnimatedModel> knight;
+  bool swordLanded = true; // nhát chém này đã trúng đồ vật chưa, mỗi nhát chỉ tính một lần
   float facing = 0;
+  float airTime = 0;
 
   SpotLight torch{Vec3(), Vec3(0, 0, -1), 0.42f, 22, Vec3(1, 0.96f, 0.86f), 1.6f, 0.35f};
   bool torchOn = false;
@@ -60,7 +65,7 @@ private:
   std::deque<PointLight> lamps;
   std::deque<Model> lampModels;
 
-  std::shared_ptr<Mesh> boxMesh, plainBox, ballMesh, cylinderMesh;
+  std::shared_ptr<Mesh> boxMesh, plainBox, ballMesh, cylinderMesh, bulbMesh;
   std::shared_ptr<const std::vector<Texture>> tiles, crate;
 
   // thứ tự này quan trọng: nhân vật phải mất trước thế giới vật lý
@@ -79,6 +84,7 @@ private:
     thing.model.color = color;
     thing.body = physics->add(shape, position, orientation, settings);
     physics->attach(thing.body, thing.model);
+    thing.loose = settings.motion == Motion::FREE && settings.mass < 100;
     scene->addModel(&thing.model);
     return thing;
   }
@@ -110,7 +116,7 @@ private:
     Model &pole = lampModels.emplace_back(ground + Vec3(0, 1.6f, 0), cylinderMesh);
     pole.scale = Vec3(0.12f, 3.2f, 0.12f);
     pole.color = {70, 74, 84};
-    Model &bulb = lampModels.emplace_back(ground + Vec3(0, 3.4f, 0), avatar[1].mesh);
+    Model &bulb = lampModels.emplace_back(ground + Vec3(0, 3.4f, 0), bulbMesh);
     bulb.scale = Vec3(0.22f, 0.22f, 0.22f);
     bulb.color = {static_cast<uint8_t>(color.x * 255), static_cast<uint8_t>(color.y * 255),
                   static_cast<uint8_t>(color.z * 255)};
@@ -212,6 +218,29 @@ private:
     sceneThings = things.size();
   }
 
+  // Chém: tới lúc lưỡi kiếm quét qua thì hất văng những gì ở trước mặt
+  void updateSword(const Input &input) {
+    if (input.wasPressed(Key::F) && !knight->isPlayingOver()) {
+      const Vec3 aim = camera.getForward();
+      facing = std::atan2(-aim.x, -aim.z);
+      knight->playOver("1H_Melee_Attack_Slice_Diagonal", "spine", 1.4f);
+      swordLanded = false;
+    }
+    if (swordLanded || knight->getOverTime() < 0.45f)
+      return;
+    swordLanded = true;
+    const Vec3 forward(-std::sin(facing), 0, -std::cos(facing));
+    const Vec3 chest = player->getPosition() + Vec3(0, 0.9f, 0);
+    for (Thing &thing : things) {
+      if (!thing.loose || thing.body == NO_BODY)
+        continue;
+      const Vec3 way = physics->getPosition(thing.body) - chest;
+      const float distance = std::sqrt(Vec3::multi(way, way));
+      if (distance < 2.0f && Vec3::multi(way, forward) > distance * 0.4f)
+        physics->setVelocity(thing.body, forward * 7 + Vec3(0, 2.5f, 0));
+    }
+  }
+
   // Bắn từ ngực nhân vật tới đúng chỗ giữa màn hình đang chỉ vào, góc nhìn nào cũng trúng
   void shoot(bool ball) {
     const Vec3 aim = camera.getForward();
@@ -222,6 +251,7 @@ private:
     const Vec3 forward = (point - chest).normalize();
     const Vec3 from = chest + forward * 0.9f;
     facing = std::atan2(-forward.x, -forward.z);
+    knight->playOver("1H_Ranged_Shoot", "spine", 1.6f);
     BodySettings heavy;
     heavy.mass = ball ? 12.0f : 25.0f;
     heavy.bounce = 0.3f;
@@ -273,18 +303,15 @@ public:
     torchOn = night;
     camera.aspect = engine.getAspect();
     scene->set_camera(&camera);
-    avatar[0].mesh = cylinderMesh;
-    avatar[0].scale = Vec3(0.6f, 1.2f, 0.6f);
-    avatar[1].mesh = avatar[2].mesh = std::make_shared<Mesh>(Mesh::createSphere(1, 20));
-    avatar[1].scale = avatar[2].scale = Vec3(0.3f, 0.3f, 0.3f);
-    avatar[3].mesh = plainBox;
-    avatar[3].scale = Vec3(0.42f, 0.14f, 0.2f);
-    for (Model &part : avatar) {
-      part.color = {236, 150, 60};
-      scene->addModel(&part);
-    }
-    avatar[3].color = {40, 44, 60};
-    avatar[3].gloss = 0.8f;
+    bulbMesh = std::make_shared<Mesh>(Mesh::createSphere(1, 20));
+    knight = std::make_unique<AnimatedModel>(loadModelFile(assetPath("knight.glb")));
+    knight->scale = 0.78f; // vừa với thân vật lý cao 1,8 mét
+    for (const char *spare : {"1H_Sword_Offhand", "2H_Sword", "Badge_Shield", "Rectangle_Shield",
+                              "Spike_Shield"})
+      knight->showPart(spare, false);
+    knight->getPart("1H_Sword").gloss = 0.7f;
+    knight->getPart("Knight_Helmet").gloss = 0.5f;
+    knight->addTo(*scene);
     addLampPost(Vec3(-4.5f, 0, -1), Vec3(1, 0.72f, 0.4f));
     addLampPost(Vec3(5, 0, -8.5f), Vec3(0.5f, 0.7f, 1));
     addLampPost(Vec3(-11, 0, 9), Vec3(1, 0.5f, 0.6f));
@@ -301,14 +328,22 @@ public:
       const float turn = std::remainder(std::atan2(-walk.x, -walk.z) - facing, 6.2831853f);
       facing += turn * (std::min)(1.0f, seconds * 12);
     }
-    const Vec3 feet = player->getPosition();
-    const Quat heading = Quat::around(Vec3(0, 1, 0), facing);
-    const Vec3 offsets[4] = {{0, 0.9f, 0}, {0, 0.3f, 0}, {0, 1.5f, 0}, {0, 1.55f, -0.2f}};
-    for (int i = 0; i < 4; i++) {
-      avatar[i].position = feet + heading.rotate(offsets[i]);
-      avatar[i].orientation = heading;
-      avatar[i].visible = rig.getShownDistance() > 0.9f; // gần quá thì chỉ thấy lưng
-    }
+    // chọn động tác theo tốc độ thật, chạy nhanh thì chân guồng nhanh theo
+    const Vec3 velocity = player->getVelocity();
+    const float speed = std::sqrt(velocity.x * velocity.x + velocity.z * velocity.z);
+    airTime = player->isOnGround() ? 0 : airTime + seconds;
+    if (airTime > 0.12f) // hụt chân một chút khi xuống bậc thì chưa tính là nhảy
+      knight->play("Jump_Idle", 0.12f);
+    else if (speed > 2.5f)
+      knight->play("Running_A", 0.15f, true, std::clamp(speed / 3.4f, 0.9f, 2.0f));
+    else if (speed > 0.4f)
+      knight->play("Walking_A", 0.2f, true, std::clamp(speed / 1.1f, 0.6f, 2.0f));
+    else
+      knight->play("Idle", 0.2f);
+    knight->position = player->getPosition();
+    knight->orientation = Quat::around(Vec3(0, 1, 0), facing + 3.1415927f); // file quay mặt về +z
+    knight->setVisible(rig.getShownDistance() > 0.9f); // gần quá thì chỉ thấy lưng
+    knight->update(seconds);
   }
 
   void updateLights(Engine &engine) {
@@ -377,6 +412,7 @@ public:
       shoot(true);
     if (input.wasPressed(Key::MouseRight) || input.wasPressed(Key::E))
       shoot(false);
+    updateSword(input);
     physics->step(engine.step);
     moveAvatar(engine.step);
     moveCamera(input, engine.step);

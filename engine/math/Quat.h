@@ -15,6 +15,19 @@ struct Quat {
     return {n.x, n.y, n.z, std::cos(angle / 2)};
   }
 
+  Quat normalized() const {
+    const float l = std::sqrt(x * x + y * y + z * z + w * w);
+    return l > 0 ? Quat{x / l, y / l, z / l, w / l} : Quat{};
+  }
+
+  // pha hai hướng xoay theo đường ngắn hơn, t từ 0 (a) tới 1 (b)
+  static Quat mix(const Quat &a, const Quat &b, float t) {
+    const float side = a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w < 0 ? -t : t;
+    const float rest = 1 - t;
+    return Quat{a.x * rest + b.x * side, a.y * rest + b.y * side, a.z * rest + b.z * side,
+                a.w * rest + b.w * side}.normalized();
+  }
+
   bool isIdentity() const { return x == 0 && y == 0 && z == 0; }
 
   // a * b: xoay b trước rồi tới a

@@ -42,6 +42,8 @@ include_directories(${CMAKE_SOURCE_DIR})
 
 # ---------------- engine: dùng chung, không được gọi tới modules hay games ----------------
 add_library(engine STATIC
+        engine/anim/AnimatedModel.cpp
+        engine/anim/ModelFile.cpp
         engine/app/RunGame.cpp
         engine/math/Math.cpp
         engine/physics/Body.cpp
@@ -112,3 +114,4 @@ add_game(physics_demo games/physics_demo/main.cpp)
 # ---------------- bài thử cho engine: build.cmd test ----------------
 add_executable(engine_tests tests/engine_tests.cpp)
 target_link_libraries(engine_tests PRIVATE engine physics voxel)
+target_compile_definitions(engine_tests PRIVATE KNIGHT_FILE="${CMAKE_SOURCE_DIR}/games/physics_demo/assets/knight.glb")

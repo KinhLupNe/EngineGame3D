@@ -103,6 +103,7 @@ engine/       Phần dùng chung cho mọi thể loại game, không gọi tới
   math/       Toán vector và ma trận
   render/     Pipeline, cắt xén, tô tam giác, ánh sáng, texture, trời, khung hình
   scene/      Camera (góc nhìn thứ nhất và thứ ba, né tường, phóng to, rung), mesh, model, cảnh
+  anim/       Nhân vật có xương: đọc file glTF (.glb), làm động tác, pha chuyển mượt
   physics/    Vật lý: rơi, nảy, lăn, chồng, khớp nối, nhân vật đi trên dốc, bắn tia
   app/        Vòng lặp chung: cửa sổ, terminal, phím chuột, nhịp thời gian
   platform/   Cửa sổ, terminal, phím và chuột, nhịp thời gian, đọc ảnh, tìm file assets
@@ -111,6 +112,7 @@ modules/      Phần phụ, game nào cần thì bật trong CMakeLists.txt
 games/        Mỗi game một thư mục, có assets riêng
   hust/       Chữ HUST bằng khối, đi lại, đập và đặt khối
   physics_demo/  Cảnh thử vật lý: kim tự tháp thùng, domino, dốc, cửa, bắn bóng
+third_party/  Mã của bên khác, giấy phép xem THIRD_PARTY.md
 tests/        Bài thử cho engine, chạy bằng build.cmd test
 ```
 
@@ -155,7 +157,24 @@ Game tự mở một terminal riêng chữ nhỏ, đủ 320 x 180 điểm. Máy 
 
 Có rất nhiều game mà tôi sẽ phát triển dựa vào engine này, bạn vào thư mục game, chỉ cần gọi ra là trải nghiệm game đó
 
-Cảnh vật lý: chạy `out\build\x64-release\games\physics_demo\physics_demo.exe`. Chuột trái bắn bóng, chuột phải bắn thùng, `V` đổi góc nhìn thứ nhất và thứ ba, lăn chuột để lùi xa hay lại gần, giữ `C` để phóng to, `R` dựng lại. `N` đổi ngày đêm, `L` bật tắt đèn pin. Thêm `--night` để vào thẳng ban đêm.
+Cảnh vật lý: chạy `out\build\x64-release\games\physics_demo\physics_demo.exe`. Chuột trái bắn bóng, chuột phải bắn thùng, `F` chém kiếm, `V` đổi góc nhìn thứ nhất và thứ ba, lăn chuột để lùi xa hay lại gần, giữ `C` để phóng to, `R` dựng lại. `N` đổi ngày đêm, `L` bật tắt đèn pin. Thêm `--night` để vào thẳng ban đêm.
+
+### Đưa nhân vật vào game
+
+Lấy file `.glb` có xương (Blender xuất ra được), bỏ vào `assets` của game:
+
+```cpp
+#include "engine/anim/AnimatedModel.h"
+
+AnimatedModel knight(loadModelFile(assetPath("knight.glb")));
+knight.addTo(scene);
+
+// mỗi bước
+knight.position = ...;
+knight.play("Walking_A");              // đổi động tác thì tự pha cho mượt
+knight.playOver("1H_Melee_Attack_Chop", "spine"); // vừa đi vừa chém
+knight.update(engine.step);
+```
 
 ### Làm game mới
 

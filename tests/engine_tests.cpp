@@ -1,4 +1,5 @@
 // Bài thử cho engine, chạy bằng: build.cmd test
+#include "engine/anim/AnimatedModel.h"
 #include "engine/physics/Body.h"
 #include "engine/physics/Physics.h"
 #include "engine/platform/FixedStep.h"
@@ -1243,7 +1244,156 @@ static void testInput() {
   check("mất cửa sổ thì nhả hết phím", !input.isDown(Key::W) && !input.isDown(Key::D));
 }
 
+static bool closeTo(const Vec3 &a, const Vec3 &b, float allowed) {
+  const Vec3 d = a - b;
+  return std::sqrt(Vec3::multi(d, d)) < allowed;
+}
+
+// Hai khúc xương chồng lên nhau, khớp ở độ cao 1. Đỉnh 0 dính khúc trên, đỉnh 1 dính đều cả hai.
+static std::shared_ptr<ModelFile> bendingStick() {
+  auto file = std::make_shared<ModelFile>();
+  file->bones = {{"low", -1, {}}, {"high", 0, {Vec3(0, 1, 0)}}, {"tip", 1, {Vec3(0, 1, 0)}}};
+  ModelFile::Part part;
+  part.name = "stick";
+  part.bone = 0;
+  part.mesh = Mesh::createTriangle(Vec3(0, 2, 0), Vec3(0, 2, 0), Vec3(0, 0, 0));
+  part.joints = {0, 1};
+  float down[4][4] = {{1, 0, 0, 0}, {0, 1, 0, -1}, {0, 0, 1, 0}, {0, 0, 0, 1}};
+  float same[4][4] = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}};
+  part.toJoint = {Mat4(same), Mat4(down)};
+  part.glue = {{{1, 0, 0, 0}, {1, 0, 0, 0}}, {{0, 1, 0, 0}, {0.5f, 0.5f, 0, 0}},
+               {{0, 0, 0, 0}, {1, 0, 0, 0}}};
+  file->parts.push_back(part);
+  const Vec3 z(0, 0, 1);
+  using Kind = ModelFile::Track::Kind;
+  const Quat bent = Quat::around(z, 1.5707963f);
+  file->clips.push_back({"bend", 1, {{1, Kind::TURN, false, {0, 1}, {Quat{}, bent}}}});
+  file->clips.push_back({"straight", 1, {{1, Kind::TURN, false, {0}, {Quat{}}}}});
+  file->clips.push_back({"bent", 1, {{1, Kind::TURN, false, {0}, {bent}}}});
+  file->clips.push_back({"slide", 1, {{0, Kind::MOVE, false, {0}, {Quat{5, 0, 0, 0}}}}});
+  return file;
+}
+
+static void testAnimation() {
+  const auto file = bendingStick();
+  {
+    AnimatedModel stick(file);
+    const auto at = [&](int i) { return stick.getPart("stick").mesh->vertices[i].positon; };
+    check("không có động tác thì lưới đứng nguyên", closeTo(at(0), Vec3(0, 2, 0), 1e-4f));
+    stick.play("bend", 0, false);
+    stick.update(0.5f);
+    const float s = std::sqrt(0.5f);
+    check("xương gập nửa chừng thì đỉnh theo đúng nửa góc", closeTo(at(0), Vec3(-s, 1 + s, 0), 1e-3f));
+    stick.update(5);
+    check("đỉnh đi theo xương đã gập", closeTo(at(0), Vec3(-1, 1, 0), 1e-3f));
+    check("đỉnh dính hai xương thì nằm giữa", closeTo(at(1), Vec3(-0.5f, 1.5f, 0), 1e-3f));
+    check("động tác không lặp thì dừng ở cuối", stick.isFinished());
+    check("đầu xương con đi theo xương cha", closeTo(stick.getBonePosition("tip"), Vec3(-1, 1, 0), 1e-3f));
+  }
+  {
+    AnimatedModel stick(file);
+    const auto top = [&] { return stick.getPart("stick").mesh->vertices[0].positon; };
+    stick.play("bend", 0, true);
+    stick.update(1.5f);
+    const float s = std::sqrt(0.5f);
+    check("động tác lặp thì quay vòng", closeTo(top(), Vec3(-s, 1 + s, 0), 1e-3f) && !stick.isFinished());
+  }
+  {
+    AnimatedModel stick(file);
+    const auto top = [&] { return stick.getPart("stick").mesh->vertices[0].positon; };
+    stick.play("straight", 0);
+    stick.update(0.1f);
+    stick.play("bent", 0.5f);
+    float biggest = 0;
+    Vec3 last = top();
+    for (int i = 0; i < 40; i++) {
+      if (i == 12) // đổi ý giữa chừng cũng không được giật
+        stick.play("straight", 0.5f);
+      stick.update(1 / 60.0f);
+      const Vec3 d = top() - last;
+      biggest = (std::max)(biggest, std::sqrt(Vec3::multi(d, d)));
+      last = top();
+    }
+    check("đổi động tác không giật", biggest < 0.1f);
+    stick.update(1);
+    check("pha xong thì đúng động tác mới", closeTo(top(), Vec3(0, 2, 0), 1e-3f));
+  }
+  {
+    AnimatedModel stick(file);
+    const auto at = [&](int i) { return stick.getPart("stick").mesh->vertices[i].positon; };
+    stick.play("slide", 0);
+    stick.playOver("bent", "high");
+    stick.update(0.3f);
+    check("động tác đè chỉ đụng phần thân được chọn",
+          closeTo(at(0), Vec3(4, 1, 0), 1e-3f) && closeTo(at(2), Vec3(5, 0, 0), 1e-3f));
+    for (int i = 0; i < 60; i++)
+      stick.update(1 / 60.0f);
+    check("đè xong thì trả lại động tác toàn thân",
+          !stick.isPlayingOver() && closeTo(at(0), Vec3(5, 2, 0), 1e-3f));
+  }
+}
+
+static void testModelFile() {
+  const auto file = loadModelFile(KNIGHT_FILE);
+  bool ordered = true;
+  for (size_t i = 0; i < file->bones.size(); i++)
+    ordered = ordered && file->bones[i].parent < static_cast<int>(i);
+  check("đọc đủ xương, mảnh, động tác từ file .glb",
+        file->bones.size() == 57 && file->parts.size() == 15 && file->clips.size() == 76);
+  check("xương cha luôn đứng trước xương con", ordered);
+
+  // số đối chiếu tính riêng bằng một chương trình Python, không dùng mã của engine
+  struct Expected {
+    const char *clip;
+    float time;
+    const char *part;
+    Vec3 first, mean;
+  };
+  const Expected expected[] = {
+      {nullptr, 0.0f, "Knight_ArmRight", {-0.9348f, 1.021f, 0.0797f}, {-0.548f, 1.1152f, -0.0085f}},
+      {"Walking_A", 0.4f, "Knight_ArmRight", {-0.4848f, 0.7381f, 0.045f}, {-0.4069f, 0.9489f, -0.1234f}},
+      {"Walking_A", 0.4f, "1H_Sword", {-0.4677f, 0.7253f, -0.1521f}, {-0.5131f, 0.8064f, 0.0694f}},
+      {"Walking_A", 0.4f, "Knight_LegLeft", {0.2462f, 0.1182f, -0.1237f}, {0.1685f, 0.2023f, -0.1065f}},
+      {"1H_Melee_Attack_Chop", 0.5f, "Knight_ArmRight", {-0.4786f, 1.1806f, 0.3411f}, {-0.411f, 1.0598f, 0.0142f}},
+      {"1H_Melee_Attack_Chop", 0.5f, "1H_Sword", {-0.4346f, 0.995f, 0.3018f}, {-0.5144f, 1.2182f, 0.2633f}},
+      {"1H_Melee_Attack_Chop", 0.5f, "Knight_Helmet", {0.5824f, 1.6056f, -0.4335f}, {0.0845f, 1.8214f, -0.1441f}},
+  };
+  bool right = true;
+  for (const Expected &e : expected) {
+    AnimatedModel knight(file);
+    if (e.clip)
+      knight.play(e.clip, 0);
+    knight.update(e.time);
+    const Mesh &mesh = *knight.getPart(e.part).mesh;
+    Vec3 sum;
+    for (const Vertex &vertex : mesh.vertices)
+      sum = sum + vertex.positon;
+    right = right && closeTo(mesh.vertices[0].positon, e.first, 2e-3f) &&
+            closeTo(sum * (1.0f / mesh.vertices.size()), e.mean, 2e-3f);
+  }
+  check("hiệp sĩ đứng đúng dáng như số tính riêng", right);
+
+  bool complained = false;
+  try {
+    loadModelFile("khong-co-file-nay.glb");
+  } catch (const std::runtime_error &) {
+    complained = true;
+  }
+  {
+    std::ofstream("hong.glb", std::ios::binary) << "glTF day khong phai mo hinh";
+    try {
+      loadModelFile("hong.glb");
+      complained = false;
+    } catch (const std::runtime_error &) {
+    }
+    std::filesystem::remove("hong.glb");
+  }
+  check("file thiếu hay hỏng thì báo lỗi chứ không sập", complained);
+}
+
 int main() {
+  testAnimation();
+  testModelFile();
   testScene();
   testLighting();
   testOcclusion();
