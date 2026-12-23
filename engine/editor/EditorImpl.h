@@ -3,6 +3,7 @@
 #include "engine/editor/Editor.h"
 #include "engine/editor/ToolWindow.h"
 #include "engine/platform/Log.h"
+#include <functional>
 #include <map>
 #include <variant>
 #include "third_party/imguizmo/ImGuizmo.h"
@@ -50,6 +51,12 @@ struct Editor::Impl {
   std::string filter;
   Vec3 euler;           // góc đang gõ, giữ riêng để số không nhảy lung tung
   Quat eulerSource;
+  std::function<void()> later; // việc làm sau khi vẽ xong các bảng, vì nó dựng lại vật đang hiện
+  std::string prefabName;  // đang gõ tên mẫu mới
+  std::string capturing;   // đang chờ bấm phím mới cho hành động này
+  std::string markName;    // mốc sắp thêm
+  float markTime = 0;
+  std::string apartA, apartB; // hai nhóm sắp cấm đụng nhau
   std::map<Material *, std::pair<std::string, ToolTexture>> thumbnails;
   Render thumbnailRender{56, 56};
   Model thumbnailBall;
@@ -87,6 +94,7 @@ struct Editor::Impl {
   void stepBack();
   void stepForward();
   void addObject(StageKind kind, const std::string &file = "");
+  void addPrefab(const std::string &name);
   void copySelected();
   void removeSelected();
   void lookAt(const Vec3 &target, float distance);
@@ -103,6 +111,10 @@ struct Editor::Impl {
   void drawModel(Model &model, StageObject *object);
   void drawLight(PointLight &light);
   void drawParticles(Particles &particles, StageObject *object);
+  void drawPrefab(StageObject &object);
+  void drawMarks(StageObject &object);
+  void drawGroup(StageObject &object);
+  void drawActions();
   void drawSky();
   void drawCamera();
   void drawMaterials();

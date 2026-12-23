@@ -144,6 +144,8 @@ private:
   // Nhờ vậy cảnh có trăm ngọn đuốc thì mỗi điểm cũng chỉ xét vài ngọn gần nhất.
   static const int TILE = 16;
   std::vector<std::vector<Lamp>> tileLights;
+  std::vector<DecalBox> decals;
+  std::vector<std::vector<uint16_t>> tileDecals; // số thứ tự trong decals
   std::vector<LampShadow> lampShadows;
   std::vector<Posed> posed;
   std::vector<Batch> batches;
@@ -167,6 +169,15 @@ private:
   std::unique_ptr<Live> live;
   bool liveSmooth = true;
   bool shadowReady = false; // khung này có vẽ bóng nắng không
+
+  // sương mỏng để thấy luồng sáng, tính ở nửa độ phân giải rồi phóng lên
+  struct MistCell {
+    Vec3 light;     // ánh sáng sương hắt về phía mắt
+    float through;  // phần ánh sáng phía sau còn lọt qua
+    float distance; // tới mặt vật
+  };
+  float mist = 0;
+  std::vector<MistCell> mistCells, mistSoft;
 
   // tìm chỗ đứng và quả cầu bao quanh của mọi model, vật nào không cần tới thì bỏ sớm
   void poseModels(const View &view);
@@ -206,6 +217,18 @@ private:
   View makeView() const;
 
   void assignLights(const View &view);
+
+  void assignDecals(const View &view);
+
+  // quả cầu này phủ lên những ô màn hình nào, trả về false nếu không ô nào
+  bool tilesOf(const Vec3 &center, float radius, const View &view, Tile &tiles) const;
+
+  // Luồng sáng xuyên sương, xem Mist.cpp. lightMist chỉ cần độ sâu, drawMist phủ kết quả lên hình.
+  void lightMist(const View &view);
+
+  void drawMist(const View &view);
+
+  float lengthAt(int x, int y, const View &view) const;
 
   // gọi draw(x, y, surface) cho mọi điểm của đa giác
   template <typename Draw>
@@ -298,6 +321,12 @@ public:
     fogStart = start;
     fogEnd = end;
   }
+
+  // Sương mỏng trong không khí: thấy được tia nắng qua khe cửa, luồng đèn pin, quầng sáng quanh đèn.
+  // 0 là không có, 0,3 là nhìn rõ luồng sáng, 1 là dày. Bóng cắt đúng chỗ với đèn có bật đổ bóng.
+  void setMist(float amount) { mist = (std::max)(0.0f, amount); }
+
+  float getMist() const { return mist; }
 
   // các đoạn thẳng vẽ đè lên cảnh, giữ nguyên tới lần gọi sau
   void setLines(std::vector<Line> lines) { this->lines = std::move(lines); }

@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <set>
 
 static const float DEGREE = 57.29578f;
 
@@ -48,6 +49,15 @@ static bool dragVec(const char *id, Vec3 &v, float speed) {
   return true;
 }
 
+static bool isPicture(const std::string &file) {
+  return file.ends_with(".png") || file.ends_with(".jpg") || file.ends_with(".jpeg") || file.ends_with(".bmp");
+}
+
+// file màn chơi, chứ không phải kho vật liệu, vật mẫu hay mốc động tác
+static bool isStageFile(const std::string &file) {
+  return file.ends_with(".json") && file != "materials.json" && !file.starts_with("prefabs/") && !file.ends_with(".marks.json");
+}
+
 // ---------------------------- thanh công cụ ----------------------------
 
 void Editor::Impl::drawToolbar() {
@@ -62,7 +72,7 @@ void Editor::Impl::drawToolbar() {
       refreshFiles();
       bool any = false;
       for (const std::string &file : files)
-        if (file.ends_with(".json") && file != "materials.json") {
+        if (isStageFile(file)) {
           any = true;
           if (ImGui::MenuItem(file.c_str()))
             openStage(file);
@@ -204,7 +214,10 @@ void Editor::Impl::drawTreeObject(StageObject &object) {
   }
   if (ImGui::BeginDragDropTarget()) {
     if (const ImGuiPayload *payload = ImGui::AcceptDragDropPayload("vật"))
-      if (StageObject *moved = engine.stage.find(*static_cast<const int *>(payload->Data)))
+      if (StageObject *moved = engine.stage.find(*static_cast<const int *>(payload->Data));
+          moved && moved->instance != 0 && moved->prefab.empty())
+        Log::warn("\"" + moved->model.name + "\" là một phần của vật mẫu nên không gắn sang chỗ khác được, tách khỏi mẫu trước đã");
+      else if (moved)
         try {
           moved->model.attachTo(model);
           wasBusy = true;
@@ -219,7 +232,7 @@ void Editor::Impl::drawTreeObject(StageObject &object) {
       lookAt(model.getWorldPosition(), 5);
     if (ImGui::MenuItem("Nhân đôi", "Ctrl+D"))
       copySelected();
-    if (ImGui::MenuItem("Rời khỏi vật cha", nullptr, false, model.getParent() != nullptr)) {
+    if (ImGui::MenuItem("Rời khỏi vật cha", nullptr, false, model.getParent() && (object.instance == 0 || !object.prefab.empty()))) {
       model.detach();
       wasBusy = true;
     }
@@ -228,7 +241,12 @@ void Editor::Impl::drawTreeObject(StageObject &object) {
     ImGui::EndPopup();
   }
   ImGui::SameLine();
-  ImGui::TextDisabled("%s", nameOf(object.kind));
+  if (!object.prefab.empty()) {
+    ImGui::TextColored({0.55f, 0.8f, 1, 1}, "mẫu %s", object.prefab.c_str());
+    ImGui::SetItemTooltip("bản sao của vật mẫu này, sửa mẫu thì nó đổi theo");
+  } else {
+    ImGui::TextDisabled("%s", nameOf(object.kind));
+  }
   if (expanded) {
     for (StageObject *child : children)
       if (engine.stage.find(child->id)) // có thể vừa bị xóa ở dòng trên
@@ -247,9 +265,32 @@ void Editor::Impl::drawTree() {
     ImGui::OpenPopup("thêm");
   if (ImGui::BeginPopup("thêm")) {
     for (const StageKind kind : {StageKind::BOX, StageKind::BALL, StageKind::CYLINDER, StageKind::QUAD,
-                                 StageKind::LAMP, StageKind::SPOT, StageKind::PARTICLES, StageKind::GROUP})
+                                 StageKind::LAMP, StageKind::SPOT, StageKind::PARTICLES, StageKind::ZONE, StageKind::GROUP})
       if (ImGui::MenuItem(nameOf(kind)))
         addObject(kind);
+    if (ImGui::BeginMenu(nameOf(StageKind::DECAL))) {
+      refreshFiles();
+      bool any = false;
+      for (const std::string &file : files)
+        if (isPicture(file)) {
+          any = true;
+          if (ImGui::MenuItem(file.c_str()))
+            addObject(StageKind::DECAL, file);
+        }
+      if (!any)
+        ImGui::TextDisabled("bỏ ảnh .png vào thư mục assets");
+      ImGui::EndMenu();
+    }
+    if (ImGui::BeginMenu("vật mẫu")) {
+      for (const auto &[name, content] : engine.stage.getPrefabs())
+        if (ImGui::MenuItem(name.c_str())) {
+          addPrefab(name);
+          break; // danh sách có thể vừa đổi
+        }
+      if (engine.stage.getPrefabs().empty())
+        ImGui::TextDisabled("chọn một vật rồi bấm Thành vật mẫu ở Thuộc tính");
+      ImGui::EndMenu();
+    }
     if (ImGui::BeginMenu(nameOf(StageKind::FIGURE))) {
       refreshFiles();
       bool any = false;
@@ -498,14 +539,38 @@ void Editor::Impl::drawOverlay() {
                                          0.5f - Vec3::multi(d, up) / ahead / high * 0.5f);
     return true;
   };
-  // đèn và hạt không có hình nên cần cái chấm để bấm vào
+  // hộp cạnh 1 của vật, theo chỗ đứng và độ lớn của nó
+  const auto unitBox = [&](const Model &shape, ImU32 color, float width) {
+    const Mat4 world = shape.getWorldMatrix();
+    ImVec2 points[8];
+    bool ok[8];
+    for (int i = 0; i < 8; i++) {
+      const Vec4 p = world * Vec4(i & 1 ? 0.5f : -0.5f, i & 2 ? 0.5f : -0.5f, i & 4 ? 0.5f : -0.5f, 1);
+      ok[i] = project(Vec3(p.x, p.y, p.z), points[i]);
+    }
+    for (int i = 0; i < 8; i++)
+      for (int axis : {1, 2, 4})
+        if (!(i & axis) && ok[i] && ok[i | axis])
+          paint->AddLine(points[i], points[i | axis], color, width);
+  };
+  for (const auto &object : engine.stage.getObjects()) {
+    const bool chosen = selected == Selection(StageItem{object->id});
+    if (object->kind == StageKind::ZONE && object->model.visible)
+      unitBox(object->model, chosen ? IM_COL32(255, 170, 60, 255) : IM_COL32(200, 130, 255, 200), chosen ? 2.0f : 1.2f);
+    else if (object->decal && chosen)
+      unitBox(object->model, IM_COL32(255, 170, 60, 255), 1.5f);
+  }
+  // đèn, hạt, vùng, vết không có hình nên cần cái chấm để bấm vào
   for (const auto &object : engine.stage.getObjects()) {
     ImVec2 at;
-    if ((!object->light && !object->particles) || !project(object->model.getWorldPosition(), at))
+    if ((!object->light && !object->particles && !object->decal && object->kind != StageKind::ZONE) || !project(object->model.getWorldPosition(), at))
       continue;
     const bool chosen = selected == Selection(StageItem{object->id});
     const float radius = ImGui::GetFontSize() * 0.38f;
-    const ImU32 color = object->light ? IM_COL32(255, 214, 110, 255) : IM_COL32(150, 214, 255, 255);
+    const ImU32 color = object->light                     ? IM_COL32(255, 214, 110, 255)
+                        : object->kind == StageKind::ZONE ? IM_COL32(200, 130, 255, 255)
+                        : object->decal                   ? IM_COL32(130, 230, 150, 255)
+                                                          : IM_COL32(150, 214, 255, 255);
     paint->AddCircleFilled(at, radius, IM_COL32(20, 22, 28, 170));
     paint->AddCircle(at, radius, chosen ? IM_COL32(255, 255, 255, 255) : color, 0, chosen ? 3.0f : 2.0f);
     const ImVec2 d = ImGui::GetIO().MousePos - at;
@@ -640,6 +705,31 @@ void Editor::Impl::drawModel(Model &model, StageObject *object) {
   if (dragVec("##lớn", size, 0.01f))
     model.scale = Vec3((std::max)(0.001f, size.x), (std::max)(0.001f, size.y), (std::max)(0.001f, size.z));
 
+  if (object && (object->instance == 0 || !object->prefab.empty()))
+    drawPrefab(*object);
+  if (object && object->decal) {
+    ImGui::SeparatorText("Vết dán");
+    row("ảnh");
+    if (ImGui::BeginCombo("##ảnh vết", object->file.c_str())) {
+      refreshFiles();
+      for (const std::string &file : files)
+        if (isPicture(file) && ImGui::Selectable(file.c_str(), file == object->file)) {
+          engine.stage.setFile(*object, file);
+          wasBusy = true;
+        }
+      ImGui::EndCombo();
+    }
+    row("màu");
+    colorBox("##màu vết", object->decal->color);
+    row("đậm");
+    ImGui::SliderFloat("##đậm", &object->decal->alpha, 0, 1, "%.2f");
+    ImGui::TextDisabled("chiếu theo trục y, độ lớn y là hộp dày bao nhiêu");
+  }
+  if (object && object->kind == StageKind::ZONE) {
+    ImGui::SeparatorText("Vùng cảm ứng");
+    ImGui::TextWrapped("Có vật đi vào hay đi ra thì game được báo, kèm tên của vùng.");
+    drawGroup(*object);
+  }
   if (object && object->light)
     drawLight(*object->light);
   if (object && object->particles)
@@ -669,6 +759,7 @@ void Editor::Impl::drawModel(Model &model, StageObject *object) {
             object->clip = clip.name;
         ImGui::EndCombo();
       }
+      drawMarks(*object);
     } else {
       ImGui::TextColored({1, 0.45f, 0.4f, 1}, "không đọc được file, xem cửa sổ Log (F3)");
     }
@@ -703,7 +794,7 @@ void Editor::Impl::drawModel(Model &model, StageObject *object) {
     }
   }
 
-  if (object && object->kind != StageKind::GROUP && !object->light && !object->particles) {
+  if (object && object->kind != StageKind::GROUP && object->kind != StageKind::ZONE && !object->light && !object->particles && !object->decal) {
     ImGui::SeparatorText("Vật lý");
     row("kiểu");
     int body = static_cast<int>(object->body);
@@ -713,6 +804,8 @@ void Editor::Impl::drawModel(Model &model, StageObject *object) {
       row("nặng (kg)");
       ImGui::DragFloat("##nặng", &object->mass, 0.5f, 0, 10000, object->mass > 0 ? "%.1f" : "tự tính theo cỡ");
     }
+    if (object->body != StageBody::NONE)
+      drawGroup(*object);
   }
   if (model.mesh) {
     ImGui::SeparatorText("Lưới");
@@ -721,6 +814,126 @@ void Editor::Impl::drawModel(Model &model, StageObject *object) {
                 static_cast<int>(model.mesh->indices.size() / 3));
     ImGui::Text("trong thế giới: %.2f  %.2f  %.2f", world.x, world.y, world.z);
   }
+}
+
+void Editor::Impl::drawPrefab(StageObject &object) {
+  Stage &stage = engine.stage;
+  ImGui::SeparatorText("Vật mẫu");
+  if (object.prefab.empty()) {
+    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 9);
+    textBox("##tên mẫu", prefabName, "tên mẫu mới");
+    ImGui::SameLine();
+    const std::string name = prefabName.empty() ? object.model.name : prefabName;
+    const bool taken = stage.getPrefabs().contains(name), odd = name.find_first_of("\\/:*?\"<>|") != std::string::npos;
+    ImGui::BeginDisabled(taken || odd);
+    if (ImGui::Button("Thành vật mẫu")) {
+      stage.makePrefab(object.id, name);
+      prefabName.clear();
+      wasBusy = true;
+    }
+    ImGui::EndDisabled();
+    ImGui::SetItemTooltip("lưu vật này và mọi thứ gắn vào nó thành mẫu, rồi đặt bao nhiêu bản cũng được");
+    if (taken || odd)
+      ImGui::TextDisabled(taken ? "đã có mẫu tên này, gõ tên khác" : "tên có ký tự không dùng được");
+    return;
+  }
+  if (!object.missing.isEmpty()) {
+    ImGui::TextColored({1, 0.45f, 0.4f, 1}, "không thấy file prefabs/%s.json", object.prefab.c_str());
+    return;
+  }
+  int copies = 0;
+  for (const auto &other : stage.getObjects())
+    copies += other->prefab == object.prefab;
+  const bool changed = stage.isChanged(object);
+  ImGui::Text("bản sao của \"%s\", có %d bản%s", object.prefab.c_str(), copies, changed ? ", đã sửa riêng" : "");
+  const int id = object.id; // hai nút dưới dựng lại vật, object không còn dùng được
+  ImGui::BeginDisabled(!changed);
+  const bool apply = ImGui::Button("Ghi vào mẫu");
+  ImGui::SetItemTooltip("chỗ vừa sửa thành của mẫu, mọi bản khác đổi theo");
+  ImGui::SameLine();
+  const bool reset = ImGui::Button("Bỏ chỗ sửa");
+  ImGui::SetItemTooltip("về y như mẫu");
+  ImGui::EndDisabled();
+  ImGui::SameLine();
+  if (ImGui::Button("Tách ra")) {
+    stage.unlink(id);
+    wasBusy = true;
+  }
+  ImGui::SetItemTooltip("thành vật bình thường, sửa mẫu không ảnh hưởng tới nó nữa");
+  if (apply || reset) {
+    later = [this, id, apply] {
+      apply ? engine.stage.applyToPrefab(id) : engine.stage.resetInstance(id);
+      wasBusy = true;
+    };
+  }
+}
+
+// tên nhóm va chạm, gợi ý những tên đã dùng
+void Editor::Impl::drawGroup(StageObject &object) {
+  row("nhóm va chạm");
+  ImGui::SetNextItemWidth(-ImGui::GetFrameHeight());
+  textBox("##nhóm", object.group, "chung");
+  ImGui::SetItemTooltip("cặp nhóm nào xuyên qua nhau thì chỉnh ở Trời và ánh sáng, mục Nhóm va chạm");
+  ImGui::SameLine(0, 0);
+  if (ImGui::BeginCombo("##chọn nhóm", "", ImGuiComboFlags_NoPreview)) {
+    std::set<std::string> names{""};
+    for (const auto &other : engine.stage.getObjects())
+      names.insert(other->group);
+    for (const auto &[a, b] : engine.stage.getApart())
+      names.insert({a, b});
+    for (const std::string &name : names)
+      if (ImGui::Selectable(name.empty() ? "(chung)" : name.c_str(), name == object.group))
+        object.group = name;
+    ImGui::EndCombo();
+  }
+}
+
+// mốc của động tác đang chọn, lưu ngay ra file .marks.json cạnh mô hình
+void Editor::Impl::drawMarks(StageObject &object) {
+  const ModelFile &file = object.figure->getFile();
+  const int number = file.findClip(object.clip);
+  if (number < 0)
+    return;
+  const ModelFile::Clip &clip = file.clips[number];
+  ImGui::SeparatorText("Mốc trong động tác");
+  ImGui::SetItemTooltip("tới mốc thì game được báo, ví dụ để phát tiếng chân");
+  const auto change = [&](auto work) {
+    auto fresh = std::make_shared<ModelFile>(file);
+    work(fresh->clips[number].marks);
+    std::stable_sort(fresh->clips[number].marks.begin(), fresh->clips[number].marks.end(),
+                     [](const auto &a, const auto &b) { return a.time < b.time; });
+    try {
+      saveMarks(*fresh, engine.assets.path(object.file));
+      engine.assets.reload(object.file);
+    } catch (const std::exception &error) {
+      Log::error(std::string("Không lưu được mốc: ") + error.what());
+    }
+  };
+  int remove = -1;
+  for (size_t i = 0; i < clip.marks.size(); i++) {
+    ImGui::PushID(static_cast<int>(i));
+    if (ImGui::SmallButton("x"))
+      remove = static_cast<int>(i);
+    ImGui::SameLine();
+    ImGui::Text("%.2f giây  %s", clip.marks[i].time, clip.marks[i].name.c_str());
+    ImGui::PopID();
+  }
+  if (remove >= 0) {
+    change([&](auto &marks) { marks.erase(marks.begin() + remove); });
+    return;
+  }
+  row("lúc");
+  ImGui::SliderFloat("##lúc mốc", &markTime, 0, clip.length, "%.2f giây");
+  if (ImGui::IsItemActive())
+    object.figure->showAt(object.clip, markTime); // kéo tới đâu thấy tư thế tới đó
+  row("tên mốc");
+  ImGui::SetNextItemWidth(-ImGui::GetFontSize() * 4);
+  textBox("##tên mốc", markName, "ví dụ: chân trái");
+  ImGui::SameLine();
+  ImGui::BeginDisabled(markName.empty());
+  if (ImGui::Button("Thêm"))
+    change([&](auto &marks) { marks.push_back({(std::min)(markTime, clip.length), markName}); });
+  ImGui::EndDisabled();
 }
 
 void Editor::Impl::drawLight(PointLight &light) {
@@ -808,9 +1021,45 @@ void Editor::Impl::drawSky() {
   row("sương từ, tới");
   changed |= ImGui::DragFloatRange2("##sương", &sky.fogStart, &sky.fogEnd, 0.5f, 0, 500, "%.0f",
                                     sky.fogEnd > sky.fogStart ? "%.0f" : "không có");
+  row("luồng sáng");
+  changed |= ImGui::SliderFloat("##luồng", &sky.mist, 0, 1, sky.mist > 0 ? "%.2f" : "tắt");
+  ImGui::SetItemTooltip("sương mỏng để thấy tia nắng, luồng đèn");
   if (changed)
     stage.setEnvironment(sky);
   ImGui::EndDisabled();
+  ImGui::SeparatorText("Nhóm va chạm");
+  Stage::Apart apart = stage.getApart();
+  int remove = -1;
+  for (size_t i = 0; i < apart.size(); i++) {
+    ImGui::PushID(static_cast<int>(i));
+    if (ImGui::SmallButton("x"))
+      remove = static_cast<int>(i);
+    ImGui::SameLine();
+    const auto shown = [](const std::string &name) { return name.empty() ? "(chung)" : name.c_str(); };
+    ImGui::Text("%s xuyên qua %s", shown(apart[i].first), shown(apart[i].second));
+    ImGui::PopID();
+  }
+  if (remove >= 0) {
+    apart.erase(apart.begin() + remove);
+    stage.setApart(apart);
+    wasBusy = true;
+  }
+  const float half = ImGui::GetFontSize() * 6;
+  ImGui::SetNextItemWidth(half);
+  textBox("##nhóm a", apartA, "nhóm");
+  ImGui::SameLine();
+  ImGui::SetNextItemWidth(half);
+  textBox("##nhóm b", apartB, "nhóm kia");
+  ImGui::SameLine();
+  ImGui::BeginDisabled(!stage.isOpen() || (apartA.empty() && apartB.empty()));
+  if (ImGui::Button("Cho xuyên qua")) {
+    apart.emplace_back(apartA, apartB);
+    stage.setApart(apart);
+    wasBusy = true;
+  }
+  ImGui::EndDisabled();
+  if (apart.empty())
+    ImGui::TextDisabled("mọi nhóm đều đụng nhau");
   ImGui::SeparatorText("Đang dùng");
   const DistantLight &sun = engine.render.getShader().getDistantLight();
   const Vec3 way = sun.getDir(), light = sun.getRadiance(Vec3());
@@ -918,7 +1167,8 @@ void Editor::Impl::drawMaterials() {
     const std::string look = std::to_string(item->color.r) + " " + std::to_string(item->color.g) + " " +
                              std::to_string(item->color.b) + " " + std::to_string(item->gloss) + " " +
                              std::to_string(item->glow) + " " + std::to_string(item->refraction) + " " +
-                             item->image + " " + std::to_string(item->repeat) + (item->texture ? "+" : "-");
+                             item->image + " " + std::to_string(item->repeat) + " " +
+                             std::to_string(item->texture ? item->texture->front().getId() : 0); // file ảnh có thể vừa được sửa
     auto &[drawn, image] = thumbnails[item.get()];
     if (drawn != look) {
       drawn = look;
@@ -972,9 +1222,8 @@ void Editor::Impl::drawMaterials() {
       if (ImGui::Selectable("(không có)", material->image.empty()))
         library.setImage(*material, "");
       for (const std::string &file : files)
-        for (const char *kind : {".png", ".jpg", ".jpeg", ".bmp"})
-          if (file.ends_with(kind) && ImGui::Selectable(file.c_str(), file == material->image))
-            library.setImage(*material, file);
+        if (isPicture(file) && ImGui::Selectable(file.c_str(), file == material->image))
+          library.setImage(*material, file);
       ImGui::EndCombo();
     }
     if (!material->image.empty()) {
@@ -1016,16 +1265,20 @@ void Editor::Impl::drawFiles() {
     for (const std::string &file : files) {
       ImGui::Selectable(file.c_str());
       const bool model = file.ends_with(".glb") || file.ends_with(".gltf");
-      const bool stage = file.ends_with(".json") && file != "materials.json";
+      const bool stage = isStageFile(file), prefab = file.starts_with("prefabs/") && file.ends_with(".json");
       if (model)
         ImGui::SetItemTooltip("bấm đúp để đặt vào cảnh");
       if (stage)
         ImGui::SetItemTooltip("bấm đúp để mở màn này");
+      if (prefab)
+        ImGui::SetItemTooltip("bấm đúp để đặt một bản sao");
       if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
         if (model)
           addObject(StageKind::FIGURE, file);
         else if (stage)
           openStage(file);
+        else if (prefab)
+          addPrefab(file.substr(8, file.size() - 13));
       }
     }
     if (files.empty())
@@ -1061,6 +1314,61 @@ static void keyTable(const char *title, const std::vector<Shortcut> &keys) {
   ImGui::EndTable();
 }
 
+// bấm vào phím nào thì chờ phím mới cho hành động đó
+void Editor::Impl::drawActions() {
+  Actions &actions = engine.actions;
+  if (actions.getAll().empty())
+    return;
+  ImGui::SeparatorText("Của game này, bấm vào phím để đổi");
+  if (!capturing.empty()) {
+    if (const Key key = static_cast<Key>(frame.takeKey()); key == Key::Escape) {
+      capturing.clear();
+    } else if (canBind(key)) {
+      actions.rebind(capturing, {key});
+      capturing.clear();
+    }
+  }
+  std::string changed;
+  if (!ImGui::BeginTable("hành động", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit))
+    return;
+  ImGui::TableSetupColumn("phím", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * 10);
+  ImGui::TableSetupColumn("việc", ImGuiTableColumnFlags_WidthStretch);
+  for (const Actions::Action &action : actions.getAll()) {
+    ImGui::PushID(action.name.c_str());
+    ImGui::TableNextRow();
+    ImGui::TableNextColumn();
+    std::string keys;
+    std::vector<std::string> shared;
+    for (const Key key : action.keys) {
+      keys += (keys.empty() ? "" : ", ") + nameOf(key);
+      for (const std::string &other : actions.sharing(action.name, key))
+        shared.push_back(other);
+    }
+    const bool waiting = capturing == action.name;
+    if (ImGui::Button((waiting ? "bấm phím mới..." : keys.empty() ? "(chưa có)" : keys).append("###phím").c_str(), {-1, 0})) {
+      capturing = waiting ? "" : action.name;
+      frame.takeKey(); // bỏ cú bấm chuột vừa rồi
+    }
+    ImGui::SetItemTooltip("Esc để thôi");
+    ImGui::TableNextColumn();
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(action.name.c_str());
+    if (action.keys != action.defaults) {
+      ImGui::SameLine();
+      if (ImGui::SmallButton("về mặc định"))
+        changed = action.name;
+    }
+    if (!shared.empty()) {
+      ImGui::SameLine();
+      ImGui::TextColored({1, 0.8f, 0.4f, 1}, "trùng với %s", shared.front().c_str());
+    }
+    ImGui::PopID();
+  }
+  ImGui::EndTable();
+  if (!changed.empty())
+    actions.reset(changed);
+}
+
 void Editor::Impl::drawShortcuts() {
   showBeside("Phím tắt", "Thuộc tính");
   if (ImGui::Begin("Phím tắt")) {
@@ -1078,7 +1386,8 @@ void Editor::Impl::drawShortcuts() {
         {"W  E  R", "dời, xoay, co giãn"}, {"Giữ Ctrl khi kéo", "bắt theo nấc"}, {"F", "nhìn vào vật đang chọn"},
         {"Ctrl+S", "lưu màn và kho vật liệu"}, {"Ctrl+Z, Ctrl+Y", "hoàn tác, làm lại"},
         {"Ctrl+D", "nhân đôi"}, {"Delete", "xóa"}};
-    keyTable("Của game này", engine.shortcuts);
+    drawActions();
+    keyTable(engine.actions.getAll().empty() ? "Của game này" : "Không đổi được", engine.shortcuts);
     keyTable("Game nào cũng có", ALWAYS);
     keyTable("Trong chế độ chụp ảnh", PHOTO);
     keyTable("Trong cửa sổ biên tập", EDITOR);

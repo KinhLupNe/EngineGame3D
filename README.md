@@ -168,7 +168,7 @@ Game tự mở một terminal riêng chữ nhỏ, đủ 320 x 180 điểm. Máy 
 
 Có rất nhiều game mà tôi sẽ phát triển dựa vào engine này, bạn vào thư mục game, chỉ cần gọi ra là trải nghiệm game đó
 
-Cảnh vật lý: chạy `out\build\x64-release\games\physics_demo\physics_demo.exe`. Chuột trái bắn bóng, chuột phải bắn thùng, `F` chém kiếm, `V` đổi góc nhìn thứ nhất và thứ ba, lăn chuột để lùi xa hay lại gần, giữ `C` để phóng to, `R` dựng lại. `N` đổi ngày đêm, `L` bật tắt đèn pin, giữ `G` để quay chậm, `P` tạm dừng, `K` lưu chỗ đứng, `J` về chỗ đã lưu. Xem khung va chạm: bật trong cửa sổ Log hoặc cửa sổ biên tập. Thêm `--night` để vào thẳng ban đêm.
+Cảnh vật lý: chạy `out\build\x64-release\games\physics_demo\physics_demo.exe`. Chuột trái bắn bóng, chuột phải bắn thùng, `F` chém kiếm, `V` đổi góc nhìn thứ nhất và thứ ba, lăn chuột để lùi xa hay lại gần, giữ `C` để phóng to, `R` dựng lại. `N` đổi ngày đêm, `L` bật tắt đèn pin, `M` bật tắt sương để thấy luồng đèn và tia nắng, giữ `G` để quay chậm, `P` tạm dừng, `K` lưu chỗ đứng, `J` về chỗ đã lưu. Mọi phím đổi được trong bảng Phím tắt. Xem khung va chạm: bật trong cửa sổ Log hoặc cửa sổ biên tập. Thêm `--night` để vào thẳng ban đêm, `--mist` để có sương sẵn.
 
 ### Cửa sổ Log
 
@@ -202,10 +202,16 @@ Bấm `F12` ở bất kỳ game nào, hoặc mở game với `--editor`. Cửa s
 | Màn hình | bấm để chọn vật, `W` dời, `E` xoay, `R` co giãn. Giữ chuột phải để bay |
 | Thuộc tính | vị trí, vật liệu, vật lý, đèn, hạt, động tác của thứ đang chọn |
 | Vật liệu | kho vật liệu dùng chung. Sửa một cái là mọi vật dùng nó đổi theo. Kéo thả lên vật được |
-| Phím tắt | mọi phím đang dùng được, gồm cả phím riêng của game |
+| Phím tắt | mọi phím đang dùng được. Phím của game thì bấm vào để đổi, tự lưu |
 | Cài đặt | độ phân giải, âm lượng, card hay CPU, khử nhiễu, ống kính. Tự lưu |
 
 `Chạy` cho game chạy, `Dừng` trả các vật về chỗ cũ, `Một bước` đi đúng một bước. `Ctrl+S` lưu, `Ctrl+Z` hoàn tác, `Ctrl+D` nhân đôi. Màn lưu vào `games/<tên>/assets`, kho vật liệu là `materials.json` cùng chỗ.
+
+Bấm `+ Thêm` ở bảng Cảnh để đặt vật, đèn, hạt, vùng cảm ứng, vết dán hay một bản sao của vật mẫu.
+
+**Vật mẫu:** chọn một vật (kèm mọi thứ gắn vào nó), bấm `Thành vật mẫu` ở bảng Thuộc tính. Từ đó đặt bao nhiêu bản sao cũng được. Sửa một bản rồi bấm `Ghi vào mẫu` thì mọi bản đổi theo, trừ những gì đã sửa riêng ở từng bản. Mẫu lưu ở `assets/prefabs`. Bản sao được dựng lại khi mẫu đổi, nên code giữ `id` của vật chứ đừng giữ con trỏ.
+
+**Sửa file là thấy ngay:** lưu ảnh, mô hình, tiếng, `materials.json` hay vật mẫu bằng phần mềm khác thì game đang chạy tự nạp lại trong khoảng một giây. File hỏng thì ghi lỗi và giữ bản cũ.
 
 Vật do code tạo cũng hiện và sửa thử được, nhưng không lưu. Vật thêm trong cửa sổ biên tập thì lưu, và code lấy ra theo tên:
 
@@ -253,9 +259,46 @@ knight.playOver("1H_Melee_Attack_Chop", "spine"); // vừa đi vừa chém
 knight.update(engine.step);
 ```
 
+Đứng, đi, chạy trộn vào nhau theo tốc độ, và mốc báo đúng lúc chân chạm đất:
+
+```cpp
+knight.playMix({{"Idle", 0}, {"Walking_A", 1.4f}, {"Running_A", 3.6f}}, speed);
+knight.update(engine.step);
+if (knight.passedMark("chân"))
+  engine.audio.playAt(step, knight.position);
+```
+
+Mốc đặt trong cửa sổ biên tập (chọn mô hình, chọn động tác, kéo thanh `lúc`), lưu thành `knight.marks.json` cạnh mô hình. Đặt bằng code cũng được: `knight.addMark("Walking_A", 0.13f, "chân")`.
+
 ### Những món hay dùng
 
 ```cpp
+// phím theo tên hành động, người chơi tự đổi được
+engine.actions.add("nhảy", {Key::Space});                     // trong start
+if (engine.actions.isDown("nhảy")) ...
+const float ahead = engine.actions.axis("tới trước", "lùi lại");
+
+// nhóm va chạm: đạn bay xuyên qua người bắn
+BodySettings bullet;
+bullet.group = "đạn";
+physics->setCollision("đạn", "người chơi", false);
+
+// vùng cảm ứng
+const BodyId door = physics->addZone(Shape::box({2, 2, 2}), position);
+for (const auto &event : physics->getZoneEvents())            // sau mỗi step
+  if (event.zone == door && event.entered) openDoor();
+
+// vết dán
+Decal &hole = holes.emplace_back(engine.assets.texture("vet-dan.png"));
+hole.put(hit->point, hit->normal, 0.3f);                      // hit lấy từ castRay
+scene.addDecal(&hole);
+
+// sương mỏng để thấy tia nắng, luồng đèn
+engine.render.setMist(0.35f);
+
+// đặt một bản sao của vật mẫu
+StageObject &lamp = engine.stage.addPrefab("đèn đường", Vec3(5, 0, 0));
+
 // chữ và ảnh, vẽ trong hàm draw(Engine &engine, Canvas &canvas)
 canvas.drawText(*font, "Xin chào", 5, 5, {{255, 230, 120}}); // font = engine.assets.font("tahoma.ttf", 10)
 canvas.drawImage(*icon, {10, 30, 16, 16});                    // icon = engine.assets.image("icon.png")

@@ -21,7 +21,7 @@ void Render::drawFrame(bool plain) {
     ProfileScope scope("đặt vật");
     poseModels(view);
   }
-  shadowReady = shadow && !traced; // lúc dò tia chỉ khói cần tới bóng này, bỏ đi cho nhẹ
+  shadowReady = shadow && (!traced || mist > 0); // lúc dò tia chỉ khói cần tới bóng này, bỏ đi cho nhẹ
   if (shadowReady) {
     ProfileScope scope("bóng nắng");
     drawSunShadow();
@@ -29,6 +29,10 @@ void Render::drawFrame(bool plain) {
   {
     ProfileScope scope("bề mặt");
     drawSurfaces(view);
+  }
+  if ((!photo && !traced) || mist > 0) {
+    ProfileScope scope("đèn");
+    assignLights(view);
   }
   if (photo) {
     drawPhoto(view);
@@ -38,10 +42,7 @@ void Render::drawFrame(bool plain) {
     drawLive(view);
     return;
   }
-  {
-    ProfileScope scope("đèn");
-    assignLights(view);
-  }
+  assignDecals(view);
   if (bounceStrength > 0) {
     ProfileScope scope("sáng hắt");
     updateBounce(view);
@@ -61,8 +62,13 @@ void Render::drawFrame(bool plain) {
     });
   }
 
+  {
+    ProfileScope scope("kính, hạt, nét");
+    drawTranslucents(view);
+  }
+  lightMist(view);
+  drawMist(view);
   ProfileScope scope("kính, hạt, nét");
-  drawTranslucents(view);
   drawParticles(view);
   drawLines(lines, view);
   drawLines(debugLines, view);
@@ -99,6 +105,7 @@ bool Render::startLive() {
 }
 
 void Render::drawLive(const View &view) {
+  lightMist(view); // card đang dò tia, CPU rảnh
   {
     ProfileScope scope("chờ card dò tia");
     live->tracer->fetch();
@@ -109,6 +116,7 @@ void Render::drawLive(const View &view) {
       const bool empty = surfaces[static_cast<size_t>(y) * view.width + x].face == NO_FACE;
       frameBuffer.set(x, y, Pixel(color, empty ? 0 : (std::max)({color.r, color.g, color.b, uint8_t{1}})));
     }
+  drawMist(view);
   ProfileScope scope("kính, hạt, nét");
   drawParticles(view);
   drawLines(lines, view);
@@ -121,6 +129,7 @@ void Render::startPhoto(bool useGpu) {
 }
 
 void Render::drawPhoto(const View &view) {
+  lightMist(view);
   {
     ProfileScope scope("dò tia");
     // card làm việc trong lúc CPU lo chuyện khác, nên chỉ xin vừa đủ để còn kịp 60 hình/giây
@@ -132,6 +141,7 @@ void Render::drawPhoto(const View &view) {
       const bool empty = surfaces[static_cast<size_t>(y) * view.width + x].face == NO_FACE;
       frameBuffer.set(x, y, Pixel(color, empty ? 0 : (std::max)({color.r, color.g, color.b, uint8_t{1}})));
     }
+  drawMist(view);
   // lửa khói không phải tam giác nên vẽ đè lên như lúc chơi
   drawParticles(view);
 }
@@ -267,10 +277,53 @@ Vec3 Render::View::rayAt(int x, int y) const {
          up * (((y + 0.5f) * 2 / height - 1) * halfHeight);
 }
 
+bool Render::tilesOf(const Vec3 &center, float radius, const View &view, Tile &tiles) const {
+  const Vec3 offset = center - view.position;
+  const float ahead = Vec3::multi(offset, view.forward);
+  if (ahead + radius < view.zNear)
+    return false; // nằm hẳn sau lưng
+  // khoảng điểm ảnh mà quả cầu có thể phủ lên, theo một trục
+  const auto range = [&](float side, float half, int pixels, int &first, int &last) {
+    first = 0;
+    last = pixels - 1;
+    const float closest = ahead - radius;
+    if (closest <= view.zNear)
+      return; // camera ở trong hoặc sát quả cầu: coi như phủ hết
+    const float low = side - radius, high = side + radius;
+    const float from = low / (low < 0 ? closest : ahead + radius) / half;
+    const float to = high / (high > 0 ? closest : ahead + radius) / half;
+    first = (std::max)(first, static_cast<int>(std::floor((from + 1) / 2 * pixels)));
+    last = (std::min)(last, static_cast<int>(std::floor((to + 1) / 2 * pixels)));
+  };
+  int left, right, bottom, top;
+  range(Vec3::multi(offset, view.right), view.halfWidth, view.width, left, right);
+  range(Vec3::multi(offset, view.up), view.halfHeight, view.height, bottom, top);
+  if (left > right || bottom > top)
+    return false;
+  tiles.left = left / TILE;
+  tiles.right = right / TILE + 1;
+  tiles.bottom = bottom / TILE;
+  tiles.top = top / TILE + 1;
+  return true;
+}
+
+void Render::assignDecals(const View &view) {
+  decals = collectDecals(scene.get_decals(), view.position);
+  const int columns = (view.width + TILE - 1) / TILE, rows = (view.height + TILE - 1) / TILE;
+  tileDecals.resize(static_cast<size_t>(columns) * rows);
+  for (auto &list : tileDecals)
+    list.clear();
+  Tile tiles;
+  for (size_t i = 0; i < decals.size(); i++)
+    if (tilesOf(decals[i].center, decals[i].radius, view, tiles))
+      for (int row = tiles.bottom; row < tiles.top; row++)
+        for (int column = tiles.left; column < tiles.right; column++)
+          tileDecals[static_cast<size_t>(row) * columns + column].push_back(static_cast<uint16_t>(i));
+}
+
 // Ghi mỗi đèn vào những ô màn hình mà quả cầu sáng của nó phủ lên, rồi tính bóng cho đèn cần bóng
 void Render::assignLights(const View &view) {
-  const int width = frameBuffer.getWidth(), height = frameBuffer.getHeight();
-  const int columns = (width + TILE - 1) / TILE, rows = (height + TILE - 1) / TILE;
+  const int columns = (view.width + TILE - 1) / TILE, rows = (view.height + TILE - 1) / TILE;
   tileLights.resize(static_cast<size_t>(columns) * rows);
   for (auto &lights : tileLights)
     lights.clear();
@@ -283,32 +336,13 @@ void Render::assignLights(const View &view) {
     const LampShadow *lampShadow = light->hasShadows() ? &lampShadows[number] : nullptr;
     if (lampShadow && bounceStrength > 0)
       shadowed.push_back(static_cast<int>(number)); // ngoài màn hình vẫn hắt sáng vào
-    const Vec3 offset = light->getPosition() - view.position;
-    const float radius = light->getRadius(), ahead = Vec3::multi(offset, view.forward);
-    if (ahead + radius < view.zNear)
-      continue; // nằm hẳn sau lưng
-    // khoảng điểm ảnh mà quả cầu có thể phủ lên, theo một trục
-    const auto range = [&](float side, float half, int pixels, int &first, int &last) {
-      first = 0;
-      last = pixels - 1;
-      const float closest = ahead - radius;
-      if (closest <= view.zNear)
-        return; // camera ở trong hoặc sát quả cầu: coi như phủ hết
-      const float low = side - radius, high = side + radius;
-      const float from = low / (low < 0 ? closest : ahead + radius) / half;
-      const float to = high / (high > 0 ? closest : ahead + radius) / half;
-      first = (std::max)(first, static_cast<int>(std::floor((from + 1) / 2 * pixels)));
-      last = (std::min)(last, static_cast<int>(std::floor((to + 1) / 2 * pixels)));
-    };
-    int left, right, bottom, top;
-    range(Vec3::multi(offset, view.right), view.halfWidth, width, left, right);
-    range(Vec3::multi(offset, view.up), view.halfHeight, height, bottom, top);
-    if (left > right || bottom > top)
+    Tile tiles;
+    if (!tilesOf(light->getPosition(), light->getRadius(), view, tiles))
       continue;
     if (lampShadow && bounceStrength <= 0)
       shadowed.push_back(static_cast<int>(number));
-    for (int row = bottom / TILE; row <= top / TILE; row++)
-      for (int column = left / TILE; column <= right / TILE; column++)
+    for (int row = tiles.bottom; row < tiles.top; row++)
+      for (int column = tiles.left; column < tiles.right; column++)
         tileLights[static_cast<size_t>(row) * columns + column].push_back({light, lampShadow});
   }
 
@@ -784,6 +818,18 @@ Pixel Render::shade(int x, int y, const Surface &surface, const View &view,
              tint(color.b, texel.color.b)};
     alpha = texel.alpha;
   }
+  const int columns = (frameBuffer.getWidth() + TILE - 1) / TILE;
+  const size_t tile = static_cast<size_t>(y / TILE) * columns + x / TILE;
+  if (!decals.empty() && model.takesDecals && look.refraction <= 0)
+    for (const uint16_t number : tileDecals[tile]) {
+      const DecalBox &decal = decals[number];
+      const float slant = std::abs(Vec3::multi(ray, face.normal)) / std::sqrt(Vec3::multi(ray, ray));
+      const float covered = decal.texelsPerUnit * view.pixelSize * distance / std::sqrt((std::max)(slant, 0.05f));
+      Color paint;
+      const float amount = decal.cover(position, normal, std::ilogb((std::max)(1.0f, covered * 1.414f)), paint);
+      if (amount > 0)
+        color = mixColor(color, paint, amount);
+    }
   if (look.refraction > 0) { // nhìn thẳng thì trong, nhìn xiên ở mép thì đục dần
     const float across = 1 - std::abs(Vec3::multi(ray.normalize(), normal));
     alpha = static_cast<uint8_t>(alpha * (0.18f + 0.55f * across * across * across));
@@ -807,8 +853,7 @@ Pixel Render::shade(int x, int y, const Surface &surface, const View &view,
     shine = distant.getRadiance(position) * (sun * shineFrom(distant.getDirection(position)));
   }
 
-  const int columns = (frameBuffer.getWidth() + TILE - 1) / TILE;
-  for (const auto &[lamp, lampShadow] : tileLights[static_cast<size_t>(y / TILE) * columns + x / TILE]) {
+  for (const auto &[lamp, lampShadow] : tileLights[tile]) {
     const Vec3 radiance = lamp->getRadiance(position);
     if (radiance.x <= 0 && radiance.y <= 0 && radiance.z <= 0)
       continue; // ngoài tầm

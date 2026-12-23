@@ -4,6 +4,7 @@
  */
 #ifndef PLAYER_H
 #define PLAYER_H
+#include "engine/app/Actions.h"
 #include "engine/physics/Body.h"
 #include "engine/platform/Input.h"
 #include "engine/scene/Camera.h"
@@ -20,7 +21,7 @@ public:
   void init(Camera *cam, const Vec3 &spawn);
 
   // chạy một bước logic
-  void update(const Input &input, const ObstacleFinder &findObstacles);
+  void update(const Input &input, const Actions &actions, const ObstacleFinder &findObstacles);
 
   const Body &getBody() const { return body; }
 };

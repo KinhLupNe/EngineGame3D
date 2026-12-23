@@ -11,15 +11,36 @@
 #include "engine/audio/Audio.h"
 #include "engine/draw/Font.h"
 #include "engine/draw/Image.h"
+#include <functional>
 #include <map>
+#include <vector>
 
 class Assets {
 private:
   std::filesystem::path folder;
-  std::map<std::string, std::weak_ptr<const void>> kept;
+  using Time = std::filesystem::file_time_type;
+
+  struct Slot {
+    std::weak_ptr<const void> item;
+    // đọc lại từ file rồi ghi đè lên đúng chỗ cũ, nên mọi nơi đang dùng đều thấy bản mới
+    std::function<void(const void *old)> reload;
+  };
+  // một file đang theo dõi. Chờ giờ sửa đứng yên qua hai lần xem rồi mới đọc, kẻo phần mềm vẽ
+  // còn đang ghi dở.
+  struct Watched {
+    std::filesystem::path path;
+    Time known{}, last{};
+    // Một ảnh có thể vừa dán lên vật vừa vẽ lên màn hình, cả hai cùng phải đổi
+    std::map<std::string, std::function<void()>> users;
+  };
+
+  std::map<std::string, Slot> kept;
+  std::map<std::string, Watched> watched;
+  Audio *audio = nullptr;
+  int reloads = 0;
 
   template <typename T, typename Load>
-  std::shared_ptr<const T> find(const std::string &key, Load load);
+  std::shared_ptr<const T> find(const std::string &key, const std::vector<std::filesystem::path> &files, Load load);
 
 public:
   Assets();
@@ -40,6 +61,27 @@ public:
 
   // trong assets không có thì lấy phông của Windows, ví dụ font("tahoma.ttf", 11)
   std::shared_ptr<const Font> font(const std::string &name, float size);
+
+  // ---------------- sửa file là thấy ngay ----------------
+
+  // Engine tự gọi mỗi nửa giây: file nào vừa đổi thì nạp lại tại chỗ. Ảnh, mô hình, tiếng, vật liệu,
+  // vật mẫu đều được. File hỏng thì ghi lỗi và giữ bản cũ.
+  void refresh();
+
+  // Theo dõi thêm một file, đổi thì gọi changed. Gọi lại cùng user thì thay hàm cũ.
+  void watch(const std::filesystem::path &path, const std::string &user, std::function<void()> changed);
+
+  // nạp lại mô hình này ngay, khỏi chờ
+  void reload(const std::string &model);
+
+  // chính mình vừa ghi file này, đừng nạp lại
+  void noteSaved(const std::filesystem::path &path);
+
+  // Tiếng đang phát ở luồng khác, nên nạp lại tiếng phải nhờ nó dừng tay một chút
+  void setAudio(Audio *audio) { this->audio = audio; }
+
+  // đã nạp lại bao nhiêu lần
+  int getReloadCount() const { return reloads; }
 
   // đường dẫn đầy đủ, cho thứ không đi qua kho như nhạc nền
   std::filesystem::path path(const std::string &name) const { return folder / name; }

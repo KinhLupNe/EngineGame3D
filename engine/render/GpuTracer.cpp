@@ -146,7 +146,7 @@ struct Frame {
   Float3 oldForward; uint32_t smoothing;
   Float3 oldRight; uint32_t stride;
   Float3 oldUp; float pixelSize;
-  uint32_t live, extraRoot; float pad[2];
+  uint32_t live, extraRoot, decalCount; float pad;
 };
 static_assert(sizeof(Frame) == 19 * 16);
 
@@ -177,7 +177,7 @@ bool GpuView::sameEye(const GpuView &o) const {
 
 struct GpuTracer::Impl {
   Card &card;
-  Buffer nodes, facets, oldFacets, details, looks, lamps, images, texels, linearOf;
+  Buffer nodes, facets, oldFacets, details, looks, lamps, decals, images, texels, linearOf;
   Buffer fresh, tint, bare, was, guide[2], sum[2], sumTint[2], sumBare[2], soft[2], picture;
   ComPtr<ID3D11Buffer> constants, staging;
   Frame frame{};
@@ -348,6 +348,7 @@ void GpuTracer::setWorld(GpuWorld &world) {
   d.details.follow(device, context, world.details);
   d.looks.follow(device, context, world.looks);
   d.lamps.follow(device, context, world.lamps);
+  d.decals.follow(device, context, world.decals);
   d.images.follow(device, context, world.images);
   d.texels.follow(device, context, world.texels);
   Frame &f = d.frame;
@@ -355,6 +356,7 @@ void GpuTracer::setWorld(GpuWorld &world) {
   f.nodeCount = static_cast<uint32_t>(world.nodes.items.size());
   f.extraRoot = world.extraRoot;
   f.lampCount = static_cast<uint32_t>(world.lamps.items.size());
+  f.decalCount = static_cast<uint32_t>(world.decals.items.size());
   f.toSun = sky.toSun;
   f.sun = sky.sun;
   f.ambientUp = sky.ambientUp;
@@ -422,7 +424,7 @@ bool GpuTracer::submit(const GpuView &view, float milliseconds, int fixedSamples
   context->CSSetConstantBuffers(0, 1, d.constants.GetAddressOf());
   const int now = d.turn, before = 1 - d.turn;
   d.run(d.card.trace.Get(), {{0, &d.nodes}, {1, &d.facets}, {2, &d.details}, {3, &d.lamps}, {4, &d.images}, {5, &d.texels},
-                             {6, &d.linearOf}, {7, &d.looks}, {8, &d.oldFacets}},
+                             {6, &d.linearOf}, {7, &d.looks}, {8, &d.oldFacets}, {9, &d.decals}},
         {&d.fresh, &d.tint, &d.guide[now], &d.bare, &d.was});
   d.run(d.card.gather.Get(), {{7, &d.fresh}, {8, &d.tint}, {9, &d.guide[now]}, {10, &d.sum[before]},
                               {11, &d.sumTint[before]}, {12, &d.guide[before]}, {0, &d.bare}, {1, &d.sumBare[before]}, {2, &d.was}},

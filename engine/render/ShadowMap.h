@@ -49,6 +49,9 @@ public:
   // phần nắng tới được điểm này: 0 là trong bóng, 1 là ngoài nắng
   float lightAt(const Vec3 &world, const Vec3 &normal) const;
 
+  // như lightAt nhưng thô và nhanh, cho những điểm lơ lửng trong không khí
+  bool isLit(const Vec3 &world) const;
+
   // các mảnh đang có nắng, rải đều
   void collectPatches(const Vec3 &sunlight, std::vector<LitPatch> &out) const;
 

@@ -223,6 +223,15 @@ void Audio::setPaused(bool paused) {
 
 bool Audio::isPaused() const { return impl->paused; }
 
+void Audio::replace(Sound &place, Sound &&next) {
+  // dời vector đi thì các mẫu tiếng vẫn nằm nguyên địa chỉ cũ, luồng phát tiếng không hay biết gì
+  const auto old = std::make_shared<const Sound>(std::move(place));
+  for (const auto &voice : impl->voices)
+    if (voice->data.get() == &place)
+      voice->data = old;
+  place = std::move(next);
+}
+
 void Audio::stopAll() { impl->voices.clear(); }
 
 void Audio::update(float seconds) {

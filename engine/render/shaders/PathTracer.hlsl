@@ -34,7 +34,12 @@ struct Lamp {
   float3 aim; float edge;   // cos của mép ngoài
   float full; float3 pad;   // cos của mép trong
 };
-static const uint SMOOTH = 1, HIDDEN = 2, OWN_COLORS = 4, TINTED = 8; // Look.flags
+struct Decal { // vết dán: ảnh chiếu lên mọi thứ nằm trong một cái hộp
+  float4 x, y, z; // đưa một điểm về hệ trục của hộp, trong hộp là từ -0,5 tới 0,5
+  float3 up; float alpha;
+  float3 color; int image;
+};
+static const uint SMOOTH = 1, HIDDEN = 2, OWN_COLORS = 4, TINTED = 8, CLEAN = 16; // Look.flags
 static const uint CUTOUT = 1, TRANSLUCENT = 2;                        // loại ảnh
 static const float FAR = 1e30;
 
@@ -57,7 +62,7 @@ cbuffer Frame : register(b0) {
   float3 oldForward; uint smoothing;
   float3 oldRight; uint stride; // oldRight, oldUp đã CHIA cho nửa bề rộng, nửa bề cao
   float3 oldUp; float pixelSize;
-  uint live, extraRoot; float2 pad; // live: đang chơi, cảnh động đậy, đừng nhớ lâu
+  uint live, extraRoot, decalCount; float pad; // live: đang chơi, cảnh động đậy, đừng nhớ lâu
 };
 
 StructuredBuffer<Node> nodes : register(t0);
@@ -69,6 +74,8 @@ StructuredBuffer<uint> texels : register(t5);
 StructuredBuffer<float> linearOf : register(t6); // 0 tới 255 của màn hình đổi sang độ sáng thật
 StructuredBuffer<Look> looks : register(t7);
 StructuredBuffer<Facet> oldFacets : register(t8); // y như facets, nhưng của khung trước
+
+StructuredBuffer<Decal> decals : register(t9);
 
 // ---------------------------- số ngẫu nhiên ----------------------------
 static uint state;
@@ -168,6 +175,27 @@ float4 texelAt(int image, float repeat, uint facet, float b, float c) {
   const int x = (int)floor(uv.x * side) & (side - 1), y = (int)floor(uv.y * side) & (side - 1);
   const uint packed = texels[where.x + (side - 1 - y) * side + x];
   return float4(packed & 255, (packed >> 8) & 255, (packed >> 16) & 255, packed >> 24);
+}
+
+// tô các vết dán lên màu của bề mặt, vết sau đè lên vết trước. Như DecalBox::cover trong Decal.cpp.
+float3 stick(float3 color, float3 place, float3 normal) {
+  [loop] for (uint i = 0; i < decalCount; i++) {
+    const Decal decal = decals[i];
+    const float4 p = float4(place, 1);
+    const float3 local = float3(dot(p, decal.x), dot(p, decal.y), dot(p, decal.z));
+    if (any(abs(local) >= 0.5))
+      continue;
+    const float facing = saturate((dot(normal, decal.up) - 0.15) / 0.35);
+    if (facing <= 0)
+      continue;
+    const uint4 where = images[decal.image];
+    const int side = (int)where.y;
+    const int x = (int)floor((local.x + 0.5) * side) & (side - 1), y = (int)floor((0.5 - local.z) * side) & (side - 1);
+    const uint packed = texels[where.x + (side - 1 - y) * side + x];
+    const float3 paint = float3(packed & 255, (packed >> 8) & 255, (packed >> 16) & 255);
+    color = lerp(color, linearColor(paint) * linearColor(decal.color), (packed >> 24) / 255.0 * decal.alpha * facing);
+  }
+  return color;
 }
 
 // ---------------------------- dò tia ----------------------------
@@ -419,6 +447,8 @@ float3 follow(float3 from, float3 way, out float3 tint) {
     float3 normal = s.normal;
     if ((dot(way, normal) > 0) != inside)
       normal = s.flat;
+    if (sharp && refraction <= 0 && !(look.flags & CLEAN)) // tia đã tản thì vết nhỏ không còn thấy được
+      color = stick(color, place, normal);
     bounce++;
 
     if (refraction > 0) {

@@ -4,8 +4,10 @@
 
 std::map<int, BodyId> addStage(PhysicsWorld &world, const Stage &stage) {
   std::map<int, BodyId> bodies;
+  for (const auto &[a, b] : stage.getApart())
+    world.setCollision(a, b, false);
   for (const auto &object : stage.getObjects()) {
-    if (object->body == StageBody::NONE)
+    if (object->body == StageBody::NONE && object->kind != StageKind::ZONE)
       continue;
     Model &model = object->model;
     const std::string label = "Vật \"" + model.name + "\"";
@@ -18,6 +20,7 @@ std::map<int, BodyId> addStage(PhysicsWorld &world, const Stage &stage) {
 
     BodySettings settings;
     settings.mass = object->mass;
+    settings.group = object->group;
     settings.motion = object->body == StageBody::FIXED ? Motion::FIXED : Motion::FREE;
     if (settings.motion == Motion::FREE && model.getParent()) {
       Log::warn(label + " đang gắn vào vật khác nên không rơi tự do được, coi như đứng yên");
@@ -27,7 +30,8 @@ std::map<int, BodyId> addStage(PhysicsWorld &world, const Stage &stage) {
     Mesh merged; // cho mô hình đọc từ file
     Shape shape = Shape::box(size);
     switch (object->kind) {
-    case StageKind::BOX: break;
+    case StageKind::BOX:
+    case StageKind::ZONE: break;
     case StageKind::BALL: shape = Shape::sphere((std::max)({size.x, size.y, size.z}) / 2); break;
     case StageKind::CYLINDER: shape = Shape::cylinder((std::max)(size.x, size.z) / 2, size.y); break;
     case StageKind::QUAD: shape = Shape::box(Vec3(size.x, size.y, 0.05f)); break;
@@ -59,6 +63,10 @@ std::map<int, BodyId> addStage(PhysicsWorld &world, const Stage &stage) {
       continue;
     }
     try {
+      if (object->kind == StageKind::ZONE) {
+        bodies[object->id] = world.addZone(shape, position, turn, object->group);
+        continue;
+      }
       const BodyId body = world.add(shape, position, turn, settings);
       bodies[object->id] = body;
       if (!model.getParent() && object->kind != StageKind::FIGURE)
@@ -76,7 +84,17 @@ void StageBodies::update(PhysicsWorld &world, const Stage &stage) {
   version = stage.getVersion();
   for (const auto &[id, body] : bodies)
     world.remove(body);
+  for (const auto &[a, b] : apart)
+    world.setCollision(a, b, true);
+  apart = stage.getApart();
   bodies = addStage(world, stage);
+}
+
+StageObject *StageBodies::find(const Stage &stage, BodyId body) const {
+  for (const auto &[id, own] : bodies)
+    if (own == body)
+      return stage.find(id);
+  return nullptr;
 }
 
 BodyId StageBodies::get(const StageObject &object) const {

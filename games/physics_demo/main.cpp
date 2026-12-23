@@ -2,7 +2,8 @@
  * Cảnh thử vật lý, không có khối nào của modules/voxel.
  * Chuột trái bắn bóng, chuột phải bắn thùng, R dựng lại từ đầu.
  * L bật tắt đèn pin, N đổi ngày đêm, giữ G để quay chậm, P tạm dừng.
- * K lưu chỗ đang đứng, J quay lại chỗ đã lưu, F3 xem khung va chạm.
+ * K lưu chỗ đang đứng, J quay lại chỗ đã lưu.
+ * M bật tắt sương để thấy luồng đèn và tia nắng. Va mạnh vào tường, sàn thì để lại vết.
  * F chém kiếm, đồ vật trước mặt văng đi.
  * V đổi góc nhìn thứ nhất và thứ ba, lăn chuột để lùi xa hay lại gần, giữ C để phóng to.
  */
@@ -34,6 +35,19 @@ static std::shared_ptr<const std::vector<Texture>> paint(int size, auto colorAt)
   for (int y = 0; y < size; y++)
     for (int x = 0; x < size; x++)
       texels.push_back({colorAt(x, y)});
+  return std::make_shared<std::vector<Texture>>(1, Texture(size, std::move(texels)));
+}
+
+// vết tròn sẫm màu, đậm ở giữa, mép lởm chởm
+static std::shared_ptr<const std::vector<Texture>> paintBlot(int size, const Color &color, float strength) {
+  std::vector<Texel> texels;
+  for (int y = 0; y < size; y++)
+    for (int x = 0; x < size; x++) {
+      const float dx = (x + 0.5f) / size * 2 - 1, dy = (y + 0.5f) / size * 2 - 1;
+      const float edge = 0.72f + 0.16f * std::sin(std::atan2(dy, dx) * 7) + 0.12f * random01();
+      const float inside = std::clamp((edge - std::sqrt(dx * dx + dy * dy)) * 3, 0.0f, 1.0f);
+      texels.push_back({color, static_cast<uint8_t>(inside * strength * 255)});
+    }
   return std::make_shared<std::vector<Texture>>(1, Texture(size, std::move(texels)));
 }
 
@@ -107,6 +121,12 @@ private:
       dust{Particles::dust()};
   PointLight fireLight{Vec3(), 9, Vec3(1, 0.55f, 0.2f), 1.3f};
   std::deque<Model> logs;
+  std::deque<Decal> scars; // vết va chạm, cũ trước mới sau
+  std::shared_ptr<const std::vector<Texture>> scarTexture, sootTexture;
+  Decal soot; // đất cháy đen quanh đống lửa
+  BodyId fireZone = NO_BODY;
+  Vec3 firePlace;
+  bool misty = false;
   std::deque<PointLight> lamps;
   std::deque<Model> lampModels;
 
@@ -265,6 +285,7 @@ private:
     for (int i = 0; i < 8; i++)
       addSolid(Vec3(3, 0.3f * (i + 1), 0.6f), {232, 214, 200}, Vec3(17.5f, 0.15f * (i + 1), 11 - i * 0.6f));
 
+    fireZone = physics->addZone(Shape::cylinder(0.7f, 1.2f), firePlace + Vec3(0, 0.6f, 0));
     player = std::make_unique<Character>(*physics, Vec3(0, 0.1f, 14));
     rig.yaw = 0;
     rig.pitch = -0.12f;
@@ -291,6 +312,11 @@ private:
       log.name = "củi";
       scene->addModel(&log);
     }
+    firePlace = ground;
+    soot.texture = sootTexture;
+    soot.put(ground, Vec3(0, 1, 0), 2.6f);
+    soot.box.name = "đất cháy";
+    scene->addDecal(&soot);
     fire.position = ground + Vec3(0, 0.22f, 0);
     smoke.position = ground + Vec3(0, 0.95f, 0);
     fireLight.setPosition(ground + Vec3(0, 0.6f, 0));
@@ -301,8 +327,28 @@ private:
     engine->audio.playAt(crackle, fire.position, loop);
   }
 
+  // để lại vết trên tường hay sàn, nhiều quá thì xóa vết cũ nhất
+  void addScar(const PhysicsWorld::Contact &contact) {
+    const bool first = physics->getMotion(contact.a) == Motion::FIXED;
+    if (!first && physics->getMotion(contact.b) != Motion::FIXED)
+      return;
+    Decal &scar = scars.emplace_back(scarTexture);
+    scar.put(contact.point, first ? contact.normal * -1 : contact.normal, std::clamp(contact.speed / 22, 0.35f, 0.9f),
+             random01() * 6.28f);
+    scar.box.name = "vết va";
+    scene->addDecal(&scar);
+    if (scars.size() > 40)
+      scars.pop_front();
+  }
+
   // tiếng va, bụi và tia lửa từ những cú chạm vừa rồi
   void updateEffects() {
+    for (const PhysicsWorld::ZoneEvent &event : physics->getZoneEvents())
+      if (event.zone == fireZone && event.entered) { // có gì rơi vào lửa thì tàn bay lên
+        sparks.position = fire.position;
+        sparks.direction = Vec3(0, 1, 0);
+        sparks.burst(24);
+      }
     int heard = 0;
     for (const PhysicsWorld::Contact &contact : physics->getContacts()) {
       if (contact.speed < 1.2f || heard >= 5)
@@ -316,6 +362,8 @@ private:
         dust.position = contact.point;
         dust.burst(4);
       }
+      if (contact.speed > 7)
+        addScar(contact);
     }
     fireLight.setIntensity(1.15f + 0.35f * std::sin(random01() * 3.14f));
     for (Particles *cloud : {&fire, &smoke, &sparks, &dust})
@@ -323,15 +371,15 @@ private:
   }
 
   // Chém: tới lúc lưỡi kiếm quét qua thì hất văng những gì ở trước mặt
-  void updateSword(const Input &input) {
-    if (input.wasPressed(Key::F) && !knight->isPlayingOver()) {
+  void updateSword() {
+    if (engine->actions.wasPressed("chém kiếm") && !knight->isPlayingOver()) {
       const Vec3 aim = camera.getForward();
       facing = std::atan2(-aim.x, -aim.z);
       knight->playOver("1H_Melee_Attack_Slice_Diagonal", "spine", 1.4f);
       swordLanded = false;
       engine->audio.playAt(whoosh, player->getPosition() + Vec3(0, 1.2f, 0));
     }
-    if (swordLanded || knight->getOverTime() < 0.45f)
+    if (swordLanded || !knight->passedMark("kiếm trúng"))
       return;
     swordLanded = true;
     const Vec3 forward(-std::sin(facing), 0, -std::cos(facing));
@@ -386,6 +434,8 @@ private:
     }
   }
 
+  static constexpr float MIST = 0.35f;
+
 public:
   PhysicsDemo() = default;
 
@@ -393,12 +443,27 @@ public:
 
   void start(Engine &engine) override {
     this->engine = &engine;
-    engine.shortcuts = {{"W A S D", "đi"}, {"Ctrl", "giữ để chạy"}, {"Dấu cách", "nhảy"},
-                        {"Chuột trái, Q", "bắn bóng"}, {"Chuột phải, E", "bắn thùng"}, {"F", "chém kiếm"},
-                        {"V", "nhìn từ mắt hoặc từ sau lưng"}, {"Lăn chuột", "lùi xa, lại gần"},
-                        {"C", "giữ để phóng to"}, {"L", "bật tắt đèn pin"}, {"N", "đổi ngày đêm"},
-                        {"G", "giữ để quay chậm"}, {"P", "tạm dừng"}, {"K", "lưu chỗ đứng"},
-                        {"J", "về chỗ đã lưu"}, {"R", "làm lại từ đầu"}};
+    Actions &actions = engine.actions;
+    actions.add("tới trước", {Key::W});
+    actions.add("lùi lại", {Key::S});
+    actions.add("sang trái", {Key::A});
+    actions.add("sang phải", {Key::D});
+    actions.add("chạy", {Key::Ctrl});
+    actions.add("nhảy", {Key::Space});
+    actions.add("bắn bóng", {Key::MouseLeft, Key::Q});
+    actions.add("bắn thùng", {Key::MouseRight, Key::E});
+    actions.add("chém kiếm", {Key::F});
+    actions.add("nhìn từ mắt hoặc từ sau lưng", {Key::V});
+    actions.add("giữ để phóng to", {Key::C});
+    actions.add("đèn pin", {Key::L});
+    actions.add("ngày hoặc đêm", {Key::N});
+    actions.add("sương, luồng sáng", {Key::M});
+    actions.add("giữ để quay chậm", {Key::G});
+    actions.add("tạm dừng", {Key::P});
+    actions.add("lưu chỗ đứng", {Key::K});
+    actions.add("về chỗ đã lưu", {Key::J});
+    actions.add("làm lại từ đầu", {Key::R});
+    engine.shortcuts = {{"Lăn chuột", "lùi xa, lại gần"}, {"Chuột, mũi tên", "nhìn quanh"}};
     scene = &engine.render.getScene();
     small = engine.assets.font("tahoma.ttf", 10);
     big = engine.assets.font("tahomabd.ttf", 20);
@@ -419,6 +484,8 @@ public:
       return Color{static_cast<uint8_t>(206 * v), static_cast<uint8_t>(156 * v),
                    static_cast<uint8_t>(98 * v)};
     });
+    scarTexture = paintBlot(32, {38, 34, 32}, 0.75f);
+    sootTexture = paintBlot(64, {26, 20, 16}, 0.9f);
     boxMesh = std::make_shared<Mesh>(Mesh::createBox(Vec3(1, 1, 1)));
     boxMesh->textures = crate;
     plainBox = std::make_shared<Mesh>(Mesh::createBox(Vec3(1, 1, 1)));
@@ -433,6 +500,8 @@ public:
     engine.render.setFog(35, 90);
     engine.render.setBounce(1);
     night = night || (engine.option("--night").has_value() && !restarted);
+    misty = misty || engine.option("--mist").has_value();
+    engine.render.setMist(misty ? MIST : 0);
     torchOn = night;
     camera.aspect = engine.getAspect();
     scene->set_camera(&camera);
@@ -482,16 +551,15 @@ public:
     airTime = player->isOnGround() ? 0 : airTime + seconds;
     if (airTime > 0.12f) // hụt chân một chút khi xuống bậc thì chưa tính là nhảy
       knight->play("Jump_Idle", 0.12f);
-    else if (speed > 2.5f)
-      knight->play("Running_A", 0.15f, true, std::clamp(speed / 3.4f, 0.9f, 2.0f));
-    else if (speed > 0.4f)
-      knight->play("Walking_A", 0.2f, true, std::clamp(speed / 1.1f, 0.6f, 2.0f));
-    else
-      knight->play("Idle", 0.2f);
+    else // đứng, đi, chạy trộn vào nhau theo tốc độ thật
+      knight->playMix({{"Idle", 0}, {"Walking_A", 1.4f}, {"Running_A", 3.6f}}, speed, 0.15f);
     knight->position = player->getPosition();
     knight->orientation = Quat::around(Vec3(0, 1, 0), facing + 3.1415927f); // file quay mặt về +z
     knight->setVisible(rig.getShownDistance() > 0.9f); // gần quá thì chỉ thấy lưng
     knight->update(seconds);
+    // mốc "chân" đặt trong knight.marks.json, đúng lúc bàn chân chạm đất
+    if (knight->passedMark("chân") && player->isOnGround())
+      engine->audio.playAt(thud, player->getPosition(), {std::clamp(speed / 22, 0.04f, 0.3f), 1.5f + random01() * 0.3f});
   }
 
   void saveGame() {
@@ -520,11 +588,15 @@ public:
   }
 
   void updateLights(Engine &engine) {
-    if (engine.input.wasPressed(Key::N)) {
+    if (engine.actions.wasPressed("sương, luồng sáng")) {
+      misty = !misty;
+      engine.render.setMist(misty ? MIST : 0);
+    }
+    if (engine.actions.wasPressed("ngày hoặc đêm")) {
       night = !night;
       setNight(engine);
     }
-    if (engine.input.wasPressed(Key::L)) {
+    if (engine.actions.wasPressed("đèn pin")) {
       torchOn = !torchOn;
       if (torchOn)
         scene->addLight(&torch);
@@ -538,13 +610,13 @@ public:
   }
 
   void moveCamera(const Input &input, float seconds) {
-    if (input.wasPressed(Key::V))
+    if (engine->actions.wasPressed("nhìn từ mắt hoặc từ sau lưng"))
       behind = !behind;
     if (input.getWheel() != 0 && behind)
       viewDistance = std::clamp(viewDistance - input.getWheel() * 0.7f, 1.5f, 12.0f);
     rig.distance = behind ? viewDistance : 0;
     rig.shoulder = Vec3(0.55f, 0.25f, 0);
-    rig.zoom = input.isDown(Key::C) ? 3.0f : 1.0f;
+    rig.zoom = engine->actions.isDown("giữ để phóng to") ? 3.0f : 1.0f;
 
     // va đập mạnh ở gần thì rung, càng xa càng nhẹ
     for (const PhysicsWorld::Contact &contact : physics->getContacts()) {
@@ -564,19 +636,20 @@ public:
 
   void update(Engine &engine) override {
     const Input &input = engine.input;
-    if (input.wasPressed(Key::R)) { // mở lại từ đầu như một màn mới, engine tự dọn màn này
+    const Actions &actions = engine.actions;
+    if (actions.wasPressed("làm lại từ đầu")) { // mở lại từ đầu như một màn mới, engine tự dọn màn này
       engine.change(std::make_unique<PhysicsDemo>(night, true));
       return;
     }
-    if (input.wasPressed(Key::P)) {
+    if (actions.wasPressed("tạm dừng")) {
       engine.paused = true;
       engine.audio.setPaused(true);
       return;
     }
-    engine.speed = input.isDown(Key::G) ? 0.25f : 1;
-    if (input.wasPressed(Key::K))
+    engine.speed = actions.isDown("giữ để quay chậm") ? 0.25f : 1;
+    if (actions.wasPressed("lưu chỗ đứng"))
       saveGame();
-    if (input.wasPressed(Key::J))
+    if (actions.wasPressed("về chỗ đã lưu"))
       loadGame();
     const auto axis = [&](Key positive, Key negative) {
       return static_cast<float>(input.isDown(positive) - input.isDown(negative));
@@ -586,18 +659,18 @@ public:
 
     const Vec3 forward(-std::sin(rig.yaw), 0, -std::cos(rig.yaw));
     const Vec3 right(std::cos(rig.yaw), 0, -std::sin(rig.yaw));
-    const Vec3 wanted = (forward * axis(Key::W, Key::S) + right * axis(Key::D, Key::A)).normalize() *
-                        (input.isDown(Key::Ctrl) ? 7.5f : 4.5f);
+    const Vec3 wanted = (forward * actions.axis("tới trước", "lùi lại") +
+                         right * actions.axis("sang phải", "sang trái")).normalize() * (actions.isDown("chạy") ? 7.5f : 4.5f);
     walk = walk + (wanted - walk) * (player->isOnGround() ? 0.25f : 0.05f);
-    player->move(walk, input.isDown(Key::Space) ? 5.0f : 0, engine.step);
+    player->move(walk, actions.isDown("nhảy") ? 5.0f : 0, engine.step);
     if (player->getPosition().y < -20)
       player->teleport(Vec3(0, 0.1f, 14));
 
-    if (input.wasPressed(Key::MouseLeft) || input.wasPressed(Key::Q))
+    if (actions.wasPressed("bắn bóng"))
       shoot(true);
-    if (input.wasPressed(Key::MouseRight) || input.wasPressed(Key::E))
+    if (actions.wasPressed("bắn thùng"))
       shoot(false);
-    updateSword(input);
+    updateSword();
     stageBodies.update(*physics, engine.stage);
     physics->step(engine.step);
     moveAvatar(engine.step);
@@ -615,12 +688,14 @@ public:
     engine.stats.set("đồ đã bắn ra", static_cast<int>(things.size() - sceneThings));
     engine.stats.set("camera cách người", rig.getShownDistance());
     engine.stats.set("lúc này", night ? "đêm" : "ngày");
+    engine.stats.set("vật trong đống lửa", static_cast<int>(physics->getInside(fireZone).size()));
+    engine.stats.set("vết va chạm", static_cast<int>(scars.size()));
     if (engine.debug)
       engine.render.setDebugLines(physics->debugLines(camera.pos, 25));
   }
 
   void updatePaused(Engine &engine) override {
-    if (engine.input.wasPressed(Key::P)) {
+    if (engine.actions.wasPressed("tạm dừng")) {
       engine.paused = false;
       engine.audio.setPaused(false);
     }
@@ -634,7 +709,7 @@ public:
       canvas.fillRect({0, 0, canvas.getWidth(), bottom}, {0, 0, 0}, 0.55f);
       canvas.drawText(*big, "Tạm dừng", middle, bottom / 2 - big->getLineHeight(),
                       {{255, 255, 255}, 1, true, Align::CENTER});
-      canvas.drawText(*small, "bấm P để chơi tiếp", middle, bottom / 2 + 4,
+      canvas.drawText(*small, "bấm lần nữa để chơi tiếp", middle, bottom / 2 + 4,
                       {{200, 205, 215}, 1, true, Align::CENTER});
     }
   }

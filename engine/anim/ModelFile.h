@@ -53,15 +53,24 @@ struct ModelFile {
     std::vector<Quat> values; // MOVE và SCALE chỉ dùng x, y, z
   };
 
+  // Mốc trong động tác, ví dụ lúc chân chạm đất. Đọc từ file cạnh mô hình: knight.glb thì là
+  // knight.marks.json. Đặt bằng cửa sổ biên tập hoặc AnimatedModel::addMark.
+  struct Mark {
+    float time; // giây
+    std::string name;
+  };
+
   struct Clip {
     std::string name;
     float length;
     std::vector<Track> tracks;
+    std::vector<Mark> marks; // theo thứ tự thời gian
   };
 
   std::vector<Bone> bones;
   std::vector<Part> parts;
   std::vector<Clip> clips;
+  int version = 0; // tăng khi file được nạp lại lúc đang chạy, xem Assets::refresh
 
   // -1 nếu không có
   int findBone(const std::string &name) const;
@@ -70,5 +79,10 @@ struct ModelFile {
 };
 
 // Lỗi thì ném std::runtime_error, nói rõ file nào
-std::shared_ptr<const ModelFile> loadModelFile(const std::filesystem::path &path);
+std::shared_ptr<ModelFile> loadModelFile(const std::filesystem::path &path);
+
+// file mốc đi kèm mô hình này
+std::filesystem::path marksPath(const std::filesystem::path &model);
+
+void saveMarks(const ModelFile &file, const std::filesystem::path &model);
 #endif

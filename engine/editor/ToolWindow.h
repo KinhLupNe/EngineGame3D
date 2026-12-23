@@ -7,6 +7,7 @@
 #define TOOL_WINDOW_H
 #include "engine/render/FrameBuffer.h"
 #include <string>
+#include <utility>
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
@@ -26,6 +27,7 @@ private:
   ImGuiContext *gui = nullptr;
   ComPtr<IDXGISwapChain> chain;
   ComPtr<ID3D11RenderTargetView> target;
+  int lastKey = 0; // phím hay nút chuột vừa bấm trong cửa sổ này
   UINT newWidth = 0, newHeight = 0; // vừa đổi cỡ, khung sau mới đổi theo
   std::string layoutFile;
 
@@ -52,6 +54,9 @@ public:
   bool isOpen() const { return open; }
 
   void close() { open = false; }
+
+  // phím vừa bấm kể từ lần hỏi trước, mã của Windows, 0 là không có. Để đổi phím cho game.
+  int takeKey() { return std::exchange(lastKey, 0); }
 
   // nhận chuột, phím của riêng cửa sổ này
   void poll();

@@ -39,7 +39,12 @@ private:
 
 public:
   void start(Engine &engine) override {
-    engine.shortcuts = {{"W A S D", "đi"}, {"Ctrl", "giữ để chạy"}, {"Dấu cách", "nhảy"}};
+    engine.actions.add("tới trước", {Key::W});
+    engine.actions.add("lùi lại", {Key::S});
+    engine.actions.add("sang trái", {Key::A});
+    engine.actions.add("sang phải", {Key::D});
+    engine.actions.add("chạy", {Key::Ctrl});
+    engine.actions.add("nhảy", {Key::Space});
     engine.stage.load(engine.option("--stage").value_or("man1.json"));
     camera = Camera(startPlace(engine) + Vec3(0, 1.62f, 0), 0, -0.1f, 0.1f, 200, engine.getAspect(), 3.14159f / 3);
     engine.render.getScene().set_camera(&camera);
@@ -53,6 +58,7 @@ public:
     bodies.update(*physics, engine.stage);
 
     const Input &input = engine.input;
+    const Actions &actions = engine.actions;
     const auto axis = [&](Key positive, Key negative) {
       return static_cast<float>(input.isDown(positive) - input.isDown(negative));
     };
@@ -60,15 +66,22 @@ public:
               axis(Key::Up, Key::Down) * 0.03f - input.getMouseY() * 0.003f);
     const Vec3 forward(-std::sin(eyes.yaw), 0, -std::cos(eyes.yaw));
     const Vec3 right(std::cos(eyes.yaw), 0, -std::sin(eyes.yaw));
-    const Vec3 wanted = (forward * axis(Key::W, Key::S) + right * axis(Key::D, Key::A)).normalize() *
-                        (input.isDown(Key::Ctrl) ? 7.5f : 4.5f);
+    const Vec3 wanted = (forward * actions.axis("tới trước", "lùi lại") +
+                         right * actions.axis("sang phải", "sang trái")).normalize() * (actions.isDown("chạy") ? 7.5f : 4.5f);
     walk = walk + (wanted - walk) * 0.25f;
-    player->move(walk, input.isDown(Key::Space) ? 5.0f : 0, engine.step);
+    player->move(walk, actions.isDown("nhảy") ? 5.0f : 0, engine.step);
     if (player->getPosition().y < -30) {
       Log::info("Người chơi rơi ra ngoài màn, đưa về chỗ bắt đầu");
       player->teleport(startPlace(engine));
     }
     physics->step(engine.step);
+    // vùng cảm ứng của màn: ghi lại để người dựng màn thấy nó có chạy không
+    for (const PhysicsWorld::ZoneEvent &event : physics->getZoneEvents())
+      if (const StageObject *zone = bodies.find(engine.stage, event.zone)) {
+        const StageObject *visitor = bodies.find(engine.stage, event.body);
+        const std::string who = event.body == player->getBody() ? "người chơi" : visitor ? visitor->model.name : "vật lạ";
+        Log::info(who + (event.entered ? " đi vào \"" : " đi ra khỏi \"") + zone->model.name + "\"");
+      }
     eyes.distance = 0;
     eyes.update(camera, player->getPosition() + Vec3(0, 1.62f, 0), engine.step,
                 [](const Vec3 &, const Vec3 &, float distance) { return distance; });

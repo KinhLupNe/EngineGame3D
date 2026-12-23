@@ -10,6 +10,15 @@
 #include <vector>
 
 class AnimatedModel {
+public:
+  // một động tác trong playMix: at là con số mà tại đó chỉ thấy động tác này
+  struct MixPoint {
+    std::string clip;
+    float at;
+
+    bool operator==(const MixPoint &) const = default;
+  };
+
 private:
   // một động tác đang chạy
   struct Playing {
@@ -26,6 +35,18 @@ private:
   std::vector<Pose> before; // tư thế lúc đổi động tác, để pha dần sang cái mới
   float fade = 1, fadeTime = 0;
 
+  // Đang trộn theo playMix. phase: đi được bao nhiêu phần của một vòng, chung cho mọi động tác,
+  // nên chân trái của "đi" luôn khớp chân trái của "chạy".
+  std::vector<MixPoint> mix;
+  std::vector<int> mixClips;
+  float mixValue = 0, phase = 0;
+
+  std::vector<std::vector<ModelFile::Mark>> ownMarks; // mốc do code đặt, theo từng động tác
+  std::vector<std::string> passed;
+  int version = 0; // của file, khác thì file vừa được nạp lại
+  std::vector<std::string> clipNames, partNames, boneNames; // tên cũ, để tìm lại sau khi nạp lại
+  Scene *shownIn = nullptr; // để nạp lại file thì thay hình trong đúng cảnh đó
+
   // động tác đè lên một phần cơ thể, ví dụ vừa chạy vừa chém
   Playing over;
   std::vector<bool> overBones;
@@ -34,10 +55,19 @@ private:
   std::vector<Pose> pose;
   std::vector<Mat4> bones; // xương trong hệ trục của nhân vật
   std::map<int, Model> anchors; // chỉ có những xương mà game hỏi tới
+  std::vector<std::map<int, Model>::node_type> lost; // xương mất sau khi nạp lại file
 
-  void advance(Playing &playing, float seconds) const;
+  void advance(Playing &playing, float seconds);
 
-  void apply(const Playing &playing, std::vector<Pose> &out) const;
+  // các mốc của động tác nằm từ from tới to, wrapped là đã qua cuối và vòng lại đầu
+  void pass(int clip, float from, float to, bool wrapped, bool atEnd);
+
+  void advanceMix(float seconds);
+
+  // file vừa được nạp lại: lấy hình mới, giữ nguyên chỗ đứng và động tác đang làm
+  void rebuild();
+
+  void apply(int clip, float time, std::vector<Pose> &out) const;
 
   void pullMeshes();
 
@@ -65,6 +95,25 @@ public:
   // Làm một lần động tác này trên xương fromBone và mọi xương con của nó, phần còn lại vẫn làm
   // động tác toàn thân. Gọi lại thì làm lại từ đầu.
   void playOver(const std::string &clip, const std::string &fromBone, float speed = 1);
+
+  // Trộn các động tác theo một con số, ví dụ đứng, đi, chạy theo tốc độ:
+  //   knight.playMix({{"Idle", 0}, {"Walk", 1.5f}, {"Run", 4}}, speed);
+  // Gọi mỗi bước với số mới. at phải tăng dần. Nhịp của các động tác được kéo cho khớp nhau, nên
+  // chúng phải bắt đầu bằng cùng một chân. Số vượt quá mức cuối thì động tác cuối chạy nhanh lên.
+  void playMix(const std::vector<MixPoint> &points, float value, float fadeSeconds = 0.2f);
+
+  // ---------------- mốc: báo cho game đúng lúc ----------------
+
+  // Đánh dấu một lúc trong động tác, tính bằng giây. Mốc đặt trong cửa sổ biên tập thì có sẵn rồi.
+  void addMark(const std::string &clip, float time, const std::string &name);
+
+  // Những mốc vừa đi qua trong lần update gần nhất, cả động tác toàn thân lẫn động tác đè
+  const std::vector<std::string> &getMarks() const { return passed; }
+
+  bool passedMark(const std::string &name) const;
+
+  // đứng đúng tư thế của động tác này ở giây thứ time, để xem từng khung
+  void showAt(const std::string &clip, float time);
 
   // động tác toàn thân không lặp đã làm xong chưa
   bool isFinished() const;

@@ -41,7 +41,8 @@ struct GpuLook {
   TreePoint color;
   float gloss;
   float glow, refraction, repeat;
-  uint32_t flags; // 1 mặt cong, 2 ẩn với mắt, 4 lưới có màu riêng, 8 nhân thêm màu vật liệu
+  uint32_t flags; // 1 mặt cong, 2 ẩn với mắt, 4 lưới có màu riêng, 8 nhân thêm màu vật liệu,
+                  // 16 không dính vết dán
   int32_t image;  // -2 là dùng ảnh của lưới
   uint32_t pad[3];
 };
@@ -55,6 +56,14 @@ struct GpuLamp {
   float edge;
   float full;
   TreePoint pad;
+};
+
+struct GpuDecal {
+  TreePoint x; float shiftX; // đưa một điểm về hệ trục của hộp
+  TreePoint y; float shiftY;
+  TreePoint z; float shiftZ;
+  TreePoint up; float alpha;
+  TreePoint color; int32_t image;
 };
 
 struct GpuImage {
@@ -90,6 +99,7 @@ private:
     std::vector<Vec2> uvs;
     std::vector<uint16_t> imageNumbers;
     std::shared_ptr<const std::vector<Texture>> textures;
+    uint64_t textureId = 0; // của ảnh đầu, đổi thì file ảnh vừa được nạp lại
     int shape = 0;        // tăng khi số tam giác, màu hay ảnh đổi
     bool moved = false;   // khung này có đỉnh dời chỗ
     bool wasMoved = false;
@@ -121,7 +131,7 @@ private:
 
   std::unordered_map<const Mesh *, std::shared_ptr<Watch>> watches;
   std::unordered_map<const Model *, std::unique_ptr<Object>> objects;
-  std::unordered_map<const Texture *, int> imageNumbers;
+  std::unordered_map<uint64_t, int> imageNumbers; // theo Texture::getId
   std::vector<std::shared_ptr<const std::vector<Texture>>> keptTextures;
   std::vector<uint32_t> freeOwners;
   std::vector<uint32_t> parents, leafOf;  // cha của mỗi nút, lá chứa mỗi tam giác, của cây chính
@@ -149,6 +159,7 @@ public:
   Part<GpuDetail> details;
   Part<GpuLook> looks;
   Part<GpuLamp> lamps;
+  Part<GpuDecal> decals;
   Part<GpuImage> images;
   Part<uint32_t> texels;
   uint32_t extraRoot = 0; // cây nhỏ bắt đầu ở nút nào, 0 là không có

@@ -113,6 +113,10 @@ static void play(const GameConfig &config, Engine &engine, Game &first) {
   } catch (const std::exception &error) {
     Log::error(std::string("Không đọc được kho vật liệu: ") + error.what());
   }
+  engine.assets.setAudio(&engine.audio);
+  engine.stage.loadPrefabs();
+  engine.assets.watch(engine.assets.path("materials.json"), "vật liệu",
+                      [&engine] { engine.materials.load(engine.assets.path("materials.json")); });
   Game *game = &first;
   std::unique_ptr<Game> owned; // màn mở bằng change
   game->start(engine);
@@ -130,11 +134,12 @@ static void play(const GameConfig &config, Engine &engine, Game &first) {
   const auto changeGame = [&] {
     owned.reset(); // màn cũ đi trước, để nó còn dọn được những gì nó thêm vào
     const FrameBuffer &old = engine.render.getFrameBuffer();
+    engine.stage.clear(); // trước khi bỏ bộ vẽ cũ, vật của màn đang nằm trong đó
     engine.render = Render(old.getWidth(), old.getHeight());
     engine.timers.clear();
     engine.audio.stopAll();
-    engine.stage.clear();
     engine.shortcuts.clear();
+    engine.actions.clear();
     engine.stats.clear();
     engine.speed = 1;
     engine.paused = false;
@@ -169,17 +174,21 @@ static void play(const GameConfig &config, Engine &engine, Game &first) {
     if (Camera *camera = engine.render.getScene().get_camera())
       camera->aspect = engine.getAspect();
   };
-  std::string savedSettings = engine.settings.toData().toText();
+  std::string savedSettings = engine.settings.toData().toText(), savedKeys = engine.actions.toData().toText();
   const auto keepSettings = [&] {
-    std::string now = engine.settings.toData().toText();
-    if (now == savedSettings)
-      return;
-    savedSettings = std::move(now);
-    try {
-      saveData(savePath("settings.json"), engine.settings.toData());
-    } catch (const std::exception &error) {
-      Log::warn(std::string("Không lưu được cài đặt: ") + error.what());
-    }
+    const auto keep = [](std::string &saved, const Data &data, const char *file) {
+      std::string now = data.toText();
+      if (now == saved)
+        return;
+      saved = std::move(now);
+      try {
+        saveData(savePath(file), data);
+      } catch (const std::exception &error) {
+        Log::warn(std::string("Không lưu được cài đặt: ") + error.what());
+      }
+    };
+    keep(savedSettings, engine.settings.toData(), "settings.json");
+    keep(savedKeys, engine.actions.toData(), "keys.json");
   };
 
   const auto hasMouse = [&] {
@@ -264,7 +273,7 @@ static void play(const GameConfig &config, Engine &engine, Game &first) {
   using Clock = std::chrono::steady_clock;
   FixedStep clock(config.stepsPerSecond);
   auto previousTime = Clock::now();
-  auto titleTime = previousTime;
+  auto titleTime = previousTime, refreshTime = previousTime;
 
   // Game loop / Vòng lặp game
   while (engine.running) {
@@ -336,6 +345,11 @@ static void play(const GameConfig &config, Engine &engine, Game &first) {
     }
 
     followSize();
+    // đang chụp ảnh thì bộ dò tia giữ địa chỉ của ảnh và lưới, đừng động vào
+    if (!photo.isActive() && currentTime - refreshTime >= std::chrono::milliseconds(500)) {
+      refreshTime = currentTime;
+      engine.assets.refresh();
+    }
     if (engine.settings.rayTraced != engine.render.isLive() && !engine.render.setLive(engine.settings.rayTraced)) {
       engine.settings.rayTraced = false;
       notice = "Máy không có card màn hình phù hợp";
@@ -440,6 +454,8 @@ int runGame(int argc, char **argv, const GameConfig &config, Game &game) {
     try {
       if (const auto saved = loadData(savePath("settings.json")))
         engine.settings = Settings::fromData(*saved);
+      if (const auto keys = loadData(savePath("keys.json")))
+        engine.actions.fromData(*keys);
     } catch (const std::exception &error) {
       Log::warn(std::string("Không đọc được cài đặt, dùng mặc định: ") + error.what());
     }

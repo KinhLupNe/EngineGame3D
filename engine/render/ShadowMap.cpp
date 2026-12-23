@@ -72,6 +72,12 @@ void ShadowMap::collectPatches(const Vec3 &sunlight, std::vector<LitPatch> &out)
     }
 }
 
+bool ShadowMap::isLit(const Vec3 &world) const {
+  const ScreenPoint p = project(world);
+  const int x = static_cast<int>(p.x + 0.5f), y = static_cast<int>(p.y + 0.5f);
+  return x < 0 || y < 0 || x >= size || y >= size || depths[static_cast<size_t>(y) * size + x] >= p.z;
+}
+
 float ShadowMap::lightAt(const Vec3 &world, const Vec3 &normal) const {
   // nhích ra khỏi mặt một chút, không thì mặt tự đổ bóng lốm đốm lên chính nó
   const ScreenPoint p = project(world + normal * (texel * 1.5f));

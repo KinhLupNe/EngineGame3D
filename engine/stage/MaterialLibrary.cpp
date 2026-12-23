@@ -110,7 +110,10 @@ void MaterialLibrary::fromData(const Data &data) {
   }
 }
 
-void MaterialLibrary::save(const std::filesystem::path &path) const { saveData(path, toData()); }
+void MaterialLibrary::save(const std::filesystem::path &path) const {
+  saveData(path, toData());
+  assets.noteSaved(path);
+}
 
 void MaterialLibrary::load(const std::filesystem::path &path) {
   if (const auto data = loadData(path))

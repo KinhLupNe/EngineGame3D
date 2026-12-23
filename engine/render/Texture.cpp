@@ -1,5 +1,6 @@
 #include "engine/render/Texture.h"
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <stdexcept>
 
@@ -20,7 +21,12 @@ static Texel average(const Texel &a, const Texel &b, const Texel &c, const Texel
   return {{channel(red), channel(green), channel(blue)}, static_cast<uint8_t>((alpha + 2) / 4)};
 }
 
-Texture::Texture(int size, std::vector<Texel> texels) : size(size) {
+static uint64_t nextId() {
+  static std::atomic<uint64_t> last = 0;
+  return ++last;
+}
+
+Texture::Texture(int size, std::vector<Texel> texels) : size(size), id(nextId()) {
   if (size <= 0 || (size & (size - 1)) != 0 ||
       texels.size() != static_cast<size_t>(size) * size)
     throw std::invalid_argument("Texture must be square with a power-of-two size");

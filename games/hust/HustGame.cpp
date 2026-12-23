@@ -7,9 +7,17 @@
 #include <cstdlib>
 
 void HustGame::start(Engine &engine) {
-  engine.shortcuts = {{"W A S D", "đi"}, {"Ctrl", "giữ để chạy"}, {"Dấu cách", "nhảy, đang bay thì lên"},
-                      {"Shift", "đang bay thì xuống"}, {"F", "bật tắt bay"}, {"Chuột trái", "đập khối"},
-                      {"Chuột phải", "đặt gạch"}, {"T", "giữ để thời gian trôi nhanh"}};
+  engine.actions.add("tới trước", {Key::W});
+  engine.actions.add("lùi lại", {Key::S});
+  engine.actions.add("sang trái", {Key::A});
+  engine.actions.add("sang phải", {Key::D});
+  engine.actions.add("chạy", {Key::Ctrl});
+  engine.actions.add("nhảy, đang bay thì lên", {Key::Space});
+  engine.actions.add("đang bay thì xuống", {Key::Shift});
+  engine.actions.add("bật tắt bay", {Key::F});
+  engine.actions.add("đập khối", {Key::MouseLeft});
+  engine.actions.add("đặt gạch", {Key::MouseRight});
+  engine.actions.add("giữ để thời gian trôi nhanh", {Key::T});
   if (const auto text = engine.option("--hour"))
     hour = static_cast<float>(std::atof(text->c_str()));
   Render &renderer = engine.render;
@@ -65,7 +73,6 @@ void HustGame::start(Engine &engine) {
 
 void HustGame::updateAim(Engine &engine) {
   Render &renderer = engine.render;
-  const Input &input = engine.input;
   const auto hit = castRay(cam.pos, cam.getForward(), 6, [&](int x, int y, int z) {
     return world.getBlock(x, y, z) != AIR;
   });
@@ -79,10 +86,10 @@ void HustGame::updateAim(Engine &engine) {
   const Vec3 block = corner(hit->x, hit->y, hit->z);
   renderer.setLines(boxLines(block, block + Vec3(1, 1, 1), {255, 255, 255}));
 
-  if (input.wasPressed(Key::MouseLeft)) {
+  if (engine.actions.wasPressed("đập khối")) {
     world.setBlock(hit->x, hit->y, hit->z, AIR);
     worldModels->rebuildAround(hit->x, hit->y, hit->z);
-  } else if (input.wasPressed(Key::MouseRight)) {
+  } else if (engine.actions.wasPressed("đặt gạch")) {
     const int x = hit->x + hit->nx, y = hit->y + hit->ny, z = hit->z + hit->nz;
     const Vec3 place = corner(x, y, z);
     if (Box{place, place + Vec3(1, 1, 1)}.overlaps(player.getBody().box()))
@@ -104,8 +111,7 @@ void HustGame::addTorch(Scene &scene, const Vec3 &ground, std::shared_ptr<Mesh> 
 }
 
 void HustGame::update(Engine &engine) {
-  const Input &input = engine.input;
-  player.update(input, [&](const Box &area, std::vector<Box> &out) {
+  player.update(engine.input, engine.actions, [&](const Box &area, std::vector<Box> &out) {
     world.collectBoxes(area, out);
     for (const Box &box : obstacles)
       if (box.overlaps(area))
@@ -114,7 +120,7 @@ void HustGame::update(Engine &engine) {
   updateAim(engine);
 
   // một ngày trong game dài hai phút, giữ T cho trôi nhanh
-  hour += (input.isDown(Key::T) ? 10 : 1) * 24.0f / (120 * 60);
+  hour += (engine.actions.isDown("giữ để thời gian trôi nhanh") ? 10 : 1) * 24.0f / (120 * 60);
   if (hour >= 24)
     hour -= 24;
   setTimeOfDay(engine.render, hour);

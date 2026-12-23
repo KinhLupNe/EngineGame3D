@@ -49,6 +49,12 @@ LRESULT CALLBACK ToolWindow::handle(HWND window, UINT message, WPARAM wParam, LP
   if (fakeMouse && message == WM_MOUSELEAVE)
     return 0;
   if (self) {
+    if (message == WM_KEYDOWN)
+      self->lastKey = static_cast<int>(wParam);
+    else if (message == WM_LBUTTONDOWN)
+      self->lastKey = VK_LBUTTON;
+    else if (message == WM_RBUTTONDOWN)
+      self->lastKey = VK_RBUTTON;
     ImGui::SetCurrentContext(self->gui); // mỗi cửa sổ một bộ giao diện riêng
     if (ImGui_ImplWin32_WndProcHandler(window, message, wParam, lParam))
       return 1;

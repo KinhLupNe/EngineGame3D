@@ -29,3 +29,13 @@ void Scene::removeParticles(Particles *cloud) {
   if (cloud)
     particles->remove(cloud);
 }
+
+void Scene::addDecal(Decal *decal) {
+  if (decal)
+    decals->add(decal);
+}
+
+void Scene::removeDecal(Decal *decal) {
+  if (decal)
+    decals->remove(decal);
+}

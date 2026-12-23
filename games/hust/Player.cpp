@@ -19,7 +19,7 @@ void Player::init(Camera *cam, const Vec3 &spawn) {
   cam->pos = spawn + Vec3(0, EYE_HEIGHT, 0);
 }
 
-void Player::update(const Input &input, const ObstacleFinder &findObstacles) {
+void Player::update(const Input &input, const Actions &actions, const ObstacleFinder &findObstacles) {
   // 1 nếu giữ phím dương, -1 nếu giữ phím âm, 0 nếu không giữ hoặc giữ cả hai
   const auto axis = [&](Key positive, Key negative) {
     return static_cast<float>(input.isDown(positive) - input.isDown(negative));
@@ -29,7 +29,7 @@ void Player::update(const Input &input, const ObstacleFinder &findObstacles) {
   cam->pitch += axis(Key::Up, Key::Down) * TURN_SPEED - input.getMouseY() * MOUSE_SENSITIVITY;
   cam->pitch = std::clamp(cam->pitch, -MAX_PITCH, MAX_PITCH);
 
-  if (input.wasPressed(Key::F))
+  if (actions.wasPressed("bật tắt bay"))
     flying = !flying;
 
   // đi theo hướng nhìn nhưng luôn nằm ngang, ngước lên trời vẫn đi bình thường
@@ -37,8 +37,8 @@ void Player::update(const Input &input, const ObstacleFinder &findObstacles) {
   const Vec3 right(std::cos(cam->yaw), 0, -std::sin(cam->yaw));
   // normalize để đi chéo không nhanh hơn đi thẳng
   const Vec3 direction =
-      (forward * axis(Key::W, Key::S) + right * axis(Key::D, Key::A)).normalize();
-  const float speed = flying ? FLY_SPEED : input.isDown(Key::Ctrl) ? RUN_SPEED : WALK_SPEED;
+      (forward * actions.axis("tới trước", "lùi lại") + right * actions.axis("sang phải", "sang trái")).normalize();
+  const float speed = flying ? FLY_SPEED : actions.isDown("chạy") ? RUN_SPEED : WALK_SPEED;
 
   // lấy đà và hãm dần cho mượt, trên không thì khó đổi hướng hơn
   const float grip = flying || body.onGround ? 0.25f : 0.06f;
@@ -46,9 +46,9 @@ void Player::update(const Input &input, const ObstacleFinder &findObstacles) {
   velocity.x += (direction.x * speed - velocity.x) * grip;
   velocity.z += (direction.z * speed - velocity.z) * grip;
   if (flying) {
-    velocity.y += (axis(Key::Space, Key::Shift) * FLY_SPEED - velocity.y) * grip;
+    velocity.y += (actions.axis("nhảy, đang bay thì lên", "đang bay thì xuống") * FLY_SPEED - velocity.y) * grip;
   } else {
-    if (input.isDown(Key::Space) && body.onGround)
+    if (actions.isDown("nhảy, đang bay thì lên") && body.onGround)
       velocity.y = JUMP_SPEED;
     velocity.y -= GRAVITY * STEP;
   }

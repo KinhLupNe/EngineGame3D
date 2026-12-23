@@ -5,7 +5,7 @@
 #include <cstring>
 
 static_assert(sizeof(TreeNode) == 32 && sizeof(GpuFacet) == 48 && sizeof(GpuDetail) == 64 &&
-              sizeof(GpuLook) == 48 && sizeof(GpuLamp) == 64 && sizeof(GpuImage) == 16);
+              sizeof(GpuLook) == 48 && sizeof(GpuLamp) == 64 && sizeof(GpuImage) == 16 && sizeof(GpuDecal) == 80);
 
 static const uint32_t CLUMP = 128; // đánh dấu thay đổi theo cụm, khỏi gửi hàng nghìn mẩu lẻ
 static const TreePoint NOWHERE{1e30f, 1e30f, 1e30f};
@@ -31,7 +31,7 @@ GpuWorld::~GpuWorld() {
 }
 
 int GpuWorld::numberOf(const std::shared_ptr<const std::vector<Texture>> &owner, const Texture &texture) {
-  const auto [found, added] = imageNumbers.try_emplace(&texture, static_cast<int>(images.items.size()));
+  const auto [found, added] = imageNumbers.try_emplace(texture.getId(), static_cast<int>(images.items.size()));
   if (added) {
     keptTextures.push_back(owner);
     const uint32_t kind = texture.getKind() == Texture::Kind::CUTOUT        ? 1
@@ -52,7 +52,8 @@ void GpuWorld::look(Watch &watch) {
   watch.moved = false;
   if (watch.wasMoved)
     watch.oldVertices = watch.vertices;
-  const bool same = watch.shape > 0 && watch.vertices.size() == mesh.vertices.size() && watch.textures == mesh.textures &&
+  const uint64_t textureId = mesh.textures && !mesh.textures->empty() ? mesh.textures->front().getId() : 0;
+  const bool same = watch.shape > 0 && watch.textureId == textureId && watch.vertices.size() == mesh.vertices.size() && watch.textures == mesh.textures &&
                     sameBytes(watch.indices, mesh.indices) && sameBytes(watch.colors, mesh.triangleColors) &&
                     sameBytes(watch.uvs, mesh.cornerUVs) && sameBytes(watch.imageNumbers, mesh.triangleTextures);
   if (same && sameBytes(watch.vertices, mesh.vertices))
@@ -70,6 +71,7 @@ void GpuWorld::look(Watch &watch) {
   watch.uvs = mesh.cornerUVs;
   watch.imageNumbers = mesh.triangleTextures;
   watch.textures = mesh.textures;
+  watch.textureId = textureId;
 }
 
 static TreePoint moved(const Mat4 &matrix, const Vec3 &p) {
@@ -91,7 +93,7 @@ GpuFacet GpuWorld::facetOf(const Object &object, uint32_t triangle, bool old) co
   if (triangle < watch.colors.size())
     facet.color = watch.colors[triangle].r | watch.colors[triangle].g << 8 | watch.colors[triangle].b << 16;
   if (watch.textures && !watch.textures->empty() && watch.uvs.size() == watch.indices.size())
-    facet.image = imageNumbers.at(&(*watch.textures)[watch.imageNumbers.empty() ? 0 : watch.imageNumbers[triangle]]);
+    facet.image = imageNumbers.at((*watch.textures)[watch.imageNumbers.empty() ? 0 : watch.imageNumbers[triangle]].getId());
   return facet;
 }
 
@@ -371,7 +373,7 @@ void GpuWorld::update(const Scene &scene, const FragmentShader &shader, const Sk
     entry.refraction = surface.refraction;
     entry.repeat = model->getRepeat();
     entry.flags = (watch->mesh->smooth ? 1 : 0) | (model->visible ? 0 : 2) | (ownColors ? 4 : 0) |
-                  (ownColors && model->material ? 8 : 0);
+                  (ownColors && model->material ? 8 : 0) | (model->takesDecals ? 0 : 16);
     entry.image = -2;
     if (model->material && model->material->texture && !model->material->texture->empty() &&
         watch->uvs.size() == watch->indices.size())
@@ -451,6 +453,14 @@ void GpuWorld::update(const Scene &scene, const FragmentShader &shader, const Sk
     lights.push_back(lamp);
   }
   changed = replace(lamps, std::move(lights)) || changed;
+  std::vector<GpuDecal> stuck;
+  const Camera *camera = scene.get_camera();
+  // mỗi tia trúng đâu là phải thử hết các vết, nên trên card để ít hơn
+  for (const DecalBox &box : collectDecals(scene.get_decals(), camera ? camera->pos : Vec3(), 64))
+    stuck.push_back({point(box.x), -Vec3::multi(box.x, box.center), point(box.y), -Vec3::multi(box.y, box.center),
+                     point(box.z), -Vec3::multi(box.z, box.center), point(box.up), box.alpha,
+                     {float(box.color.r), float(box.color.g), float(box.color.b)}, numberOf(*box.owner, *box.texture)});
+  changed = replace(decals, std::move(stuck)) || changed;
   const auto screen = [](const Color &c) { return TreePoint{float(c.r), float(c.g), float(c.b)}; };
   GpuSky now{};
   now.toSun = point(shader.getDistantLight().getDirection(Vec3()).normalize());

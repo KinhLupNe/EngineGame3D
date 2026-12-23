@@ -1,4 +1,6 @@
 #include "engine/anim/ModelFile.h"
+#include "engine/data/Data.h"
+#include "engine/platform/Log.h"
 #include "engine/platform/ImageFile.h"
 #include <algorithm>
 #include <fstream>
@@ -192,7 +194,7 @@ static ModelFile::Part readPart(const cgltf_node &node, const cgltf_primitive &p
   return part;
 }
 
-static std::shared_ptr<const ModelFile> convert(const cgltf_data &data, const std::string &name,
+static std::shared_ptr<ModelFile> convert(const cgltf_data &data, const std::string &name,
                                                 const std::filesystem::path &folder) {
   auto file = std::make_shared<ModelFile>();
 
@@ -236,7 +238,7 @@ static std::shared_ptr<const ModelFile> convert(const cgltf_data &data, const st
 
   for (cgltf_size i = 0; i < data.animations_count; i++) {
     const cgltf_animation &animation = data.animations[i];
-    ModelFile::Clip clip{textOf(animation.name), 0, {}};
+    ModelFile::Clip clip{textOf(animation.name), 0, {}, {}};
     for (cgltf_size k = 0; k < animation.channels_count; k++) {
       const cgltf_animation_channel &channel = animation.channels[k];
       const cgltf_animation_sampler &sampler = *channel.sampler;
@@ -274,7 +276,42 @@ static std::shared_ptr<const ModelFile> convert(const cgltf_data &data, const st
   return file;
 }
 
-std::shared_ptr<const ModelFile> loadModelFile(const std::filesystem::path &path) {
+std::filesystem::path marksPath(const std::filesystem::path &model) {
+  std::filesystem::path path = model;
+  return path.replace_extension(".marks.json");
+}
+
+static void loadMarks(ModelFile &file, const std::filesystem::path &path) {
+  try {
+    const auto data = loadData(path);
+    if (!data)
+      return;
+    for (ModelFile::Clip &clip : file.clips) {
+      const Data &list = (*data)[clip.name];
+      for (size_t i = 0; i < list.size(); i++)
+        clip.marks.push_back({list[i]["time"].number(), list[i]["name"].text()});
+      std::stable_sort(clip.marks.begin(), clip.marks.end(), [](const auto &a, const auto &b) { return a.time < b.time; });
+    }
+  } catch (const std::exception &error) {
+    Log::error("Không đọc được mốc động tác " + path.filename().string() + ": " + error.what());
+  }
+}
+
+void saveMarks(const ModelFile &file, const std::filesystem::path &model) {
+  Data all{Data::fromMap({})};
+  for (const ModelFile::Clip &clip : file.clips)
+    for (const ModelFile::Mark &mark : clip.marks) {
+      Data item;
+      item["time"] = mark.time;
+      item["name"] = mark.name;
+      if (all[clip.name].isEmpty())
+        all[clip.name] = Data::List{};
+      all[clip.name].push(item);
+    }
+  saveData(marksPath(model), all);
+}
+
+std::shared_ptr<ModelFile> loadModelFile(const std::filesystem::path &path) {
   const std::string name = path.filename().string();
   std::ifstream stream(path, std::ios::binary);
   if (!stream)
@@ -293,7 +330,9 @@ std::shared_ptr<const ModelFile> loadModelFile(const std::filesystem::path &path
   if (result != cgltf_result_success)
     throw std::runtime_error("Not a usable glTF file: " + path.string());
   try {
-    return convert(*data, name, path.parent_path());
+    auto file = convert(*data, name, path.parent_path());
+    loadMarks(*file, marksPath(path));
+    return file;
   } catch (const std::exception &error) {
     throw std::runtime_error(path.string() + ": " + error.what());
   }

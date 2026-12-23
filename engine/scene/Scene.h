@@ -7,6 +7,7 @@
 #define SCENE_H
 #include "engine/render/PointLight.h"
 #include "engine/scene/Camera.h"
+#include "engine/scene/Decal.h"
 #include "engine/scene/Model.h"
 #include "engine/scene/Particles.h"
 #include "engine/scene/Roster.h"
@@ -19,6 +20,7 @@ private:
   std::unique_ptr<Roster<Model>> models = std::make_unique<Roster<Model>>();
   std::unique_ptr<Roster<PointLight>> lights = std::make_unique<Roster<PointLight>>();
   std::unique_ptr<Roster<Particles>> particles = std::make_unique<Roster<Particles>>();
+  std::unique_ptr<Roster<Decal>> decals = std::make_unique<Roster<Decal>>();
 
 public:
   // thêm hai lần cũng như một lần, nullptr thì bỏ qua
@@ -36,6 +38,10 @@ public:
 
   void removeParticles(Particles *cloud);
 
+  void addDecal(Decal *decal);
+
+  void removeDecal(Decal *decal);
+
   //-------------getter, setter-------------
   Camera *get_camera() const { return camera; }
 
@@ -45,6 +51,8 @@ public:
   const std::vector<Model *> &get_models() const { return models->getMembers(); }
 
   const std::vector<PointLight *> &get_lights() const { return lights->getMembers(); }
+
+  const std::vector<Decal *> &get_decals() const { return decals->getMembers(); }
 
   const std::vector<Particles *> &get_particles() const { return particles->getMembers(); }
 };

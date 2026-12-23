@@ -10,6 +10,7 @@
 struct Picked {
   Model *model;
   float distance;
+  Vec3 point, normal; // chỗ trúng, và mặt ở đó hướng về đâu
 };
 
 // Vật gần nhất bị tia này đâm trúng, tính theo từng tam giác. Bỏ qua vật đang ẩn.

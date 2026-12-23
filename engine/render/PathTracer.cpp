@@ -108,7 +108,7 @@ struct Surface {
   const Texture *texture;
   Color color;
   float gloss, glow, refraction;
-  bool smooth, hidden, cutout, translucent;
+  bool smooth, hidden, cutout, translucent, clean; // clean: không dính vết dán
 };
 
 struct Hit {
@@ -126,6 +126,7 @@ struct PathTracer::Impl {
   std::vector<Surface> surfaces;
   std::vector<TreeNode> nodes;
   std::vector<const PointLight *> lamps;
+  std::vector<DecalBox> decals;
   const FragmentShader *shader = nullptr;
   Sky sky;
   V toSun{}, sun{};
@@ -202,6 +203,7 @@ void PathTracer::Impl::addModel(const Model &model) {
     s.glow = look.glow;
     s.refraction = look.refraction;
     s.hidden = !model.visible;
+    s.clean = !model.takesDecals;
     triangles.push_back({a, ab, ac, static_cast<uint32_t>(surfaces.size())});
     surfaces.push_back(s);
   }
@@ -232,6 +234,7 @@ void PathTracer::setScene(const Scene &scene, const FragmentShader &shader, cons
     impl->addModel(*model);
   impl->build();
   impl->lamps.assign(scene.get_lights().begin(), scene.get_lights().end());
+  impl->decals = collectDecals(scene.get_decals(), scene.get_camera() ? scene.get_camera()->pos : Vec3(), 64);
   impl->shader = &shader;
   impl->sky = sky;
   impl->toSun = unit(from(shader.getDistantLight().getDirection(Vec3())));
@@ -484,6 +487,13 @@ V PathTracer::Impl::follow(Ray ray, Random &random) const {
       if ((dot(ray.way, normal) > 0) != inside)
         normal = s.normal;
     }
+    if (sharp && s.refraction <= 0 && !s.clean) // tia đã tản thì vết nhỏ không còn thấy được
+      for (const DecalBox &decal : decals) {
+        Color paint;
+        const float amount = decal.cover(to(place), to(normal), 0, paint);
+        if (amount > 0)
+          color = color * (1 - amount) + linear(paint) * amount;
+      }
     bounce++;
 
     if (s.refraction > 0) { // thủy tinh: một phần bật lại, một phần đi xuyên và gãy hướng

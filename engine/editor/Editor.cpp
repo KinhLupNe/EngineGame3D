@@ -114,6 +114,8 @@ void Editor::draw() {
   if (++d.frames == 3)
     ImGui::SetWindowFocus("Thuộc tính"); // bảng mới hiện ra sau hay giành chỗ
   d.drawMaterials();
+  if (d.later)
+    std::exchange(d.later, nullptr)();
   d.shortcuts();
   d.noteChange();
 
@@ -125,6 +127,7 @@ void Editor::draw() {
 std::string Editor::Impl::snapshot() const {
   Data all;
   all["materials"] = engine.materials.toData();
+  all["prefabs"] = engine.stage.prefabsData();
   all["stage"] = engine.stage.toData();
   all["open"] = engine.stage.isOpen();
   return all.toText();
@@ -133,6 +136,7 @@ std::string Editor::Impl::snapshot() const {
 void Editor::Impl::restore(const std::string &text) {
   const Data all = Data::fromText(text);
   engine.materials.fromData(all["materials"]);
+  engine.stage.setPrefabs(all["prefabs"]);
   if (all["open"].flag())
     engine.stage.fromData(all["stage"]);
   else
@@ -208,6 +212,7 @@ void Editor::Impl::save() {
     if (beforeRun) { // đang chạy dở: lưu màn lúc chưa chạy, không lưu đống thùng đã đổ
       const std::filesystem::path path = engine.assets.path(stageName);
       saveData(path, *beforeRun);
+      engine.stage.savePrefabs();
       Log::warn("Game đang chạy nên đã lưu màn như lúc chưa bấm Chạy. Muốn lưu chỗ vừa sửa thì bấm Dừng rồi sửa.");
     } else {
       engine.stage.save(stageName);
@@ -294,11 +299,30 @@ void Editor::Impl::addObject(StageKind kind, const std::string &file) {
     object.model.material = material;
   if (kind == StageKind::SPOT)
     object.model.orientation = Quat::around(Vec3(1, 0, 0), -1.5707963f); // chiếu xuống
-  if (kind == StageKind::FIGURE)
+  if (kind == StageKind::FIGURE || kind == StageKind::DECAL)
     engine.stage.setFile(object, file);
+  if (kind == StageKind::ZONE) {
+    object.model.position.y += 1;
+    object.model.scale = Vec3(2, 2, 2);
+  }
+  if (kind == StageKind::DECAL) // dán thẳng lên mặt đang nhìn vào, tường hay sàn đều được
+    if (const Camera *camera = shownCamera())
+      if (const auto hit = pickModel(engine.render.getScene(), camera->pos, camera->getForward())) {
+        Decal placed;
+        placed.put(hit->point, hit->normal, 1, 0, 0.5f);
+        object.model.position = placed.box.position;
+        object.model.orientation = placed.box.orientation;
+      }
   engine.stage.update(0);
   selected = StageItem{object.id};
   wasBusy = true; // để ghi một bước hoàn tác
+}
+
+void Editor::Impl::addPrefab(const std::string &name) {
+  if (!engine.stage.isOpen())
+    engine.stage.start(false);
+  selected = StageItem{engine.stage.addPrefab(name, placeInFront()).id};
+  wasBusy = true;
 }
 
 void Editor::Impl::copySelected() {

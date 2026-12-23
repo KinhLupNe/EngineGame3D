@@ -22,8 +22,9 @@ call "%VSINST%\Common7\Tools\VsDevCmd.bat" -arch=x64 >nul || goto ERR
 cmake --preset %PRESET% || goto ERR
 cmake --build out\build\%PRESET% || goto ERR
 if /i "%~1"=="test" (
-  out\build\%PRESET%\engine_tests.exe
-  exit /b
+  out\build\%PRESET%\engine_tests.exe || exit /b 1
+  out\build\%PRESET%\feature_tests.exe || exit /b 1
+  exit /b 0
 )
 echo.
 echo Đã build xong. Chạy:

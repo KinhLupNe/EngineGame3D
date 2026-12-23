@@ -61,6 +61,7 @@ add_library(engine STATIC
         engine/anim/ModelFile.cpp
         engine/app/PhotoMode.cpp
         engine/app/RunGame.cpp
+        engine/app/Actions.cpp
         engine/app/Assets.cpp
         engine/audio/Audio.cpp
         engine/data/Data.cpp
@@ -92,6 +93,7 @@ add_library(engine STATIC
         engine/render/GpuTracer.cpp
         engine/render/GpuWorld.cpp
         engine/render/LampShadow.cpp
+        engine/render/Mist.cpp
         engine/render/PathTracer.cpp
         engine/render/Pipeline.cpp
         engine/render/Render.cpp
@@ -100,6 +102,7 @@ add_library(engine STATIC
         engine/render/Texture.cpp
         engine/scene/Camera.cpp
         engine/scene/CameraRig.cpp
+        engine/scene/Decal.cpp
         engine/scene/Mesh.cpp
         engine/scene/Model.cpp
         engine/scene/Particles.cpp
@@ -170,3 +173,6 @@ add_game(studio games/studio/main.cpp)
 add_executable(engine_tests tests/engine_tests.cpp)
 target_link_libraries(engine_tests PRIVATE engine physics voxel)
 target_compile_definitions(engine_tests PRIVATE KNIGHT_FILE="${CMAKE_SOURCE_DIR}/games/physics_demo/assets/knight.glb")
+add_executable(feature_tests tests/feature_tests.cpp)
+target_link_libraries(feature_tests PRIVATE engine physics)
+target_compile_definitions(feature_tests PRIVATE KNIGHT_FILE="${CMAKE_SOURCE_DIR}/games/physics_demo/assets/knight.glb")

@@ -26,6 +26,7 @@ private:
   std::vector<std::vector<Texel>> levels;
   int size = 0;
   Kind kind = Kind::SOLID;
+  uint64_t id; // mỗi ảnh một số, bản sao thì cùng số
 
 public:
   // texels: size x size điểm, dòng đầu là dòng trên cùng của ảnh. size phải là lũy thừa của 2.
@@ -38,6 +39,9 @@ public:
 
   // ảnh gốc, dòng đầu là dòng trên cùng
   const std::vector<Texel> &getTexels() const { return levels[0]; }
+
+  // Không ảnh nào khác trùng số này, kể cả ảnh đã hủy từng nằm ở cùng địa chỉ
+  uint64_t getId() const { return id; }
 
   int getLevelCount() const { return static_cast<int>(levels.size()); }
 

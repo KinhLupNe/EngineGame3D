@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
+#include <utility>
 
 static Vec3 mixVec(const Vec3 &a, const Vec3 &b, float t) { return a + (b - a) * t; }
 
@@ -20,21 +21,99 @@ static Mat4 matrixOf(const Pose &pose) {
 }
 
 AnimatedModel::AnimatedModel(std::shared_ptr<const ModelFile> source) : file(std::move(source)) {
-  for (const ModelFile::Bone &bone : file->bones)
-    pose.push_back(bone.rest);
-  bones.resize(file->bones.size());
-  models.reserve(file->parts.size()); // cảnh giữ địa chỉ, không được dời chỗ
-  for (const ModelFile::Part &part : file->parts)
-    models.emplace_back(Vec3(), std::make_shared<Mesh>(part.mesh)).name = part.name;
+  rebuild();
   update(0);
 }
 
+void AnimatedModel::rebuild() {
+  const auto indexOf = [](const std::vector<std::string> &names, const std::string &name) {
+    const auto found = std::find(names.begin(), names.end(), name);
+    return found == names.end() ? -1 : static_cast<int>(found - names.begin());
+  };
+  std::vector<std::string> newParts, newClips, newBones;
+  for (const ModelFile::Part &part : file->parts)
+    newParts.push_back(part.name);
+  for (const ModelFile::Clip &clip : file->clips)
+    newClips.push_back(clip.name);
+  for (const ModelFile::Bone &bone : file->bones)
+    newBones.push_back(bone.name);
+
+  if (newParts == partNames) { // vẫn những mảnh cũ: thay lưới tại chỗ, game đang giữ tham chiếu vẫn đúng
+    for (size_t i = 0; i < models.size(); i++)
+      if (models[i].mesh)
+        models[i].mesh = std::make_shared<Mesh>(file->parts[i].mesh);
+  } else {
+    std::vector<Model> fresh;
+    fresh.reserve(file->parts.size()); // cảnh giữ địa chỉ, không được dời chỗ
+    for (const ModelFile::Part &part : file->parts) {
+      Model &model = fresh.emplace_back(Vec3(), std::make_shared<Mesh>(part.mesh));
+      model.name = part.name;
+      model.takesDecals = false; // người đi ngang vũng nước thì chân không bị tô thành nước
+      if (const int old = indexOf(partNames, part.name); old >= 0) {
+        static_cast<Look &>(model) = models[old];
+        model.material = models[old].material;
+        model.visible = models[old].visible;
+        model.takesDecals = models[old].takesDecals;
+        if (!models[old].mesh)
+          model.mesh = nullptr; // game đang giấu mảnh này
+      }
+    }
+    models = std::move(fresh);
+    if (shownIn)
+      for (Model &model : models)
+        shownIn->addModel(&model);
+  }
+
+  // mốc do code đặt thì giữ lại, mốc trong file thì lấy bản mới
+  std::vector<std::vector<ModelFile::Mark>> own(file->clips.size());
+  for (size_t i = 0; i < ownMarks.size(); i++)
+    if (const int now = indexOf(newClips, clipNames[i]); now >= 0)
+      own[now] = std::move(ownMarks[i]);
+  ownMarks = std::move(own);
+
+  const auto findClip = [&](int &clip) { clip = clip < 0 ? -1 : indexOf(newClips, clipNames[clip]); };
+  findClip(current.clip);
+  findClip(over.clip);
+  for (int &clip : mixClips)
+    findClip(clip);
+  if (std::find(mixClips.begin(), mixClips.end(), -1) != mixClips.end()) {
+    mix.clear();
+    mixClips.clear();
+  }
+  if (newBones != boneNames) {
+    over.clip = -1;
+    before.clear();
+    std::map<int, Model> kept; // game giữ tham chiếu tới các Model này nên phải dời nguyên cả nút
+    while (!anchors.empty()) {
+      auto node = anchors.extract(anchors.begin());
+      if (const int now = indexOf(newBones, boneNames[node.key()]); now >= 0) {
+        node.key() = now;
+        kept.insert(std::move(node));
+      } else {
+        lost.push_back(std::move(node)); // xương không còn, để đồ gắn vào đó đứng yên tại chỗ
+      }
+    }
+    anchors = std::move(kept);
+  }
+  pose.clear();
+  for (const ModelFile::Bone &bone : file->bones)
+    pose.push_back(bone.rest);
+  bones.assign(file->bones.size(), Mat4());
+  partNames = std::move(newParts);
+  clipNames = std::move(newClips);
+  boneNames = std::move(newBones);
+  version = file->version;
+}
+
 void AnimatedModel::addTo(Scene &scene) {
+  shownIn = &scene;
   for (Model &model : models)
     scene.addModel(&model);
 }
 
 void AnimatedModel::removeFrom(Scene &scene) {
+  if (shownIn == &scene)
+    shownIn = nullptr;
   for (Model &model : models)
     scene.removeModel(&model);
 }
@@ -57,6 +136,81 @@ void AnimatedModel::play(const std::string &name, float fadeSeconds, bool loop, 
   fade = fadeSeconds > 0 ? 0.0f : 1.0f;
   fadeTime = fadeSeconds;
   current = {clip, 0, speed, loop};
+  mix.clear();
+  mixClips.clear();
+}
+
+void AnimatedModel::playMix(const std::vector<MixPoint> &points, float value, float fadeSeconds) {
+  mixValue = value;
+  if (mix == points)
+    return;
+  if (points.empty())
+    throw std::invalid_argument("playMix needs at least one animation");
+  std::vector<int> clips;
+  for (size_t i = 0; i < points.size(); i++) {
+    if (i > 0 && points[i].at <= points[i - 1].at)
+      throw std::invalid_argument("playMix points must go up");
+    clips.push_back(clipOrThrow(*file, points[i].clip));
+  }
+  before = pose;
+  fade = fadeSeconds > 0 ? 0.0f : 1.0f;
+  fadeTime = fadeSeconds;
+  current.clip = -1;
+  phase = 0;
+  mix = points;
+  mixClips = std::move(clips);
+}
+
+void AnimatedModel::showAt(const std::string &clip, float time) {
+  play(clip, 0);
+  current.time = std::clamp(time, 0.0f, file->clips[current.clip].length);
+  fade = 1;
+  update(0);
+}
+
+void AnimatedModel::addMark(const std::string &clip, float time, const std::string &name) {
+  ownMarks[clipOrThrow(*file, clip)].push_back({time, name});
+}
+
+bool AnimatedModel::passedMark(const std::string &name) const {
+  return std::find(passed.begin(), passed.end(), name) != passed.end();
+}
+
+void AnimatedModel::pass(int clip, float from, float to, bool wrapped, bool atEnd) {
+  const auto between = [&](float time) {
+    if (wrapped)
+      return time >= from || time < to;
+    if (from > to) // đang chạy ngược
+      return time > to && time <= from;
+    return time >= from && (time < to || (atEnd && from < to && time <= to));
+  };
+  for (const std::vector<ModelFile::Mark> *list : {&file->clips[clip].marks, &std::as_const(ownMarks)[clip]})
+    for (const ModelFile::Mark &mark : *list)
+      if (mark.time <= file->clips[clip].length && between(mark.time))
+        passed.push_back(mark.name);
+}
+
+// đang nằm giữa hai động tác nào, và nghiêng về cái sau bao nhiêu
+static std::pair<size_t, float> mixPlace(const std::vector<AnimatedModel::MixPoint> &mix, float value) {
+  size_t i = 0;
+  while (i + 2 < mix.size() && value > mix[i + 1].at)
+    i++;
+  if (mix.size() < 2)
+    return {0, 0.0f};
+  return {i, std::clamp((value - mix[i].at) / (mix[i + 1].at - mix[i].at), 0.0f, 1.0f)};
+}
+
+void AnimatedModel::advanceMix(float seconds) {
+  const auto [first, t] = mixPlace(mix, mixValue);
+  const size_t second = (std::min)(first + 1, mix.size() - 1);
+  const float a = file->clips[mixClips[first]].length, b = file->clips[mixClips[second]].length;
+  const float length = (std::max)(0.01f, a + (b - a) * t);
+  const float rate = mix.back().at > 0 ? (std::max)(1.0f, mixValue / mix.back().at) : 1.0f;
+  const float from = phase, raw = phase + seconds * rate / length;
+  phase = raw - std::floor(raw);
+  const int louder = mixClips[t < 0.5f ? first : second]; // chỉ nghe mốc của động tác đang rõ hơn
+  if (seconds > 0)
+    pass(louder, from * file->clips[louder].length, phase * file->clips[louder].length, raw >= 1, false);
 }
 
 void AnimatedModel::playOver(const std::string &name, const std::string &fromBone, float speed) {
@@ -98,30 +252,33 @@ void AnimatedModel::setVisible(bool visible) {
     model.visible = visible;
 }
 
-void AnimatedModel::advance(Playing &playing, float seconds) const {
+void AnimatedModel::advance(Playing &playing, float seconds) {
   if (playing.clip < 0)
     return;
-  const float length = file->clips[playing.clip].length;
-  playing.time += seconds * playing.speed;
+  const float length = file->clips[playing.clip].length, from = playing.time;
+  const float raw = from + seconds * playing.speed;
+  const bool wrapped = playing.loop && length > 0 && (raw >= length || raw < 0);
   if (playing.loop && length > 0)
-    playing.time -= std::floor(playing.time / length) * length;
+    playing.time = raw - std::floor(raw / length) * length;
   else
-    playing.time = std::clamp(playing.time, 0.0f, length);
+    playing.time = std::clamp(raw, 0.0f, length);
+  if (seconds > 0)
+    pass(playing.clip, from, playing.time, wrapped, !playing.loop && playing.time >= length);
 }
 
-// ghi tư thế của động tác tại thời điểm đang chạy vào out, xương nào không có thì giữ nguyên
-void AnimatedModel::apply(const Playing &playing, std::vector<Pose> &out) const {
-  if (playing.clip < 0)
+// ghi tư thế của động tác tại thời điểm time vào out, xương nào không có thì giữ nguyên
+void AnimatedModel::apply(int clip, float time, std::vector<Pose> &out) const {
+  if (clip < 0)
     return;
-  for (const ModelFile::Track &track : file->clips[playing.clip].tracks) {
+  for (const ModelFile::Track &track : file->clips[clip].tracks) {
     // mốc đầu tiên nằm sau thời điểm này
-    const auto after = std::upper_bound(track.times.begin(), track.times.end(), playing.time);
+    const auto after = std::upper_bound(track.times.begin(), track.times.end(), time);
     const size_t next = (std::min)(static_cast<size_t>(after - track.times.begin()),
                                    track.times.size() - 1);
     const size_t last = next > 0 && after != track.times.end() ? next - 1 : next;
     const float gap = track.times[next] - track.times[last];
     const float t = gap > 0 && !track.stepped
-                        ? std::clamp((playing.time - track.times[last]) / gap, 0.0f, 1.0f) : 0.0f;
+                        ? std::clamp((time - track.times[last]) / gap, 0.0f, 1.0f) : 0.0f;
     const Quat &a = track.values[last], &b = track.values[next];
     Pose &bone = out[track.bone];
     if (track.kind == ModelFile::Track::Kind::TURN) {
@@ -134,10 +291,26 @@ void AnimatedModel::apply(const Playing &playing, std::vector<Pose> &out) const 
 }
 
 void AnimatedModel::update(float seconds) {
-  advance(current, seconds);
+  if (file->version != version)
+    rebuild();
+  passed.clear();
   for (size_t i = 0; i < pose.size(); i++)
     pose[i] = file->bones[i].rest;
-  apply(current, pose);
+  if (!mix.empty()) {
+    advanceMix(seconds);
+    const auto [first, t] = mixPlace(mix, mixValue);
+    std::vector<Pose> second = pose;
+    apply(mixClips[first], phase * file->clips[mixClips[first]].length, pose);
+    if (t > 0) {
+      const int clip = mixClips[first + 1];
+      apply(clip, phase * file->clips[clip].length, second);
+      for (size_t i = 0; i < pose.size(); i++)
+        pose[i] = mixPose(pose[i], second[i], t);
+    }
+  } else {
+    advance(current, seconds);
+    apply(current.clip, current.time, pose);
+  }
   if (fade < 1 && before.size() == pose.size()) {
     fade = (std::min)(1.0f, fade + seconds / fadeTime);
     const float t = fade * fade * (3 - 2 * fade); // vào ra êm
@@ -152,7 +325,7 @@ void AnimatedModel::update(float seconds) {
     const float wanted = std::clamp(left / (std::max)(0.01f, over.speed) / 0.18f, 0.0f, 1.0f);
     overWeight = (std::min)(wanted, overWeight + seconds / overFade);
     std::vector<Pose> top = pose;
-    apply(over, top);
+    apply(over.clip, over.time, top);
     for (size_t i = 0; i < pose.size(); i++)
       if (overBones[i])
         pose[i] = mixPose(pose[i], top[i], overWeight);

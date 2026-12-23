@@ -36,8 +36,24 @@ static JPH::Quat toJolt(const Quat &q) { return JPH::Quat(q.x, q.y, q.z, q.w).No
 static Vec3 fromJolt(JPH::Vec3Arg v) { return {v.GetX(), v.GetY(), v.GetZ()}; }
 static Quat fromJolt(JPH::QuatArg q) { return {q.GetX(), q.GetY(), q.GetZ(), q.GetW()}; }
 
-// vật đứng yên không cần kiểm tra va chạm với nhau
-static const JPH::ObjectLayer STILL = 0, MOVING = 1;
+// Mỗi nhóm va chạm có ba lớp của Jolt: đứng yên, di chuyển, vùng cảm ứng. Vật đứng yên không cần
+// kiểm tra va chạm với nhau, vùng cảm ứng chỉ để ý tới vật di chuyển.
+static const JPH::uint STILL = 0, MOVING = 1, ZONE = 2, KINDS = 3, GROUPS = 32;
+
+static JPH::ObjectLayer layerOf(JPH::uint group, JPH::uint kind) { return static_cast<JPH::ObjectLayer>(group * KINDS + kind); }
+
+// tia bắn đi: bỏ qua một vật và mọi vùng cảm ứng
+class RayFilter : public JPH::BodyFilter {
+private:
+  JPH::BodyID ignore;
+
+public:
+  explicit RayFilter(BodyId ignore) : ignore(ignore) {}
+
+  bool ShouldCollide(const JPH::BodyID &id) const override { return id != ignore; }
+
+  bool ShouldCollideLocked(const JPH::Body &body) const override { return !body.IsSensor(); }
+};
 
 static void startJoltOnce() {
   static const bool started = [] {
@@ -59,8 +75,8 @@ struct PhysicsWorld::Impl : JPH::ContactListener {
   JPH::JobSystemThreadPool jobs{
       JPH::cMaxPhysicsJobs, JPH::cMaxPhysicsBarriers,
       std::clamp(static_cast<int>(std::thread::hardware_concurrency()) - 1, 1, 7)};
-  JPH::BroadPhaseLayerInterfaceTable layers{2, 2};
-  JPH::ObjectLayerPairFilterTable pairs{2};
+  JPH::BroadPhaseLayerInterfaceTable layers{KINDS * GROUPS, 2};
+  JPH::ObjectLayerPairFilterTable pairs{KINDS * GROUPS};
   std::unique_ptr<JPH::ObjectVsBroadPhaseLayerFilterTable> broadPairs;
   JPH::PhysicsSystem system;
 
@@ -87,26 +103,100 @@ struct PhysicsWorld::Impl : JPH::ContactListener {
   std::mutex contactMutex; // Jolt báo va chạm từ nhiều luồng
   std::vector<Contact> arriving, contacts;
 
+  std::vector<std::string> groups{""}; // số thứ tự là số của nhóm
+  // Trong mỗi vùng đang có những vật nào, và chạm ở mấy chỗ: vật ghép từ nhiều hình thì báo nhiều lần
+  std::unordered_map<BodyId, std::unordered_map<BodyId, int>> zones;
+  std::vector<std::pair<std::pair<BodyId, BodyId>, int>> zoneChanges; // (vùng, vật), +1 hoặc -1
+  std::vector<ZoneEvent> zoneEvents;
+
   explicit Impl(const Vec3 &gravity) {
-    layers.MapObjectToBroadPhaseLayer(STILL, JPH::BroadPhaseLayer(0));
-    layers.MapObjectToBroadPhaseLayer(MOVING, JPH::BroadPhaseLayer(1));
-    pairs.EnableCollision(STILL, MOVING);
-    pairs.EnableCollision(MOVING, MOVING);
-    broadPairs = std::make_unique<JPH::ObjectVsBroadPhaseLayerFilterTable>(layers, 2, pairs, 2);
+    for (JPH::uint group = 0; group < GROUPS; group++)
+      for (JPH::uint kind = 0; kind < KINDS; kind++)
+        layers.MapObjectToBroadPhaseLayer(layerOf(group, kind), JPH::BroadPhaseLayer(kind == STILL ? 0 : 1));
+    for (JPH::uint a = 0; a < GROUPS; a++)
+      for (JPH::uint b = a; b < GROUPS; b++)
+        setPair(a, b, true);
+    // lập lúc mọi nhóm còn đụng nhau, nên sau này cấm cặp nào thì bảng này vẫn đúng
+    broadPairs = std::make_unique<JPH::ObjectVsBroadPhaseLayerFilterTable>(layers, 2, pairs, KINDS * GROUPS);
     system.Init(16384, 0, 32768, 16384, layers, *broadPairs, pairs);
     system.SetGravity(toJolt(gravity));
     system.SetContactListener(this);
   }
 
+  void setPair(JPH::uint a, JPH::uint b, bool collide) {
+    for (const auto &[x, y] : {std::pair(STILL, MOVING), std::pair(MOVING, STILL), std::pair(MOVING, MOVING),
+                               std::pair(ZONE, MOVING), std::pair(MOVING, ZONE)}) {
+      if (collide)
+        pairs.EnableCollision(layerOf(a, x), layerOf(b, y));
+      else
+        pairs.DisableCollision(layerOf(a, x), layerOf(b, y));
+    }
+  }
+
+  // số của nhóm, -1 nếu chưa ai nhắc tới
+  int findGroup(const std::string &name) const {
+    const auto found = std::find(groups.begin(), groups.end(), name);
+    return found == groups.end() ? -1 : static_cast<int>(found - groups.begin());
+  }
+
+  JPH::uint groupNumber(const std::string &name) {
+    if (const int found = findGroup(name); found >= 0)
+      return static_cast<JPH::uint>(found);
+    if (groups.size() >= GROUPS)
+      throw std::invalid_argument("Too many collision groups");
+    groups.push_back(name);
+    return static_cast<JPH::uint>(groups.size() - 1);
+  }
+
   void OnContactAdded(const JPH::Body &a, const JPH::Body &b, const JPH::ContactManifold &manifold,
                       JPH::ContactSettings &) override {
+    if (a.IsSensor() || b.IsSensor()) {
+      noteZone(a.GetID(), b.GetID(), 1);
+      return;
+    }
     const JPH::RVec3 point = manifold.GetWorldSpaceContactPointOn1(0);
     const JPH::Vec3 approach = a.GetPointVelocity(point) - b.GetPointVelocity(point);
     const Contact contact{a.GetID().GetIndexAndSequenceNumber(),
                           b.GetID().GetIndexAndSequenceNumber(), fromJolt(JPH::Vec3(point)),
-                          std::abs(approach.Dot(manifold.mWorldSpaceNormal))};
+                          std::abs(approach.Dot(manifold.mWorldSpaceNormal)),
+                          fromJolt(-manifold.mWorldSpaceNormal)};
     const std::lock_guard lock(contactMutex);
     arriving.push_back(contact);
+  }
+
+  // Jolt cấm đụng tới vật trong lúc này, vì nó có thể vừa bị hủy
+  void OnContactRemoved(const JPH::SubShapeIDPair &pair) override { noteZone(pair.GetBody1ID(), pair.GetBody2ID(), -1); }
+
+  void noteZone(JPH::BodyID a, JPH::BodyID b, int change) {
+    BodyId zone = a.GetIndexAndSequenceNumber(), body = b.GetIndexAndSequenceNumber();
+    if (!zones.contains(zone))
+      std::swap(zone, body);
+    if (!zones.contains(zone)) // hai vật thường
+      return;
+    const std::lock_guard lock(contactMutex);
+    zoneChanges.push_back({{zone, body}, change});
+  }
+
+  // gộp các thay đổi: chỉ báo khi vật thật sự vào hẳn hay ra hẳn
+  void countZones() {
+    zoneEvents.clear();
+    std::vector<std::pair<BodyId, BodyId>> touched;
+    std::unordered_map<BodyId, std::unordered_map<BodyId, bool>> before;
+    for (const auto &[pair, change] : zoneChanges) {
+      int &count = zones[pair.first][pair.second];
+      if (before[pair.first].try_emplace(pair.second, count > 0).second)
+        touched.push_back(pair);
+      count += change;
+    }
+    zoneChanges.clear();
+    std::sort(touched.begin(), touched.end()); // nhiều luồng báo lẫn lộn, xếp lại cho lần nào cũng như nhau
+    for (const auto &[zone, body] : touched) {
+      const bool now = zones[zone][body] > 0;
+      if (now != before[zone][body])
+        zoneEvents.push_back({zone, body, now});
+      if (!now)
+        zones[zone].erase(body);
+    }
   }
 
   JPH::BodyInterface &bodies() { return system.GetBodyInterface(); }
@@ -193,6 +283,7 @@ void PhysicsWorld::step(float seconds) {
   impl->arriving.clear();
   impl->system.Update(seconds, 1, &impl->memory, &impl->jobs);
   impl->contacts.swap(impl->arriving);
+  impl->countZones();
   for (auto &[id, follower] : impl->models) {
     Model &model = *follower.model->getMembers()[0];
     model.position = follower.position = getPosition(id);
@@ -208,7 +299,7 @@ BodyId PhysicsWorld::add(const Shape &shape, const Vec3 &position, const Quat &o
                                   : settings.motion == Motion::FREE ? JPH::EMotionType::Dynamic
                                                                     : JPH::EMotionType::Kinematic;
   JPH::BodyCreationSettings body(makeShape(shape), toJolt(position), toJolt(orientation), motion,
-                                 settings.motion == Motion::FIXED ? STILL : MOVING);
+                                 layerOf(impl->groupNumber(settings.group), settings.motion == Motion::FIXED ? STILL : MOVING));
   body.mFriction = settings.friction;
   body.mRestitution = settings.bounce;
   body.mLinearDamping = 0; // không có lực cản không khí, rơi đúng công thức
@@ -228,6 +319,60 @@ BodyId PhysicsWorld::add(const Shape &shape, const Vec3 &position, const Quat &o
   return id.GetIndexAndSequenceNumber();
 }
 
+BodyId PhysicsWorld::addZone(const Shape &shape, const Vec3 &position, const Quat &orientation,
+                             const std::string &group) {
+  if (shape.kind == Shape::Kind::MESH)
+    throw std::invalid_argument("Triangle shapes cannot be zones");
+  JPH::BodyCreationSettings body(makeShape(shape), toJolt(position), toJolt(orientation),
+                                 JPH::EMotionType::Kinematic, layerOf(impl->groupNumber(group), ZONE));
+  body.mIsSensor = true;
+  body.mAllowSleeping = false; // ngủ thì không thấy được vật đang nằm im bên trong
+  const JPH::BodyID id = impl->bodies().CreateAndAddBody(body, JPH::EActivation::Activate);
+  if (id.IsInvalid())
+    throw std::runtime_error("Too many physics bodies");
+  impl->outlines[id.GetIndexAndSequenceNumber()] = {shape};
+  impl->zones[id.GetIndexAndSequenceNumber()];
+  return id.GetIndexAndSequenceNumber();
+}
+
+const std::vector<PhysicsWorld::ZoneEvent> &PhysicsWorld::getZoneEvents() const { return impl->zoneEvents; }
+
+std::vector<BodyId> PhysicsWorld::getInside(BodyId zone) const {
+  std::vector<BodyId> inside;
+  if (const auto found = impl->zones.find(zone); found != impl->zones.end())
+    for (const auto &[body, count] : found->second)
+      if (count > 0)
+        inside.push_back(body);
+  std::sort(inside.begin(), inside.end());
+  return inside;
+}
+
+void PhysicsWorld::setCollision(const std::string &a, const std::string &b, bool collide) {
+  if (getCollision(a, b) == collide)
+    return;
+  impl->setPair(impl->groupNumber(a), impl->groupNumber(b), collide);
+  // vật đang ngủ trên một thứ vừa thành xuyên qua được thì phải rơi xuống
+  JPH::BodyIDVector all;
+  impl->system.GetBodies(all);
+  for (const JPH::BodyID &id : all)
+    if (impl->bodies().GetMotionType(id) == JPH::EMotionType::Dynamic)
+      impl->bodies().ActivateBody(id);
+}
+
+bool PhysicsWorld::getCollision(const std::string &a, const std::string &b) const {
+  const int x = impl->findGroup(a), y = impl->findGroup(b);
+  return x < 0 || y < 0 || impl->pairs.ShouldCollide(layerOf(x, MOVING), layerOf(y, MOVING));
+}
+
+void PhysicsWorld::setGroup(BodyId body, const std::string &group) {
+  const JPH::uint kind = impl->body(body).GetObjectLayer() % KINDS;
+  impl->bodies().SetObjectLayer(JPH::BodyID(body), layerOf(impl->groupNumber(group), kind));
+}
+
+std::string PhysicsWorld::getGroup(BodyId body) const {
+  return impl->groups[impl->body(body).GetObjectLayer() / KINDS];
+}
+
 void PhysicsWorld::remove(BodyId body) {
   std::erase_if(impl->joints, [&](const Impl::Joint &joint) {
     if (joint.a != body && joint.b != body)
@@ -237,6 +382,7 @@ void PhysicsWorld::remove(BodyId body) {
   });
   impl->models.erase(body);
   impl->outlines.erase(body);
+  impl->zones.erase(body);
   impl->bodies().RemoveBody(JPH::BodyID(body));
   impl->bodies().DestroyBody(JPH::BodyID(body));
 }
@@ -259,6 +405,11 @@ Quat PhysicsWorld::getOrientation(BodyId body) const {
 
 Vec3 PhysicsWorld::getVelocity(BodyId body) const {
   return fromJolt(impl->bodies().GetLinearVelocity(JPH::BodyID(body)));
+}
+
+Motion PhysicsWorld::getMotion(BodyId body) const {
+  const JPH::EMotionType type = impl->body(body).GetMotionType();
+  return type == JPH::EMotionType::Static ? Motion::FIXED : type == JPH::EMotionType::Dynamic ? Motion::FREE : Motion::GUIDED;
 }
 
 void PhysicsWorld::setVelocity(BodyId body, const Vec3 &velocity) {
@@ -295,11 +446,13 @@ void PhysicsWorld::addBallJoint(BodyId a, BodyId b, const Vec3 &point) {
 std::optional<PhysicsWorld::RayResult> PhysicsWorld::castRay(const Vec3 &origin,
                                                              const Vec3 &direction,
                                                              float maxDistance,
-                                                             BodyId ignore) const {
+                                                             BodyId ignore,
+                                                             const std::string &as) const {
   const JPH::RRayCast ray{toJolt(origin), toJolt(direction * maxDistance)};
   JPH::RayCastResult hit;
-  const JPH::IgnoreSingleBodyFilter filter{JPH::BodyID(ignore)};
-  if (!impl->system.GetNarrowPhaseQuery().CastRay(ray, hit, {}, {}, filter))
+  const RayFilter filter(ignore);
+  const JPH::DefaultObjectLayerFilter groups(impl->pairs, layerOf((std::max)(0, impl->findGroup(as)), MOVING));
+  if (!impl->system.GetNarrowPhaseQuery().CastRay(ray, hit, {}, groups, filter))
     return std::nullopt;
   const JPH::RVec3 point = ray.GetPointOnRay(hit.mFraction);
   const BodyId body = hit.mBodyID.GetIndexAndSequenceNumber();
@@ -311,19 +464,21 @@ std::optional<PhysicsWorld::RayResult> PhysicsWorld::castSphere(const Vec3 &orig
                                                                 const Vec3 &direction,
                                                                 float radius, float maxDistance,
                                                                 BodyId ignore,
-                                                                bool fixedOnly) const {
+                                                                bool fixedOnly,
+                                                                const std::string &as) const {
   JPH::SphereShape sphere(radius);
   sphere.SetEmbedded();
   const JPH::RShapeCast cast(&sphere, JPH::Vec3::sReplicate(1),
                              JPH::RMat44::sTranslation(toJolt(origin)),
                              toJolt(direction * maxDistance));
   JPH::ClosestHitCollisionCollector<JPH::CastShapeCollector> hit;
-  const JPH::IgnoreSingleBodyFilter notIgnored{JPH::BodyID(ignore)};
-  const JPH::SpecifiedObjectLayerFilter onlyStill(STILL);
-  const JPH::ObjectLayerFilter everything;
+  const RayFilter filter(ignore);
+  const JPH::DefaultObjectLayerFilter groups(impl->pairs, layerOf((std::max)(0, impl->findGroup(as)), MOVING));
+  const JPH::SpecifiedBroadPhaseLayerFilter onlyStill(JPH::BroadPhaseLayer(0));
+  const JPH::BroadPhaseLayerFilter everything;
   impl->system.GetNarrowPhaseQuery().CastShape(
-      cast, {}, JPH::RVec3::sZero(), hit, {},
-      fixedOnly ? static_cast<const JPH::ObjectLayerFilter &>(onlyStill) : everything, notIgnored);
+      cast, {}, JPH::RVec3::sZero(), hit,
+      fixedOnly ? static_cast<const JPH::BroadPhaseLayerFilter &>(onlyStill) : everything, groups, filter);
   if (!hit.HadHit())
     return std::nullopt;
   return RayResult{hit.mHit.mBodyID2.GetIndexAndSequenceNumber(),
@@ -337,7 +492,8 @@ const std::vector<PhysicsWorld::Contact> &PhysicsWorld::getContacts() const {
 }
 
 int PhysicsWorld::getAwakeCount() const {
-  return static_cast<int>(impl->system.GetNumActiveBodies(JPH::EBodyType::RigidBody));
+  // vùng cảm ứng lúc nào cũng thức, không tính
+  return static_cast<int>(impl->system.GetNumActiveBodies(JPH::EBodyType::RigidBody) - impl->zones.size());
 }
 
 std::vector<Line> PhysicsWorld::debugLines(const Vec3 &center, float radius) const {
@@ -347,7 +503,8 @@ std::vector<Line> PhysicsWorld::debugLines(const Vec3 &center, float radius) con
     const JPH::AABox bounds = body.GetWorldSpaceBounds();
     if (bounds.GetSqDistanceTo(toJolt(center)) > radius * radius)
       continue;
-    const Color color = body.IsStatic()      ? Color{150, 150, 150}
+    const Color color = body.IsSensor()      ? Color{200, 110, 255}
+                        : body.IsStatic()    ? Color{150, 150, 150}
                         : body.IsKinematic() ? Color{255, 220, 60}
                         : body.IsActive()    ? Color{90, 255, 110}
                                              : Color{90, 150, 255};
@@ -435,6 +592,7 @@ struct Character::Impl {
   PhysicsWorld::Impl &world;
   JPH::Ref<JPH::CharacterVirtual> character;
   float stepHeight;
+  JPH::ObjectLayer layer;
 };
 
 Character::Character(PhysicsWorld &world, const Vec3 &position, const Settings &settings) {
@@ -445,7 +603,8 @@ Character::Character(PhysicsWorld &world, const Vec3 &position, const Settings &
   JPH::Ref<JPH::CharacterVirtualSettings> options = new JPH::CharacterVirtualSettings();
   options->mShape = body;
   options->mInnerBodyShape = body; // để vật bay trúng người và tia bắn trúng người
-  options->mInnerBodyLayer = MOVING;
+  const JPH::ObjectLayer layer = layerOf(world.impl->groupNumber(settings.group), MOVING);
+  options->mInnerBodyLayer = layer;
   options->mMass = settings.mass;
   options->mMaxStrength = settings.strength;
   options->mMaxSlopeAngle = settings.maxSlope;
@@ -454,7 +613,7 @@ Character::Character(PhysicsWorld &world, const Vec3 &position, const Settings &
                                      new JPH::CharacterVirtual(options, toJolt(position),
                                                                JPH::Quat::sIdentity(),
                                                                &world.impl->system),
-                                     settings.stepHeight});
+                                     settings.stepHeight, layer});
   impl->world.outlines[getBody()] = {Shape::capsule(settings.radius, settings.height),
                                      settings.height / 2};
 }
@@ -479,8 +638,8 @@ void Character::move(const Vec3 &walk, float jump, float seconds) {
   update.mWalkStairsStepUp = JPH::Vec3(0, impl->stepHeight, 0);
   update.mStickToFloorStepDown = JPH::Vec3(0, -impl->stepHeight, 0);
   character.ExtendedUpdate(seconds, system.GetGravity(), update,
-                           system.GetDefaultBroadPhaseLayerFilter(MOVING),
-                           system.GetDefaultLayerFilter(MOVING), {}, {}, impl->world.memory);
+                           system.GetDefaultBroadPhaseLayerFilter(impl->layer),
+                           system.GetDefaultLayerFilter(impl->layer), {}, {}, impl->world.memory);
 }
 
 void Character::teleport(const Vec3 &position) {

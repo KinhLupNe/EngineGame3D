@@ -91,6 +91,9 @@ public:
 
   bool isPaused() const;
 
+  // Thay ruột của một tiếng đã nạp. Chỗ nào đang phát dở thì phát nốt bản cũ.
+  void replace(Sound &place, Sound &&next);
+
   // tắt mọi tiếng động, nhạc nền vẫn chạy
   void stopAll();
 

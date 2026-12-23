@@ -11,6 +11,7 @@
 #include "engine/scene/Model.h"
 #include <memory>
 #include <optional>
+#include <string>
 #include <vector>
 
 using BodyId = uint32_t;
@@ -51,6 +52,7 @@ struct BodySettings {
   float mass = 0;        // kg, 0 là tự tính theo thể tích, nặng cỡ gỗ
   float friction = 0.6f; // 0 trơn như băng, 1 rất nhám
   float bounce = 0;      // 0 không nảy, 1 nảy mãi
+  std::string group;     // tên nhóm va chạm, trống là nhóm chung. Xem PhysicsWorld::setCollision
 };
 
 class PhysicsWorld {
@@ -73,6 +75,39 @@ public:
   BodyId add(const Shape &shape, const Vec3 &position, const Quat &orientation = {},
              const BodySettings &settings = {});
 
+  // ---------------- nhóm va chạm ----------------
+
+  // Hai nhóm này có đụng nhau không. Chưa nói gì thì mọi nhóm đều đụng nhau, kể cả với chính nó:
+  //   world.setCollision("đạn", "người chơi", false);
+  // Tên trống là nhóm chung. Tối đa 32 nhóm.
+  void setCollision(const std::string &a, const std::string &b, bool collide);
+
+  bool getCollision(const std::string &a, const std::string &b) const;
+
+  // chuyển vật sang nhóm khác
+  void setGroup(BodyId body, const std::string &group);
+
+  std::string getGroup(BodyId body) const;
+
+  // ---------------- vùng cảm ứng ----------------
+
+  // Vùng vô hình, không chắn gì, chỉ báo có vật đi vào hay đi ra. Bắt được vật FREE, GUIDED và
+  // nhân vật, kể cả khi chúng nằm im; không bắt tường, sàn và vùng khác. Nhóm quyết định nó để ý
+  // tới ai. Dời, gỡ như vật thường. Lưới tam giác thì không làm vùng được.
+  BodyId addZone(const Shape &shape, const Vec3 &position, const Quat &orientation = {},
+                 const std::string &group = "");
+
+  struct ZoneEvent {
+    BodyId zone, body;
+    bool entered; // false là vừa đi ra. Vật bị gỡ khi đang ở trong thì cũng tính là đi ra.
+  };
+
+  // những lần ra vào trong bước vừa rồi
+  const std::vector<ZoneEvent> &getZoneEvents() const;
+
+  // những vật đang ở trong vùng này
+  std::vector<BodyId> getInside(BodyId zone) const;
+
   // gỡ luôn các khớp nối với nó
   void remove(BodyId body);
 
@@ -85,6 +120,8 @@ public:
   Quat getOrientation(BodyId body) const;
 
   Vec3 getVelocity(BodyId body) const;
+
+  Motion getMotion(BodyId body) const;
 
   void setVelocity(BodyId body, const Vec3 &velocity);
 
@@ -113,30 +150,32 @@ public:
     float distance;
   };
 
-  // direction phải dài 1, ignore là vật mà tia đi xuyên qua
+  // direction phải dài 1, ignore là vật mà tia đi xuyên qua. as: tia coi như thuộc nhóm này nên bỏ
+  // qua những nhóm không đụng nó. Tia luôn xuyên qua vùng cảm ứng.
   std::optional<RayResult> castRay(const Vec3 &origin, const Vec3 &direction, float maxDistance,
-                                   BodyId ignore = NO_BODY) const;
+                                   BodyId ignore = NO_BODY, const std::string &as = "") const;
 
   // Như castRay nhưng là một quả cầu bay đi, distance là quãng đường tâm cầu đi được.
   // fixedOnly: chỉ tính tường, sàn, bỏ qua đồ vật di chuyển được.
   std::optional<RayResult> castSphere(const Vec3 &origin, const Vec3 &direction, float radius,
                                       float maxDistance, BodyId ignore = NO_BODY,
-                                      bool fixedOnly = false) const;
+                                      bool fixedOnly = false, const std::string &as = "") const;
 
   struct Contact {
     BodyId a, b;
     Vec3 point;
     float speed; // hai vật lao vào nhau nhanh cỡ nào, dùng để chọn tiếng va to nhỏ
+    Vec3 normal; // vuông góc với mặt chạm, đi từ b sang a
   };
 
-  // những cú chạm mới xảy ra trong bước vừa rồi
+  // những cú chạm mới xảy ra trong bước vừa rồi, không kể vùng cảm ứng
   const std::vector<Contact> &getContacts() const;
 
   // số vật còn đang động đậy, vật nằm yên thì gần như không tốn gì
   int getAwakeCount() const;
 
   // Khung va chạm của mọi vật ở gần center, để nhìn xem có khớp với hình không. Xám là đứng yên,
-  // xanh lá là đang chuyển động, xanh dương là đã ngủ, vàng là do game lái, cam là khớp nối.
+  // xanh lá là đang chuyển động, xanh dương là đã ngủ, vàng là do game lái, tím là vùng cảm ứng, cam là khớp nối.
   //   if (engine.debug) engine.render.setDebugLines(physics->debugLines(camera.pos, 30));
   std::vector<Line> debugLines(const Vec3 &center, float radius) const;
 };
@@ -156,6 +195,7 @@ public:
     float maxSlope = 0.87f;  // dốc hơn góc này (radian) thì trượt xuống, mặc định 50 độ
     float stepHeight = 0.4f; // bậc cao tới đây thì tự bước lên
     float strength = 200;    // đẩy đồ vật mạnh cỡ nào, tính bằng newton
+    std::string group;       // nhóm va chạm, trống là nhóm chung
   };
 
   // position là điểm giữa hai bàn chân

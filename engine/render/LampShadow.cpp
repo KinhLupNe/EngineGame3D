@@ -100,6 +100,19 @@ const LampShadow::Side &LampShadow::sideOf(const Vec3 &d, int &index) const {
   return sides[index];
 }
 
+bool LampShadow::isLit(const Vec3 &world) const {
+  const Vec3 d = world - lamp->getPosition();
+  int index;
+  const Side &side = sideOf(d, index);
+  const float w = Vec3::multi(side.forward, d);
+  if (w <= NEAREST)
+    return sides.size() > 1;
+  const int x = static_cast<int>((Vec3::multi(side.right, d) / reach / w + 1) / 2 * size);
+  const int y = static_cast<int>((Vec3::multi(side.up, d) / reach / w + 1) / 2 * size);
+  const size_t cell = static_cast<size_t>(std::clamp(y, 0, size - 1)) * size + std::clamp(x, 0, size - 1);
+  return closeness[static_cast<size_t>(index) * size * size + cell] <= 1 / w;
+}
+
 float LampShadow::lightAt(const Vec3 &world, const Vec3 &normal) const {
   const Vec3 straight = world - lamp->getPosition();
   int index;

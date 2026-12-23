@@ -44,6 +44,9 @@ public:
   // phần ánh đèn tới được điểm này: 0 là trong bóng, 1 là được chiếu trọn
   float lightAt(const Vec3 &world, const Vec3 &normal) const;
 
+  // như lightAt nhưng thô và nhanh, cho những điểm lơ lửng trong không khí
+  bool isLit(const Vec3 &world) const;
+
   // các mảnh đang được đèn chiếu
   void collectPatches(std::vector<LitPatch> &out) const;
 };

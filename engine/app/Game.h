@@ -5,6 +5,7 @@
  */
 #ifndef GAME_H
 #define GAME_H
+#include "engine/app/Actions.h"
 #include "engine/app/Assets.h"
 #include "engine/app/Settings.h"
 #include "engine/app/Stats.h"
@@ -37,8 +38,9 @@ struct Engine {
   Audio audio;
   Assets assets;
   Settings settings;
-  // Phím riêng của game, hiện trong bảng Phím tắt của cửa sổ F12. Đặt trong start:
-  //   engine.shortcuts = {{"F", "chém"}, {"Space", "nhảy"}};
+  Actions actions{input}; // hành động nối với phím, người chơi đổi được. Khai trong start.
+  // Những gì không đổi phím được mà vẫn nên cho người chơi biết, hiện trong bảng Phím tắt:
+  //   engine.shortcuts = {{"Lăn chuột", "lùi xa, lại gần"}};
   std::vector<Shortcut> shortcuts;
   Stats stats;   // thông số của game, hiện trong cửa sổ Log (F3)
   Timers timers; // hẹn giờ, tính theo thời gian trong game

@@ -44,7 +44,7 @@ std::optional<Picked> pickModel(const Scene &scene, const Vec3 &from, const Vec3
       const float c = Vec3::multi(direction, q) / facing;
       const float distance = Vec3::multi(ac, q) / facing;
       if (b >= 0 && c >= 0 && b + c <= 1 && distance > 1e-3f && (!best || distance < best->distance))
-        best = Picked{model, distance};
+        best = Picked{model, distance, from + direction * distance, (ab * ac).normalize()};
     }
   }
   return best;
