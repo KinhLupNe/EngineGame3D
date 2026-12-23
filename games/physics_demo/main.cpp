@@ -1,10 +1,12 @@
 /**
  * Cảnh thử vật lý, không có khối nào của modules/voxel.
  * Chuột trái bắn bóng, chuột phải bắn thùng, R dựng lại từ đầu.
+ * V đổi góc nhìn thứ nhất và thứ ba, lăn chuột để lùi xa hay lại gần, giữ C để phóng to.
  */
 #include "engine/app/Game.h"
 #include "engine/physics/Physics.h"
 #include "engine/render/DayCycle.h"
+#include "engine/scene/CameraRig.h"
 #include <algorithm>
 #include <deque>
 
@@ -43,6 +45,14 @@ private:
 
   Scene *scene = nullptr;
   Camera camera;
+  CameraRig rig;
+  float viewDistance = 4.5f; // khoảng cách khi nhìn từ sau
+  bool behind = true;        // đang nhìn góc thứ ba
+
+  // thân nhân vật: trụ, hai đầu tròn, kính che mắt để biết đang quay mặt đi đâu
+  Model avatar[4];
+  float facing = 0;
+
   std::shared_ptr<Mesh> boxMesh, plainBox, ballMesh, cylinderMesh;
   std::shared_ptr<const std::vector<Texture>> tiles, crate;
 
@@ -152,20 +162,34 @@ private:
     Thing &door = addBox(Vec3(1.9f, 2.4f, 0.1f), {255, 226, 190}, Vec3(-8, 1.25f, 8), {}, wood);
     physics->addHinge(NO_BODY, door.body, Vec3(-9, 1.25f, 8), Vec3(0, 1, 0));
 
+    // góc tường để thử camera né
+    addSolid(Vec3(0.4f, 4, 9), {224, 200, 180}, Vec3(5.2f, 2, 16.5f));
+    addSolid(Vec3(9, 4, 0.4f), {224, 200, 180}, Vec3(0.5f, 2, 20.8f));
+
     // dốc và bậc thang cho người đi
     addSolid(Vec3(3, 0.4f, 7), {214, 226, 200}, Vec3(14, 1.1f, 8), Quat::around(Vec3(1, 0, 0), 0.42f));
     for (int i = 0; i < 8; i++)
       addSolid(Vec3(3, 0.3f * (i + 1), 0.6f), {232, 214, 200}, Vec3(17.5f, 0.15f * (i + 1), 11 - i * 0.6f));
 
     player = std::make_unique<Character>(*physics, Vec3(0, 0.1f, 14));
-    camera.yaw = camera.pitch = 0;
+    rig.yaw = 0;
+    rig.pitch = -0.12f;
+    rig.cut();
+    facing = 0;
     walk = Vec3();
     sceneThings = things.size();
   }
 
+  // Bắn từ ngực nhân vật tới đúng chỗ giữa màn hình đang chỉ vào, góc nhìn nào cũng trúng
   void shoot(bool ball) {
-    const Vec3 forward = camera.getForward();
-    const Vec3 from = camera.pos + forward * 0.9f;
+    const Vec3 aim = camera.getForward();
+    const auto hit = physics->castRay(camera.pos + aim * rig.getShownDistance(), aim, 80,
+                                      player->getBody());
+    const Vec3 point = hit ? hit->point : camera.pos + aim * 80;
+    const Vec3 chest = player->getPosition() + Vec3(0, 1.4f, 0);
+    const Vec3 forward = (point - chest).normalize();
+    const Vec3 from = chest + forward * 0.9f;
+    facing = std::atan2(-forward.x, -forward.z);
     BodySettings heavy;
     heavy.mass = ball ? 12.0f : 25.0f;
     heavy.bounce = 0.3f;
@@ -213,9 +237,62 @@ public:
 
     setTimeOfDay(engine.render, 9.3f);
     engine.render.setFog(35, 90);
-    camera = Camera(Vec3(), 0, 0, 0.1f, 100, engine.getAspect(), 3.14159f / 3);
+    camera.aspect = engine.getAspect();
     scene->set_camera(&camera);
+    avatar[0].mesh = cylinderMesh;
+    avatar[0].scale = Vec3(0.6f, 1.2f, 0.6f);
+    avatar[1].mesh = avatar[2].mesh = std::make_shared<Mesh>(Mesh::createSphere(1, 20));
+    avatar[1].scale = avatar[2].scale = Vec3(0.3f, 0.3f, 0.3f);
+    avatar[3].mesh = plainBox;
+    avatar[3].scale = Vec3(0.42f, 0.14f, 0.2f);
+    for (Model &part : avatar) {
+      part.color = {236, 150, 60};
+      scene->addModel(&part);
+    }
+    avatar[3].color = {40, 44, 60};
+    avatar[3].gloss = 0.8f;
     build();
+  }
+
+  void moveAvatar(float seconds) {
+    // quay mặt về hướng đang đi, theo chiều ngắn hơn
+    if (walk.x * walk.x + walk.z * walk.z > 1) {
+      const float turn = std::remainder(std::atan2(-walk.x, -walk.z) - facing, 6.2831853f);
+      facing += turn * (std::min)(1.0f, seconds * 12);
+    }
+    const Vec3 feet = player->getPosition();
+    const Quat heading = Quat::around(Vec3(0, 1, 0), facing);
+    const Vec3 offsets[4] = {{0, 0.9f, 0}, {0, 0.3f, 0}, {0, 1.5f, 0}, {0, 1.55f, -0.2f}};
+    for (int i = 0; i < 4; i++) {
+      avatar[i].position = feet + heading.rotate(offsets[i]);
+      avatar[i].orientation = heading;
+      avatar[i].visible = rig.getShownDistance() > 0.9f; // gần quá thì chỉ thấy lưng
+    }
+  }
+
+  void moveCamera(const Input &input, float seconds) {
+    if (input.wasPressed(Key::V))
+      behind = !behind;
+    if (input.getWheel() != 0 && behind)
+      viewDistance = std::clamp(viewDistance - input.getWheel() * 0.7f, 1.5f, 12.0f);
+    rig.distance = behind ? viewDistance : 0;
+    rig.shoulder = Vec3(0.55f, 0.25f, 0);
+    rig.zoom = input.isDown(Key::C) ? 3.0f : 1.0f;
+
+    // va đập mạnh ở gần thì rung, càng xa càng nhẹ
+    for (const PhysicsWorld::Contact &contact : physics->getContacts()) {
+      const Vec3 d = contact.point - camera.pos;
+      const float near = 1 - std::sqrt(Vec3::multi(d, d)) / 16;
+      if (contact.speed > 5 && near > 0)
+        rig.shake((std::min)(0.45f, contact.speed / 40) * near);
+    }
+
+    const BodyId self = player->getBody();
+    rig.update(camera, player->getPosition() + Vec3(0, 1.62f, 0), seconds,
+               [&](const Vec3 &from, const Vec3 &direction, float distance) {
+                 const auto wall = physics->castSphere(from, direction, 0.2f, distance, self, true);
+                 return wall ? wall->distance : distance;
+               });
   }
 
   void update(Engine &engine) override {
@@ -225,25 +302,25 @@ public:
     const auto axis = [&](Key positive, Key negative) {
       return static_cast<float>(input.isDown(positive) - input.isDown(negative));
     };
-    camera.yaw -= axis(Key::Right, Key::Left) * 0.03f + input.getMouseX() * 0.003f;
-    camera.pitch += axis(Key::Up, Key::Down) * 0.03f - input.getMouseY() * 0.003f;
-    camera.pitch = std::clamp(camera.pitch, -1.5f, 1.5f);
+    rig.turn(-axis(Key::Right, Key::Left) * 0.03f - input.getMouseX() * 0.003f,
+             axis(Key::Up, Key::Down) * 0.03f - input.getMouseY() * 0.003f);
 
-    const Vec3 forward(-std::sin(camera.yaw), 0, -std::cos(camera.yaw));
-    const Vec3 right(std::cos(camera.yaw), 0, -std::sin(camera.yaw));
+    const Vec3 forward(-std::sin(rig.yaw), 0, -std::cos(rig.yaw));
+    const Vec3 right(std::cos(rig.yaw), 0, -std::sin(rig.yaw));
     const Vec3 wanted = (forward * axis(Key::W, Key::S) + right * axis(Key::D, Key::A)).normalize() *
                         (input.isDown(Key::Ctrl) ? 7.5f : 4.5f);
     walk = walk + (wanted - walk) * (player->isOnGround() ? 0.25f : 0.05f);
     player->move(walk, input.isDown(Key::Space) ? 5.0f : 0, engine.step);
     if (player->getPosition().y < -20)
       player->teleport(Vec3(0, 0.1f, 14));
-    camera.pos = player->getPosition() + Vec3(0, 1.62f, 0);
 
     if (input.wasPressed(Key::MouseLeft) || input.wasPressed(Key::Q))
       shoot(true);
     if (input.wasPressed(Key::MouseRight) || input.wasPressed(Key::E))
       shoot(false);
     physics->step(engine.step);
+    moveAvatar(engine.step);
+    moveCamera(input, engine.step);
   }
 };
 

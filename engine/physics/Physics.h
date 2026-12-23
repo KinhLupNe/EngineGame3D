@@ -115,6 +115,12 @@ public:
   std::optional<RayResult> castRay(const Vec3 &origin, const Vec3 &direction, float maxDistance,
                                    BodyId ignore = NO_BODY) const;
 
+  // Như castRay nhưng là một quả cầu bay đi, distance là quãng đường tâm cầu đi được.
+  // fixedOnly: chỉ tính tường, sàn, bỏ qua đồ vật di chuyển được.
+  std::optional<RayResult> castSphere(const Vec3 &origin, const Vec3 &direction, float radius,
+                                      float maxDistance, BodyId ignore = NO_BODY,
+                                      bool fixedOnly = false) const;
+
   struct Contact {
     BodyId a, b;
     Vec3 point;

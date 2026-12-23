@@ -96,7 +96,7 @@ https://github.com/user-attachments/assets/3aa335b5-0aa1-4bc7-b1d4-7adcd95303ec
 engine/       Phần dùng chung cho mọi thể loại game, không gọi tới modules/ hay games/
   math/       Toán vector và ma trận
   render/     Pipeline, cắt xén, tô tam giác, ánh sáng, texture, trời, khung hình
-  scene/      Camera, mesh, model, cảnh
+  scene/      Camera (góc nhìn thứ nhất và thứ ba, né tường, phóng to, rung), mesh, model, cảnh
   physics/    Vật lý: rơi, nảy, lăn, chồng, khớp nối, nhân vật đi trên dốc, bắn tia
   app/        Vòng lặp chung: cửa sổ, terminal, phím chuột, nhịp thời gian
   platform/   Cửa sổ, terminal, phím và chuột, nhịp thời gian, đọc ảnh, tìm file assets
@@ -148,7 +148,7 @@ Game tự mở một terminal riêng chữ nhỏ để đủ chỗ cho cả 320 
 
 Có rất nhiều game mà tôi sẽ phát triển dựa vào engine này, bạn vào thư mục game, chỉ cần gọi ra là trải nghiệm game đó
 
-Cảnh vật lý: chạy `out\build\x64-release\games\physics_demo\physics_demo.exe`. Chuột trái bắn bóng, chuột phải bắn thùng, `R` dựng lại.
+Cảnh vật lý: chạy `out\build\x64-release\games\physics_demo\physics_demo.exe`. Chuột trái bắn bóng, chuột phải bắn thùng, `V` đổi góc nhìn thứ nhất và thứ ba, lăn chuột để lùi xa hay lại gần, giữ `C` để phóng to, `R` dựng lại.
 
 ### Làm game mới
 

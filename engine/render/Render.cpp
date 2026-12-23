@@ -32,8 +32,8 @@ Render::View Render::makeView() const {
   View view;
   view.position = camera.pos;
   view.forward = camera.getForward();
-  view.right = (view.forward * Vec3(0, 1, 0)).normalize();
-  view.up = view.right * view.forward;
+  view.right = camera.getRight();
+  view.up = camera.getUp();
   view.halfHeight = std::tan(camera.fovY * 0.5f);
   view.halfWidth = view.halfHeight * camera.aspect;
   view.zNear = camera.zNear;
@@ -139,7 +139,7 @@ void Render::drawSurfaces(const View &view) {
   const Mat4 viewProjection = scene.get_camera()->getProjectionMatrix() *
                               scene.get_camera()->getViewMatrix();
   for (const Model *model : scene.get_models())
-    if (model->mesh) // model chưa có lưới thì không có gì để vẽ
+    if (model->mesh && model->visible) // model chưa có lưới thì không có gì để vẽ
       drawModel(*model, viewProjection, view);
 }
 

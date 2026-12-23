@@ -8,6 +8,7 @@
 #include "engine/render/DayCycle.h"
 #include "engine/render/Rasterization.h"
 #include "engine/render/Render.h"
+#include "engine/scene/CameraRig.h"
 #include "modules/voxel/Raycast.h"
 #include "modules/voxel/WorldMesh.h"
 #include <algorithm>
@@ -787,6 +788,115 @@ static void testCharacter() {
             !world.castRay(eye - Vec3(5, 0, 0), Vec3(1, 0, 0), 5, person.getBody()));
 }
 
+static void testCamera() {
+  // khung hình (ma trận) và phần lần ngược tia (ba trục) phải nói cùng một thứ, kể cả khi nghiêng
+  bool agree = true;
+  for (int i = 0; i < 50; i++) {
+    Camera c(Vec3(1, 2, 3), i * 0.37f, (i % 9 - 4) * 0.3f);
+    c.roll = (i % 5 - 2) * 0.4f;
+    const Mat4 view = c.getViewMatrix();
+    const Vec3 rows[3] = {c.getRight(), c.getUp(), c.getForward() * -1};
+    for (int k = 0; k < 3; k++)
+      agree = agree && near(view.m[k][0], rows[k].x, 0.0001f) &&
+              near(view.m[k][1], rows[k].y, 0.0001f) && near(view.m[k][2], rows[k].z, 0.0001f);
+  }
+  check("camera: nghiêng đầu mà các trục vẫn khớp nhau", agree);
+
+  // cùng một giây, chia 30 bước hay 120 bước phải ra cùng một chỗ
+  const auto chase = [](int steps) {
+    CameraRig rig;
+    Camera c;
+    rig.distance = 5;
+    rig.followTime = 0.3f;
+    rig.update(c, Vec3(0, 0, 0), 0);
+    for (int i = 0; i < steps / 4; i++)
+      rig.update(c, Vec3(10, 0, 0), 1.0f / steps);
+    return c.pos;
+  };
+  const Vec3 slow = chase(32), fast = chase(128);
+  check("camera: máy nhanh hay chậm thì bám theo vẫn như nhau", near(slow.x, fast.x, 0.01f));
+  check("camera: bám theo có độ trễ", slow.x > 2 && slow.x < 9);
+
+  CameraRig rig;
+  Camera c;
+  rig.distance = 6;
+  rig.yaw = 0.8f;
+  rig.pitch = -0.3f;
+  rig.update(c, Vec3(3, 1, 2), 0.016f);
+  const Vec3 toTarget = Vec3(3, 1, 2) - c.pos;
+  check("camera: góc thứ ba đứng đúng khoảng cách, mục tiêu ở giữa hình",
+        near(lengthOf(toTarget), 6, 0.01f) &&
+            near(Vec3::multi(toTarget.normalize(), c.getForward()), 1, 0.0001f));
+  rig.lookAt(c.pos, Vec3(-4, 5, 9));
+  c.yaw = rig.yaw, c.pitch = rig.pitch;
+  check("camera: lookAt nhìn đúng điểm",
+        near(Vec3::multi((Vec3(-4, 5, 9) - c.pos).normalize(), c.getForward()), 1, 0.0001f));
+
+  // phóng to gấp đôi: vật trên màn hình to đúng gấp đôi
+  rig.zoom = 2;
+  const float before = std::tan(c.fovY / 2);
+  for (int i = 0; i < 120; i++)
+    rig.update(c, Vec3(), 1.0f / 60);
+  check("camera: phóng to đúng tỉ lệ", near(before / std::tan(c.fovY / 2), 2, 0.01f));
+
+  CameraRig fresh;
+  fresh.turn(0.5f, 0.2f);
+  check("camera: xoay được ngay cả trước lần cập nhật đầu tiên",
+        near(fresh.yaw, 0.5f, 0.0001f) && near(fresh.pitch, 0.2f, 0.0001f));
+
+  rig.turn(0, 99);
+  check("camera: ngước lên không bị lộn ngược", rig.pitch <= rig.maxPitch);
+
+  rig = CameraRig();
+  rig.shake(0.9f);
+  float most = 0, last = 1;
+  for (int i = 0; i < 60; i++) {
+    rig.update(c, Vec3(), 1.0f / 60);
+    last = std::abs(c.yaw) + std::abs(c.pitch) + std::abs(c.roll);
+    most = (std::max)(most, last);
+  }
+  check("camera: rung rồi tắt hẳn", most > 0.02f && most < 0.25f && last == 0);
+}
+
+static void testCameraWalls() {
+  // nhân vật đứng trong phòng kín 4 x 4, camera muốn lùi 8: xoay hướng nào cũng phải ở trong phòng
+  PhysicsWorld world;
+  BodySettings fixed;
+  fixed.motion = Motion::FIXED;
+  world.add(Shape::box(Vec3(6, 1, 6)), Vec3(0, -0.5f, 0), {}, fixed);
+  world.add(Shape::box(Vec3(6, 1, 6)), Vec3(0, 3.5f, 0), {}, fixed);
+  for (float side : {-2.5f, 2.5f}) {
+    world.add(Shape::box(Vec3(1, 5, 6)), Vec3(side, 1.5f, 0), {}, fixed);
+    world.add(Shape::box(Vec3(6, 5, 1)), Vec3(0, 1.5f, side), {}, fixed);
+  }
+  const BodyId ball = world.add(Shape::sphere(0.3f), Vec3(0, 1.6f, 1.2f));
+  const auto wall = world.castSphere(Vec3(0, 1.6f, 0), Vec3(0, 0, 1), 0.2f, 8, NO_BODY, true);
+  const auto anything = world.castSphere(Vec3(0, 1.6f, 0), Vec3(0, 0, 1), 0.2f, 8);
+  check("vật lý: cầu bay trúng tường đúng chỗ, bỏ qua được đồ vật",
+        wall && near(wall->distance, 1.8f, 0.01f) && anything && anything->body == ball &&
+            near(anything->distance, 0.7f, 0.01f));
+
+  CameraRig rig;
+  Camera c;
+  rig.distance = 8;
+  rig.shoulder = Vec3(0.6f, 0.3f, 0);
+  const FreePath freePath = [&](const Vec3 &from, const Vec3 &direction, float distance) {
+    const auto hit = world.castSphere(from, direction, 0.2f, distance, NO_BODY, true);
+    return hit ? hit->distance : distance;
+  };
+  bool inside = true;
+  for (int i = 0; i < 600; i++) {
+    rig.yaw = i * 0.05f;
+    rig.pitch = std::sin(i * 0.031f) * 1.3f;
+    const Vec3 feet(1.6f * std::sin(i * 0.02f), 0, 1.6f * std::cos(i * 0.017f));
+    rig.update(c, feet + Vec3(0, 1.6f, 0), 1.0f / 60, freePath);
+    // 0.15 là khoảng cách từ mắt tới góc của mặt cắt gần, gần tường hơn là nhìn xuyên
+    inside = inside && std::abs(c.pos.x) < 1.85f && std::abs(c.pos.z) < 1.85f &&
+             c.pos.y > 0.15f && c.pos.y < 2.85f;
+  }
+  check("camera: không bao giờ chui vào tường", inside);
+}
+
 static void testBigFloor() {
   // đứng giữa một tấm sàn lớn, nhìn chếch xuống: quay hướng nào cũng phải thấy sàn
   Model floor(Vec3(0, 0, 0), std::make_shared<Mesh>(Mesh::createBox(Vec3(60, 1, 60))));
@@ -894,6 +1004,8 @@ int main() {
   testBody();
   testPhysics();
   testCharacter();
+  testCamera();
+  testCameraWalls();
   testLines();
   std::printf(failures ? "\n%d bài hỏng\n" : "\nTất cả đều đạt\n", failures);
   return failures != 0;

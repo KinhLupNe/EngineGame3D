@@ -16,6 +16,7 @@
 #include <Jolt/Physics/Collision/BroadPhase/BroadPhaseLayerInterfaceTable.h>
 #include <Jolt/Physics/Collision/BroadPhase/ObjectVsBroadPhaseLayerFilterTable.h>
 #include <Jolt/Physics/Collision/CastResult.h>
+#include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
 #include <Jolt/Physics/Collision/ObjectLayerPairFilterTable.h>
 #include <Jolt/Physics/Collision/RayCast.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
@@ -24,6 +25,7 @@
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
 #include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
+#include <Jolt/Physics/Collision/ShapeCast.h>
 #include <Jolt/Physics/Constraints/HingeConstraint.h>
 #include <Jolt/Physics/Constraints/PointConstraint.h>
 #include <Jolt/Physics/PhysicsSystem.h>
@@ -277,6 +279,31 @@ std::optional<PhysicsWorld::RayResult> PhysicsWorld::castRay(const Vec3 &origin,
   const BodyId body = hit.mBodyID.GetIndexAndSequenceNumber();
   const JPH::Vec3 normal = impl->body(body).GetWorldSpaceSurfaceNormal(hit.mSubShapeID2, point);
   return RayResult{body, fromJolt(JPH::Vec3(point)), fromJolt(normal), hit.mFraction * maxDistance};
+}
+
+std::optional<PhysicsWorld::RayResult> PhysicsWorld::castSphere(const Vec3 &origin,
+                                                                const Vec3 &direction,
+                                                                float radius, float maxDistance,
+                                                                BodyId ignore,
+                                                                bool fixedOnly) const {
+  JPH::SphereShape sphere(radius);
+  sphere.SetEmbedded();
+  const JPH::RShapeCast cast(&sphere, JPH::Vec3::sReplicate(1),
+                             JPH::RMat44::sTranslation(toJolt(origin)),
+                             toJolt(direction * maxDistance));
+  JPH::ClosestHitCollisionCollector<JPH::CastShapeCollector> hit;
+  const JPH::IgnoreSingleBodyFilter notIgnored{JPH::BodyID(ignore)};
+  const JPH::SpecifiedObjectLayerFilter onlyStill(STILL);
+  const JPH::ObjectLayerFilter everything;
+  impl->system.GetNarrowPhaseQuery().CastShape(
+      cast, {}, JPH::RVec3::sZero(), hit, {},
+      fixedOnly ? static_cast<const JPH::ObjectLayerFilter &>(onlyStill) : everything, notIgnored);
+  if (!hit.HadHit())
+    return std::nullopt;
+  return RayResult{hit.mHit.mBodyID2.GetIndexAndSequenceNumber(),
+                   fromJolt(hit.mHit.mContactPointOn2),
+                   fromJolt(-hit.mHit.mPenetrationAxis.NormalizedOr(toJolt(direction))),
+                   hit.mHit.mFraction * maxDistance};
 }
 
 const std::vector<PhysicsWorld::Contact> &PhysicsWorld::getContacts() const {

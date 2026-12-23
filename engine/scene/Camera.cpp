@@ -5,19 +5,25 @@ Camera::Camera(Vec3 pos, float yaw, float pitch, float zNear, float zFar,
     : pos(pos), yaw(yaw), pitch(pitch), zNear(zNear), zFar(zFar),
       aspect(aspect), fovY(fovY) {}
 
+// phải và lên khi chưa nghiêng đầu
+static Vec3 levelRight(const Vec3 &forward) { return (forward * Vec3(0, 1, 0)).normalize(); }
+
+Vec3 Camera::getRight() const {
+  const Vec3 forward = getForward(), right = levelRight(forward);
+  if (roll == 0)
+    return right;
+  return right * std::cos(roll) - right * forward * std::sin(roll);
+}
+
+Vec3 Camera::getUp() const {
+  const Vec3 forward = getForward(), right = levelRight(forward);
+  if (roll == 0)
+    return right * forward;
+  return right * forward * std::cos(roll) + right * std::sin(roll);
+}
+
 Mat4 Camera::getViewMatrix() const {
-  // 1) Tính forward sao cho yaw=0 → forward=(0,0,-1)
-  Vec3 forward{std::cos(pitch) * std::sin(-yaw), std::sin(pitch),
-               -std::cos(pitch) * std::cos(-yaw)};
-  forward = forward.normalize();
-
-  // 2) Tính right, up vector
-  Vec3 worldUp{0.0f, 1.0f, 0.0f};
-  Vec3 left = (forward * worldUp).normalize();
-  Vec3 up = (left * forward).normalize();
-
-  // 3) Build view matrix
-  return Mat4::lookAt(pos, pos + forward, up);
+  return Mat4::lookAt(pos, pos + getForward(), getUp().normalize());
 }
 
 Mat4 Camera::getProjectionMatrix() const {
