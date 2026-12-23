@@ -1,22 +1,31 @@
 #include "engine/scene/Scene.h"
-#include <algorithm>
 
-void Scene::addModel(Model *m) {
-    if (m != nullptr)
-        models.push_back(m);
+void Scene::addModel(const Model *model) {
+  if (model)
+    models->add(model);
 }
 
-void Scene::removeModel(Model *m) {
-    auto it = std::find(models.begin(), models.end(), m);
-    if (it != models.end())
-        models.erase(it);
+void Scene::removeModel(const Model *model) {
+  if (model)
+    models->remove(model);
 }
-
-void Scene::clearModels() { models.clear(); }
 
 void Scene::addLight(const PointLight *light) {
-    if (light != nullptr)
-        lights.push_back(light);
+  if (light)
+    lights->add(light);
 }
 
-void Scene::removeLight(const PointLight *light) { std::erase(lights, light); }
+void Scene::removeLight(const PointLight *light) {
+  if (light)
+    lights->remove(light);
+}
+
+void Scene::addParticles(const Particles *cloud) {
+  if (cloud)
+    particles->add(cloud);
+}
+
+void Scene::removeParticles(const Particles *cloud) {
+  if (cloud)
+    particles->remove(cloud);
+}

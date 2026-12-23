@@ -31,8 +31,14 @@ public:
   // bắt đầu một khung mới cho đèn này
   void begin(const PointLight &lamp, bool keepTriangles);
 
-  // Thêm một tam giác chắn sáng, tọa độ thế giới. texture khác nullptr thì sáng lọt qua lỗ thủng.
-  void addTriangle(const Vec3 &a, const Vec3 &b, const Vec3 &c, uint32_t triangle,
+  int getSideCount() const { return static_cast<int>(sides.size()); }
+
+  // mặt này có thể nhìn thấy vật nằm trong quả cầu không
+  bool sees(int side, const Vec3 &center, float radius) const;
+
+  // Thêm một tam giác chắn sáng vào một mặt, tọa độ thế giới. texture khác nullptr thì sáng lọt
+  // qua lỗ thủng. Các mặt khác nhau thì nhiều luồng làm cùng lúc được.
+  void addTriangle(int side, const Vec3 &a, const Vec3 &b, const Vec3 &c, uint32_t triangle,
                    const Texture *texture, const Vec2 *uv);
 
   // phần ánh đèn tới được điểm này: 0 là trong bóng, 1 là được chiếu trọn

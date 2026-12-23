@@ -1,16 +1,18 @@
 /**
  * Cảnh thử vật lý, không có khối nào của modules/voxel.
  * Chuột trái bắn bóng, chuột phải bắn thùng, R dựng lại từ đầu.
- * L bật tắt đèn pin, N đổi ngày đêm.
+ * L bật tắt đèn pin, N đổi ngày đêm, giữ G để quay chậm, P tạm dừng.
+ * K lưu chỗ đang đứng, J quay lại chỗ đã lưu, H ẩn hiện bảng phím, F3 xem khung va chạm.
  * F chém kiếm, đồ vật trước mặt văng đi.
  * V đổi góc nhìn thứ nhất và thứ ba, lăn chuột để lùi xa hay lại gần, giữ C để phóng to.
  */
 #include "engine/anim/AnimatedModel.h"
 #include "engine/app/Game.h"
+#include "engine/data/Data.h"
 #include "engine/physics/Physics.h"
-#include "engine/platform/AssetPath.h"
 #include "engine/render/DayCycle.h"
 #include "engine/scene/CameraRig.h"
+#include "engine/scene/Particles.h"
 #include <algorithm>
 #include <deque>
 
@@ -40,6 +42,38 @@ static Color grey(float v) {
   return {c, c, c};
 }
 
+// Tiếng va đập tự tạo: tiếng ồn tắt dần, cộng vài âm ngân. Đỡ phải kèm file tiếng.
+static std::shared_ptr<const Sound> makeSound(float seconds, float softness,
+                                              std::initializer_list<float> notes, float ring) {
+  auto sound = std::make_shared<Sound>();
+  const int count = static_cast<int>(seconds * sound->rate);
+  float noise = 0;
+  for (int i = 0; i < count; i++) {
+    const float t = static_cast<float>(i) / sound->rate, left = 1 - t / seconds;
+    noise += (random01() * 2 - 1 - noise) * softness; // softness nhỏ thì tiếng trầm đục
+    float sample = noise * std::exp(-t * 40);
+    for (float note : notes)
+      sample += std::sin(t * 6.2831853f * note) * std::exp(-t * ring) * 0.3f;
+    sound->samples.push_back(std::clamp(sample * left * (std::min)(1.0f, t * 800), -1.0f, 1.0f));
+  }
+  return sound;
+}
+
+// tiếng lửa tí tách, đầu cuối khớp nhau nên lặp không bị khựng
+static std::shared_ptr<const Sound> makeCrackle() {
+  auto sound = std::make_shared<Sound>();
+  sound->samples.resize(static_cast<size_t>(sound->rate) * 3);
+  const size_t count = sound->samples.size();
+  for (int pop = 0; pop < 70; pop++) {
+    const size_t start = static_cast<size_t>(random01() * (count - 1));
+    const float level = 0.1f + random01() * random01() * 0.6f, fall = 300 + random01() * 900;
+    for (int i = 0; i < 1500; i++)
+      sound->samples[(start + i) % count] +=
+          (random01() * 2 - 1) * level * std::exp(-i * fall / sound->rate);
+  }
+  return sound;
+}
+
 class PhysicsDemo : public Game {
 private:
   struct Thing {
@@ -48,6 +82,7 @@ private:
     bool loose = false; // chém trúng thì văng
   };
 
+  Engine *engine = nullptr;
   Scene *scene = nullptr;
   Camera camera;
   CameraRig rig;
@@ -62,6 +97,17 @@ private:
   SpotLight torch{Vec3(), Vec3(0, 0, -1), 0.42f, 22, Vec3(1, 0.96f, 0.86f), 1.6f, 0.35f};
   bool torchOn = false;
   bool night = false;
+  bool help = true;
+  bool restarted = false; // mở lại bằng phím R
+
+  std::shared_ptr<const Font> small, big;
+  std::string message; // dòng báo ngắn ở giữa màn hình
+  TimerId messageTimer = 0;
+  std::shared_ptr<const Sound> knock, clank, thud, whoosh, crackle;
+  Particles fire{Particles::fire()}, smoke{Particles::smoke()}, sparks{Particles::sparks()},
+      dust{Particles::dust()};
+  PointLight fireLight{Vec3(), 9, Vec3(1, 0.55f, 0.2f), 1.3f};
+  std::deque<Model> logs;
   std::deque<PointLight> lamps;
   std::deque<Model> lampModels;
 
@@ -137,10 +183,6 @@ private:
   }
 
   void build() {
-    for (Thing &thing : things)
-      scene->removeModel(&thing.model);
-    player.reset();
-    things.clear();
     physics = std::make_unique<PhysicsWorld>();
 
     addSolid(Vec3(44, 1, 44), {226, 226, 220}, Vec3(0, -0.5f, 0));
@@ -218,6 +260,53 @@ private:
     sceneThings = things.size();
   }
 
+  void say(const std::string &text) {
+    message = text;
+    engine->timers.cancel(messageTimer);
+    messageTimer = engine->timers.after(1.8f, [this] { message.clear(); });
+  }
+
+  void addCampfire(const Vec3 &ground) {
+    for (int i = 0; i < 5; i++) {
+      Model &log = logs.emplace_back(Vec3(), cylinderMesh);
+      const Quat around = Quat::around(Vec3(0, 1, 0), i * 1.2566f);
+      log.orientation = around * Quat::around(Vec3(0, 0, 1), 1.1f);
+      log.position = ground + around.rotate(Vec3(0.18f, 0.14f, 0));
+      log.scale = Vec3(0.13f, 0.6f, 0.13f);
+      log.color = {96, 62, 38};
+      scene->addModel(&log);
+    }
+    fire.position = ground + Vec3(0, 0.22f, 0);
+    smoke.position = ground + Vec3(0, 0.95f, 0);
+    fireLight.setPosition(ground + Vec3(0, 0.6f, 0));
+    PlaySettings loop;
+    loop.loop = true;
+    loop.volume = 0.7f;
+    loop.silentBeyond = 14;
+    engine->audio.playAt(crackle, fire.position, loop);
+  }
+
+  // tiếng va, bụi và tia lửa từ những cú chạm vừa rồi
+  void updateEffects() {
+    int heard = 0;
+    for (const PhysicsWorld::Contact &contact : physics->getContacts()) {
+      if (contact.speed < 1.2f || heard >= 5)
+        continue; // cả chồng thùng đổ một lúc thì vài tiếng là đủ
+      heard++;
+      PlaySettings settings;
+      settings.volume = std::clamp(contact.speed / 14, 0.05f, 0.9f);
+      settings.pitch = 0.85f + random01() * 0.35f;
+      engine->audio.playAt(knock, contact.point, settings);
+      if (contact.speed > 5) {
+        dust.position = contact.point;
+        dust.burst(4);
+      }
+    }
+    fireLight.setIntensity(1.15f + 0.35f * std::sin(random01() * 3.14f));
+    for (Particles *cloud : {&fire, &smoke, &sparks, &dust})
+      cloud->update(engine->step);
+  }
+
   // Chém: tới lúc lưỡi kiếm quét qua thì hất văng những gì ở trước mặt
   void updateSword(const Input &input) {
     if (input.wasPressed(Key::F) && !knight->isPlayingOver()) {
@@ -225,20 +314,30 @@ private:
       facing = std::atan2(-aim.x, -aim.z);
       knight->playOver("1H_Melee_Attack_Slice_Diagonal", "spine", 1.4f);
       swordLanded = false;
+      engine->audio.playAt(whoosh, player->getPosition() + Vec3(0, 1.2f, 0));
     }
     if (swordLanded || knight->getOverTime() < 0.45f)
       return;
     swordLanded = true;
     const Vec3 forward(-std::sin(facing), 0, -std::cos(facing));
     const Vec3 chest = player->getPosition() + Vec3(0, 0.9f, 0);
+    bool hit = false;
     for (Thing &thing : things) {
       if (!thing.loose || thing.body == NO_BODY)
         continue;
       const Vec3 way = physics->getPosition(thing.body) - chest;
       const float distance = std::sqrt(Vec3::multi(way, way));
-      if (distance < 2.0f && Vec3::multi(way, forward) > distance * 0.4f)
-        physics->setVelocity(thing.body, forward * 7 + Vec3(0, 2.5f, 0));
+      if (distance >= 2.0f || Vec3::multi(way, forward) <= distance * 0.4f)
+        continue;
+      physics->setVelocity(thing.body, forward * 7 + Vec3(0, 2.5f, 0));
+      hit = true;
     }
+    if (!hit)
+      return;
+    sparks.position = knight->getBone("handslot.r").getWorldPosition() + forward * 0.7f;
+    sparks.direction = forward * -1 + Vec3(0, 0.8f, 0);
+    sparks.burst(26);
+    engine->audio.playAt(clank, sparks.position);
   }
 
   // Bắn từ ngực nhân vật tới đúng chỗ giữa màn hình đang chỉ vào, góc nhìn nào cũng trúng
@@ -261,6 +360,7 @@ private:
     Thing &shot = ball ? addBall(0.3f, color, from, heavy)
                        : addBox(Vec3(0.7f, 0.7f, 0.7f), {255, 255, 255}, from, {}, heavy);
     physics->setVelocity(shot.body, forward * 24);
+    engine->audio.playAt(thud, from);
     if (things.size() > sceneThings + 60) { // bắn nhiều quá thì dọn viên cũ nhất đã nằm xa
       Thing &old = things[sceneThings];
       scene->removeModel(&old.model);
@@ -272,8 +372,20 @@ private:
   }
 
 public:
+  PhysicsDemo() = default;
+
+  PhysicsDemo(bool night, bool restarted) : night(night), restarted(restarted) {}
+
   void start(Engine &engine) override {
+    this->engine = &engine;
     scene = &engine.render.getScene();
+    small = engine.assets.font("tahoma.ttf", 10);
+    big = engine.assets.font("tahomabd.ttf", 20);
+    knock = makeSound(0.16f, 0.25f, {170, 310}, 45);
+    clank = makeSound(0.6f, 0.9f, {1320, 2170, 3410}, 9);
+    thud = makeSound(0.25f, 0.12f, {70, 110}, 18);
+    whoosh = makeSound(0.18f, 0.5f, {}, 1);
+    crackle = makeCrackle();
     tiles = paint(32, [](int x, int y) {
       const bool line = x % 16 == 0 || y % 16 == 0;
       const int seed = (x * 73 + y * 151 + x * y * 7) % 17;
@@ -299,12 +411,12 @@ public:
 
     engine.render.setFog(35, 90);
     engine.render.setBounce(1);
-    night = engine.option("--night").has_value();
+    night = night || (engine.option("--night").has_value() && !restarted);
     torchOn = night;
     camera.aspect = engine.getAspect();
     scene->set_camera(&camera);
     bulbMesh = std::make_shared<Mesh>(Mesh::createSphere(1, 20));
-    knight = std::make_unique<AnimatedModel>(loadModelFile(assetPath("knight.glb")));
+    knight = std::make_unique<AnimatedModel>(engine.assets.model("knight.glb"));
     knight->scale = 0.78f; // vừa với thân vật lý cao 1,8 mét
     for (const char *spare : {"1H_Sword_Offhand", "2H_Sword", "Badge_Shield", "Rectangle_Shield",
                               "Spike_Shield"})
@@ -316,6 +428,10 @@ public:
     addLampPost(Vec3(5, 0, -8.5f), Vec3(0.5f, 0.7f, 1));
     addLampPost(Vec3(-11, 0, 9), Vec3(1, 0.5f, 0.6f));
     torch.setShadows(true);
+    addCampfire(Vec3(3.6f, 0, 9.5f));
+    scene->addLight(&fireLight);
+    for (Particles *cloud : {&fire, &smoke, &sparks, &dust})
+      scene->addParticles(cloud);
     setNight(engine);
     if (torchOn)
       scene->addLight(&torch);
@@ -331,6 +447,11 @@ public:
     // chọn động tác theo tốc độ thật, chạy nhanh thì chân guồng nhanh theo
     const Vec3 velocity = player->getVelocity();
     const float speed = std::sqrt(velocity.x * velocity.x + velocity.z * velocity.z);
+    if (player->isOnGround() && airTime > 0.3f) { // vừa đáp xuống
+      dust.position = player->getPosition() + Vec3(0, 0.1f, 0);
+      dust.burst(10);
+      engine->audio.playAt(thud, dust.position, {0.5f, 1.3f});
+    }
     airTime = player->isOnGround() ? 0 : airTime + seconds;
     if (airTime > 0.12f) // hụt chân một chút khi xuống bậc thì chưa tính là nhảy
       knight->play("Jump_Idle", 0.12f);
@@ -344,6 +465,31 @@ public:
     knight->orientation = Quat::around(Vec3(0, 1, 0), facing + 3.1415927f); // file quay mặt về +z
     knight->setVisible(rig.getShownDistance() > 0.9f); // gần quá thì chỉ thấy lưng
     knight->update(seconds);
+  }
+
+  void saveGame() {
+    Data save;
+    save["position"] = player->getPosition();
+    save["yaw"] = rig.yaw;
+    save["pitch"] = rig.pitch;
+    save["night"] = night;
+    saveData(savePath("save.json"), save);
+    say("Đã lưu");
+  }
+
+  void loadGame() {
+    const auto save = loadData(savePath("save.json"));
+    if (!save) {
+      say("Chưa lưu lần nào, bấm K để lưu");
+      return;
+    }
+    player->teleport((*save)["position"].vec3(Vec3(0, 0.1f, 14)));
+    rig.yaw = (*save)["yaw"].number();
+    rig.pitch = (*save)["pitch"].number();
+    rig.cut();
+    night = (*save)["night"].flag();
+    setNight(*engine);
+    say("Đã về chỗ lưu");
   }
 
   void updateLights(Engine &engine) {
@@ -391,8 +537,22 @@ public:
 
   void update(Engine &engine) override {
     const Input &input = engine.input;
-    if (input.wasPressed(Key::R))
-      build();
+    if (input.wasPressed(Key::R)) { // mở lại từ đầu như một màn mới, engine tự dọn màn này
+      engine.change(std::make_unique<PhysicsDemo>(night, true));
+      return;
+    }
+    if (input.wasPressed(Key::P)) {
+      engine.paused = true;
+      engine.audio.setPaused(true);
+      return;
+    }
+    engine.speed = input.isDown(Key::G) ? 0.25f : 1;
+    if (input.wasPressed(Key::H))
+      help = !help;
+    if (input.wasPressed(Key::K))
+      saveGame();
+    if (input.wasPressed(Key::J))
+      loadGame();
     const auto axis = [&](Key positive, Key negative) {
       return static_cast<float>(input.isDown(positive) - input.isDown(negative));
     };
@@ -417,6 +577,33 @@ public:
     moveAvatar(engine.step);
     moveCamera(input, engine.step);
     updateLights(engine);
+    updateEffects();
+    if (engine.debug)
+      engine.render.setDebugLines(physics->debugLines(camera.pos, 25));
+  }
+
+  void updatePaused(Engine &engine) override {
+    if (engine.input.wasPressed(Key::P)) {
+      engine.paused = false;
+      engine.audio.setPaused(false);
+    }
+  }
+
+  void draw(Engine &engine, Canvas &canvas) override {
+    const int middle = canvas.getWidth() / 2, bottom = canvas.getHeight();
+    if (help && !engine.debug)
+      canvas.drawText(*small, "F chém   chuột bắn   G quay chậm   P dừng\n"
+                              "K lưu   J về chỗ lưu   R làm lại   H ẩn dòng này",
+                      5, bottom - 2 * small->getLineHeight() - 3, {{235, 235, 225}, 0.9f});
+    if (!message.empty())
+      canvas.drawText(*small, message, middle, bottom / 4, {{255, 226, 120}, 1, true, Align::CENTER});
+    if (engine.paused) {
+      canvas.fillRect({0, 0, canvas.getWidth(), bottom}, {0, 0, 0}, 0.55f);
+      canvas.drawText(*big, "Tạm dừng", middle, bottom / 2 - big->getLineHeight(),
+                      {{255, 255, 255}, 1, true, Align::CENTER});
+      canvas.drawText(*small, "bấm P để chơi tiếp", middle, bottom / 2 + 4,
+                      {{200, 205, 215}, 1, true, Align::CENTER});
+    }
   }
 };
 

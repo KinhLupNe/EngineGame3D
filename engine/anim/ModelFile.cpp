@@ -37,18 +37,7 @@ static Pose poseOf(const cgltf_node &node) {
     const auto length = [](const Vec3 &v) { return std::sqrt(Vec3::multi(v, v)); };
     pose.move = Vec3(m[12], m[13], m[14]);
     pose.scale = Vec3(length(x), length(y), length(z));
-    const Vec3 a = x.normalize(), b = y.normalize(), c = z.normalize();
-    const float trace = a.x + b.y + c.z;
-    Quat q;
-    if (trace > 0)
-      q = {b.z - c.y, c.x - a.z, a.y - b.x, 1 + trace};
-    else if (a.x > b.y && a.x > c.z)
-      q = {1 + a.x - b.y - c.z, a.y + b.x, a.z + c.x, b.z - c.y};
-    else if (b.y > c.z)
-      q = {a.y + b.x, 1 + b.y - a.x - c.z, b.z + c.y, c.x - a.z};
-    else
-      q = {a.z + c.x, b.z + c.y, 1 + c.z - a.x - b.y, a.y - b.x};
-    pose.turn = q.normalized();
+    pose.turn = Quat::fromAxes(x.normalize(), y.normalize(), z.normalize());
     return pose;
   }
   if (node.has_translation)
@@ -203,7 +192,8 @@ static ModelFile::Part readPart(const cgltf_node &node, const cgltf_primitive &p
   return part;
 }
 
-static std::shared_ptr<const ModelFile> convert(const cgltf_data &data, const std::string &name) {
+static std::shared_ptr<const ModelFile> convert(const cgltf_data &data, const std::string &name,
+                                                const std::filesystem::path &folder) {
   auto file = std::make_shared<ModelFile>();
 
   // đánh số sao cho cha luôn đứng trước con, tính tư thế thì chỉ cần đi một lượt
@@ -222,8 +212,15 @@ static std::shared_ptr<const ModelFile> convert(const cgltf_data &data, const st
   std::unordered_map<const cgltf_image *, TextureList> images;
   for (cgltf_size i = 0; i < data.images_count; i++) {
     const cgltf_image &image = data.images[i];
-    if (!image.buffer_view)
-      continue; // ảnh để ngoài file thì chưa hỗ trợ, mô hình vẫn hiện bằng màu trơn
+    if (!image.buffer_view) {
+      if (image.uri && std::string(image.uri).rfind("data:", 0) != 0) { // ảnh nằm cạnh file
+        std::string uri = image.uri;
+        uri.resize(cgltf_decode_uri(uri.data()));
+        images[&image] = std::make_shared<std::vector<Texture>>(
+            1, loadTexture(folder / std::filesystem::path(std::u8string(uri.begin(), uri.end()))));
+      }
+      continue;
+    }
     const uint8_t *bytes = cgltf_buffer_view_data(image.buffer_view);
     images[&image] = std::make_shared<std::vector<Texture>>(
         1, loadTexture(bytes, image.buffer_view->size, name + ": " + textOf(image.name)));
@@ -296,7 +293,7 @@ std::shared_ptr<const ModelFile> loadModelFile(const std::filesystem::path &path
   if (result != cgltf_result_success)
     throw std::runtime_error("Not a usable glTF file: " + path.string());
   try {
-    return convert(*data, name);
+    return convert(*data, name, path.parent_path());
   } catch (const std::exception &error) {
     throw std::runtime_error(path.string() + ": " + error.what());
   }

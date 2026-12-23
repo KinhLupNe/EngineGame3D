@@ -6,6 +6,7 @@
 #define ANIMATED_MODEL_H
 #include "engine/anim/ModelFile.h"
 #include "engine/scene/Scene.h"
+#include <map>
 #include <vector>
 
 class AnimatedModel {
@@ -32,12 +33,15 @@ private:
 
   std::vector<Pose> pose;
   std::vector<Mat4> bones; // xương trong hệ trục của nhân vật
+  std::map<int, Model> anchors; // chỉ có những xương mà game hỏi tới
 
   void advance(Playing &playing, float seconds) const;
 
   void apply(const Playing &playing, std::vector<Pose> &out) const;
 
   void pullMeshes();
+
+  void placeAnchor(int bone, Model &anchor) const;
 
 public:
   Vec3 position;
@@ -81,7 +85,11 @@ public:
   // gọi mỗi bước, sau khi đã đặt position và orientation
   void update(float seconds);
 
-  // xương này đang ở đâu trong thế giới, để gắn đồ vào tay chẳng hạn
+  // Một vật không có hình, luôn nằm đúng chỗ của xương. Gắn đồ vào tay thì:
+  //   hammer.attachTo(knight.getBone("handslot.r"));
+  Model &getBone(const std::string &name);
+
+  // xương này đang ở đâu trong thế giới
   Vec3 getBonePosition(const std::string &name) const;
 };
 #endif

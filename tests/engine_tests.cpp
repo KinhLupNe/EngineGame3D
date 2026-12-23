@@ -1,5 +1,10 @@
 // Bài thử cho engine, chạy bằng: build.cmd test
 #include "engine/anim/AnimatedModel.h"
+#include "engine/app/Assets.h"
+#include "engine/app/Timers.h"
+#include "engine/audio/Audio.h"
+#include "engine/data/Data.h"
+#include "engine/draw/Canvas.h"
 #include "engine/physics/Body.h"
 #include "engine/physics/Physics.h"
 #include "engine/platform/FixedStep.h"
@@ -20,6 +25,7 @@
 #include <deque>
 #include <fstream>
 #include <memory>
+#include <thread>
 
 static int failures = 0;
 
@@ -47,11 +53,11 @@ static void check(const char *name, bool ok) {
     failures++;
 }
 
-using Image = std::vector<Pixel>;
+using Pixels = std::vector<Pixel>;
 static const int SIZE = 60;
 static Camera camera(Vec3(0, 0, 5), 0, 0, 0.5f, 100.0f, 1.0f, 3.14159f / 3);
 
-static Image draw(const std::vector<Model *> &models) {
+static Pixels draw(const std::vector<Model *> &models) {
   Render render(SIZE, SIZE);
   render.getScene().set_camera(&camera);
   for (Model *model : models)
@@ -60,7 +66,7 @@ static Image draw(const std::vector<Model *> &models) {
   return render.getFrameBuffer().getPixels();
 }
 
-static Pixel center(const Image &image) { return image[SIZE / 2 * SIZE + SIZE / 2]; }
+static Pixel center(const Pixels &image) { return image[SIZE / 2 * SIZE + SIZE / 2]; }
 
 static std::shared_ptr<Mesh> cubeMesh() {
   return std::make_shared<Mesh>(Mesh::createCube(1, 1, 1));
@@ -85,7 +91,7 @@ static void testScene() {
   Model empty(Vec3(0, 0, 0));
   check("vật chưa có lưới không làm sập", draw({&empty}) == draw({}));
 
-  const Image before = draw({&cube});
+  const Pixels before = draw({&cube});
   cube.mesh->indices.resize(6);
   check("sửa lưới là thấy ngay trên hình", draw({&cube}) != before);
 }
@@ -172,7 +178,7 @@ static void testCurves() {
     auto mesh = std::make_shared<Mesh>(Mesh::createSphere(1.5f, 16));
     mesh->smooth = smooth;
     Model ball(Vec3(0, 0, 0), mesh);
-    const Image image = draw({&ball});
+    const Pixels image = draw({&ball});
     int step = 0;
     for (int x = SIZE / 2 - 8; x < SIZE / 2 + 8; x++)
       step = (std::max)(step, std::abs(image[SIZE / 2 * SIZE + x].light -
@@ -317,7 +323,7 @@ static void testShadow() {
   render.getShader().setAmbientLight(AmbientLight(1, Vec3(1, 1, 1), Vec3(0.1f, 0.1f, 0.1f)));
 
   render.drawFrame();
-  const Image empty = render.getFrameBuffer().getPixels();
+  const Pixels empty = render.getFrameBuffer().getPixels();
   render.disableShadows();
   render.drawFrame();
   check("nền trống không tự đổ bóng lốm đốm", empty == render.getFrameBuffer().getPixels());
@@ -495,9 +501,9 @@ static void testLamps() {
 
   Model ball(Vec3(0, 0, 0), std::make_shared<Mesh>(Mesh::createSphere(1)));
   ball.color = {100, 0, 0};
-  const Image dull = draw({&ball});
+  const Pixels dull = draw({&ball});
   ball.gloss = 0.8f;
-  const Image shiny = draw({&ball});
+  const Pixels shiny = draw({&ball});
   int highlights = 0;
   for (size_t i = 0; i < dull.size(); i++)
     highlights += shiny[i].g > 100 && dull[i].g == 0;
@@ -979,7 +985,7 @@ static void testLampShadow() {
     room.eye.pitch = std::sin(i * 1.3f) * 1.2f;
     lamp.setShadows(false);
     room.render.drawFrame();
-    const Image open = room.render.getFrameBuffer().getPixels();
+    const Pixels open = room.render.getFrameBuffer().getPixels();
     lamp.setShadows(true);
     room.render.drawFrame();
     for (size_t k = 0; k < open.size(); k++)
@@ -1086,7 +1092,7 @@ static void testCulling() {
     eye.pitch = std::sin(i * 1.1f);
     apart.drawFrame();
     together.drawFrame();
-    const Image &a = apart.getFrameBuffer().getPixels(), &b = together.getFrameBuffer().getPixels();
+    const Pixels &a = apart.getFrameBuffer().getPixels(), &b = together.getFrameBuffer().getPixels();
     for (size_t k = 0; k < a.size(); k++)
       different += std::abs(a[k].light - b[k].light) > 3;
   }
@@ -1109,14 +1115,14 @@ static void testWorldModels() {
     Render render(SIZE, SIZE);
     render.disableShadows();
     render.getScene().set_camera(&eye);
-    for (Model *model : source.get_models())
+    for (const Model *model : source.get_models())
       render.getScene().addModel(model);
-    Image all;
+    Pixels all;
     for (int i = 0; i < 6; i++) {
       eye.pos = Vec3(20 + std::sin(i * 1.05f) * 40, 24, 20 + std::cos(i * 1.05f) * 40);
       eye.yaw = i * 1.05f;
       render.drawFrame();
-      const Image &p = render.getFrameBuffer().getPixels();
+      const Pixels &p = render.getFrameBuffer().getPixels();
       all.insert(all.end(), p.begin(), p.end());
     }
     return all;
@@ -1146,7 +1152,7 @@ static void testResize() {
   render.getScene().set_camera(&camera);
   render.getScene().addModel(&cube);
   render.drawFrame();
-  const Image before = render.getFrameBuffer().getPixels();
+  const Pixels before = render.getFrameBuffer().getPixels();
   for (int size : {160, 24, 97}) {
     render.resize(size, size);
     render.drawFrame();
@@ -1391,7 +1397,440 @@ static void testModelFile() {
   check("file thiếu hay hỏng thì báo lỗi chứ không sập", complained);
 }
 
-int main() {
+// thư mục tạm riêng, xong thì tự xóa
+struct TempFolder {
+  std::filesystem::path path = std::filesystem::temp_directory_path() / "enginegame3d_tests";
+
+  TempFolder() { std::filesystem::create_directories(path); }
+
+  ~TempFolder() {
+    std::error_code ignored; // file còn đang mở thì để đó, không đáng để sập
+    std::filesystem::remove_all(path, ignored);
+  }
+};
+
+static void testCanvas() {
+  FrameBuffer frame(40, 30);
+  frame.clear({0, 0, 0});
+  Canvas canvas(frame);
+  const auto at = [&](int x, int y) { return frame.at(x, 29 - y).color(); };
+  const Color red{255, 0, 0}, black{0, 0, 0};
+  canvas.fillRect({2, 3, 4, 5}, red);
+  int painted = 0;
+  for (const Pixel &pixel : frame.getPixels())
+    painted += pixel.r > 0;
+  check("ô màu đúng chỗ, gốc ở góc trên trái",
+        painted == 20 && at(2, 3) == red && at(5, 7) == red && at(6, 7) == black && at(2, 8) == black);
+  canvas.fillRect({-10, -10, 1000, 1000}, {0, 0, 200}, 0.5f);
+  check("vẽ lòi ra ngoài không sao, mờ một nửa thì pha một nửa",
+        at(0, 0) == Color{0, 0, 100} && at(2, 3) == Color{128, 0, 100});
+
+  frame.clear(black);
+  canvas.setClip({10, 10, 5, 5});
+  canvas.fillRect({0, 0, 40, 30}, red);
+  canvas.clearClip();
+  check("chỉ vẽ trong khung đã giới hạn", at(10, 10) == red && at(14, 14) == red && at(9, 10) == black &&
+                                              at(15, 14) == black);
+
+  // ảnh 2 x 2: đỏ, xanh lá / xanh dương, trong suốt
+  const Image image(2, 2, {{{255, 0, 0}}, {{0, 255, 0}}, {{0, 0, 255}}, {{255, 255, 255}, 0}});
+  frame.clear(black);
+  canvas.drawImage(image, 0, 0);
+  canvas.drawImage(image, {10, 10, 8, 4});
+  canvas.drawImage(image, {20, 20, 3, 3}, {1, 0, 1, 1}, {255, 128, 255});
+  check("ảnh đúng chiều, chỗ trong suốt để nguyên nền",
+        at(0, 0) == red && at(1, 0) == Color{0, 255, 0} && at(0, 1) == Color{0, 0, 255} && at(1, 1) == black);
+  check("ảnh phóng to và cắt một phần đều đúng", at(13, 11) == red && at(14, 11) == Color{0, 255, 0} &&
+                                                     at(13, 12) == Color{0, 0, 255} && at(21, 21) == Color{0, 128, 0});
+}
+
+static void testFont() {
+  check("tách đúng chữ tiếng Việt", lettersOf("Aệ₫") == U"A\u1EC7\u20AB" &&
+                                        lettersOf("\xE1\xBB") == U"\uFFFD\uFFFD");
+  const Font font = Font::system("tahoma.ttf", 12);
+  const auto &missing = font.getGlyph(0x10FFFE);
+  bool all = true;
+  for (const char32_t letter : lettersOf("ăâđêôơưĂÂĐÊÔƠƯạảãấầẩẫậắằẳẵặẹẻẽếềểễệỉịọỏốồổỗộớờởỡợụủứừửữựỳỵỷỹ")) {
+    const auto &glyph = font.getGlyph(letter);
+    all = all && glyph.width > 0 && glyph.cover != missing.cover;
+  }
+  check("phông có đủ chữ tiếng Việt", all);
+
+  FrameBuffer frame(200, 60);
+  frame.clear({0, 0, 0});
+  Canvas canvas(frame);
+  const std::string text = "Xin chào\nviệt nam";
+  canvas.drawText(font, text, 100, 10, {{255, 255, 255}, 1, false, Align::CENTER});
+  int left = 200, right = 0, top = 60, bottom = 0;
+  for (int y = 0; y < 60; y++)
+    for (int x = 0; x < 200; x++)
+      if (frame.at(x, 59 - y).r > 0) {
+        left = (std::min)(left, x), right = (std::max)(right, x);
+        top = (std::min)(top, y), bottom = (std::max)(bottom, y);
+      }
+  const int width = font.measure(text);
+  check("chữ nằm gọn trong khung đo được, canh giữa đúng",
+        width > 30 && left >= 99 - width / 2 && right <= 101 + width / 2 && right - left > width - 6 &&
+            top >= 10 && bottom <= 10 + 2 * font.getLineHeight());
+  const std::string wrapped = font.wrap("một hai ba bốn năm sáu bảy tám chín mười", 60);
+  check("tự xuống dòng cho vừa bề ngang", font.measure(wrapped) <= 60 &&
+                                              std::count(wrapped.begin(), wrapped.end(), '\n') >= 3);
+}
+
+// file WAV một kênh 16 bit
+static void writeWav(const std::filesystem::path &path, const std::vector<float> &samples, int rate) {
+  std::string out = "RIFF____WAVEfmt ";
+  const auto put = [&](uint32_t value, int bytes) {
+    for (int i = 0; i < bytes; i++)
+      out += static_cast<char>(value >> (8 * i) & 255);
+  };
+  put(16, 4), put(1, 2), put(1, 2), put(rate, 4), put(rate * 2, 4), put(2, 2), put(16, 2);
+  out += "data";
+  put(static_cast<uint32_t>(samples.size() * 2), 4);
+  for (float sample : samples)
+    put(static_cast<uint32_t>(static_cast<int16_t>(sample * 32767)), 2);
+  std::ofstream(path, std::ios::binary) << out;
+}
+
+static void testAudio() {
+  const auto tone = [](float seconds, float level) {
+    std::vector<float> samples(static_cast<size_t>(seconds * 48000));
+    for (size_t i = 0; i < samples.size(); i++)
+      samples[i] = level * std::sin(i * 6.2831853f * 440 / 48000);
+    return samples;
+  };
+  auto sound = std::make_shared<Sound>();
+  sound->samples = tone(0.5f, 0.5f);
+  struct Loud {
+    float left = 0, right = 0;
+  };
+  const auto listen = [](Audio &audio, float seconds) {
+    Loud loud;
+    const auto out = audio.mix(static_cast<int>(seconds * 48000));
+    for (size_t i = 0; i < out.size(); i += 2) {
+      loud.left = (std::max)(loud.left, std::abs(out[i]));
+      loud.right = (std::max)(loud.right, std::abs(out[i + 1]));
+    }
+    return loud;
+  };
+  Audio audio(Audio::Output::NONE);
+  audio.setListener(Vec3(), Vec3(0, 0, -1));
+  const VoiceId voice = audio.play(sound);
+  const Loud plain = listen(audio, 0.1f);
+  check("phát ra tiếng đúng độ to", std::abs(plain.left - 0.5f) < 0.03f && std::abs(plain.right - 0.5f) < 0.03f);
+  audio.update(1);
+  check("phát xong thì tự dọn", !audio.isPlaying(voice) && audio.getVoiceCount() == 0);
+
+  const auto from = [&](const Vec3 &place) {
+    audio.playAt(sound, place);
+    listen(audio, 0.05f); // vài mẫu đầu còn đang chỉnh âm lượng
+    const Loud loud = listen(audio, 0.05f);
+    audio.stopAll();
+    return loud;
+  };
+  const Loud close = from(Vec3(0, 0, -1)), far_ = from(Vec3(0, 0, -20)), gone = from(Vec3(0, 0, -40));
+  check("xa thì nhỏ dần, xa hẳn thì im", close.left > far_.left * 2 && far_.left > 0.01f && gone.left < 0.001f);
+  const Loud right = from(Vec3(5, 0, 0)), left = from(Vec3(-5, 0, 0));
+  check("tiếng ở bên nào thì nghe bên đó", right.right > right.left * 1.5f && left.left > left.right * 1.5f);
+
+  PlaySettings forever;
+  forever.loop = true;
+  const VoiceId loop = audio.play(sound, forever);
+  audio.update(1);
+  audio.update(1);
+  const bool stillOn = audio.isPlaying(loop);
+  audio.stop(loop, 0.1f);
+  audio.update(0.3f);
+  audio.update(0.1f);
+  check("tiếng lặp thì phát mãi tới khi bảo dừng", stillOn && audio.getVoiceCount() == 0);
+  for (int i = 0; i < 300; i++)
+    audio.play(sound);
+  check("quá nhiều tiếng thì bỏ tiếng cũ", audio.getVoiceCount() == 64);
+  audio.stopAll();
+  audio.setPosition(voice, Vec3());
+  audio.stop(voice);
+
+  const TempFolder temp;
+  writeWav(temp.path / "tiếng.wav", tone(0.25f, 0.4f), 24000);
+  const auto loaded = loadSound(temp.path / "tiếng.wav");
+  check("đọc file wav", loaded->channels == 1 && loaded->rate == 24000 && loaded->samples.size() == 12000);
+  audio.playMusic(temp.path / "tiếng.wav", 1, 0.1f);
+  float quietest = 1;
+  for (int i = 0; i < 12; i++) { // dài gấp mấy lần bài, phải tự lặp
+    std::this_thread::sleep_for(std::chrono::milliseconds(20)); // nhạc đọc dần ở luồng khác
+    const Loud loud = listen(audio, 0.1f);
+    if (i > 2)
+      quietest = (std::min)(quietest, loud.left);
+  }
+  audio.stopMusic(0.1f);
+  listen(audio, 0.3f);
+  check("nhạc nền lặp liền mạch và tắt được", quietest > 0.3f && listen(audio, 0.1f).left < 0.001f);
+  audio.update(0.01f);
+  check("nhạc tắt hẳn thì trả lại file", std::filesystem::remove(temp.path / "tiếng.wav"));
+  bool complained = false;
+  try {
+    loadSound(temp.path / "khong-co.wav");
+  } catch (const std::runtime_error &) {
+    complained = true;
+  }
+  check("thiếu file tiếng thì báo lỗi", complained);
+}
+
+static void testMembership() {
+  Scene scene;
+  {
+    Model gone(Vec3(), cubeMesh());
+    PointLight lamp(Vec3(), 5, Vec3(1, 1, 1));
+    SpotLight spot(Vec3(), Vec3(0, 0, -1), 0.4f, 5, Vec3(1, 1, 1));
+    Particles cloud;
+    scene.addModel(&gone);
+    scene.addModel(&gone);
+    scene.addLight(&lamp);
+    scene.addLight(&spot);
+    scene.addParticles(&cloud);
+    check("thêm hai lần cũng như một lần", scene.get_models().size() == 1 && scene.get_lights().size() == 2);
+  }
+  check("vật bị hủy thì tự rời cảnh",
+        scene.get_models().empty() && scene.get_lights().empty() && scene.get_particles().empty());
+
+  std::vector<Model> crowd;
+  for (int i = 0; i < 50; i++) { // vector nới chỗ nhiều lần
+    crowd.emplace_back(Vec3(static_cast<float>(i), 0, 0));
+    scene.addModel(&crowd.back());
+  }
+  bool right = scene.get_models().size() == 50;
+  for (int i = 0; i < 50 && right; i++)
+    right = scene.get_models()[i] == &crowd[i];
+  crowd.erase(crowd.begin() + 10);
+  right = right && scene.get_models().size() == 49;
+  for (int i = 0; i < 49 && right; i++)
+    right = scene.get_models()[i] == &crowd[i] && crowd[i].position.x == i + (i >= 10);
+  check("vector nới ra hay xóa bớt, cảnh vẫn trỏ đúng vật", right);
+
+  Model survivor;
+  {
+    Scene shortLived;
+    shortLived.addModel(&survivor);
+    const Scene moved = std::move(shortLived);
+    check("cảnh dời chỗ vẫn giữ đủ vật", moved.get_models().size() == 1);
+  }
+  scene.addModel(&survivor);
+  const Model copy = survivor;
+  check("cảnh mất trước thì vật vẫn dùng tiếp được, bản sao không tự vào cảnh",
+        scene.get_models().size() == 50);
+}
+
+static void testFamily() {
+  const auto placeOf = [](const Model &model, const Vec3 &p) {
+    const Vec4 moved = model.getWorldMatrix() * Vec4(p.x, p.y, p.z, 1);
+    return Vec3(moved.x, moved.y, moved.z);
+  };
+  Model tip(Vec3(0, 0, 1));
+  {
+    Model body(Vec3(10, 0, 0)), arm(Vec3(2, 0, 0));
+    body.orientation = Quat::around(Vec3(0, 1, 0), 1.5707963f); // +x quay thành -z
+    body.scale = Vec3(2, 2, 2);
+    arm.attachTo(body);
+    tip.attachTo(arm);
+    check("con đi, xoay và to theo cha", closeTo(arm.getWorldPosition(), Vec3(10, 0, -4), 1e-4f) &&
+                                             closeTo(tip.getWorldPosition(), Vec3(12, 0, -4), 1e-4f));
+    bool refused = false;
+    try {
+      body.attachTo(tip);
+    } catch (const std::invalid_argument &) {
+      refused = true;
+    }
+    check("không cho gắn thành vòng tròn", refused);
+
+    // cha méo, con xoay: pháp tuyến vẫn phải vuông góc với mặt
+    body.scale = Vec3(3, 1, 0.5f);
+    arm.orientation = Quat::around(Vec3(1, 2, 3), 0.8f);
+    const Vec3 a = placeOf(arm, Vec3(1, 0, 0)) - placeOf(arm, Vec3());
+    const Vec3 b = placeOf(arm, Vec3(0, 1, 0)) - placeOf(arm, Vec3());
+    const Vec4 n = arm.getNormalMatrix() * Vec4(0, 0, 1, 0);
+    const Vec3 normal = Vec3(n.x, n.y, n.z).normalize();
+    check("pháp tuyến đúng cả khi cha méo", std::abs(Vec3::multi(normal, a)) < 1e-4f &&
+                                                std::abs(Vec3::multi(normal, b)) < 1e-4f &&
+                                                Vec3::multi(normal, a * b) > 0);
+    std::vector<Model> moved;
+    moved.push_back(std::move(arm));
+    moved.reserve(100);
+    check("dời chỗ thì họ hàng vẫn nhận ra nhau", tip.getParent() == &moved[0] &&
+                                                      moved[0].getParent() == &body &&
+                                                      body.getChildren().size() == 1);
+  }
+  check("cha bị hủy thì con tự rời ra", !tip.getParent() && closeTo(tip.getWorldPosition(), Vec3(0, 0, 1), 1e-6f));
+
+  AnimatedModel stick(bendingStick());
+  stick.position = Vec3(0, 0, 5);
+  stick.scale = 2;
+  Model held(Vec3(1, 0, 0));
+  held.attachTo(stick.getBone("tip"));
+  stick.play("bent", 0);
+  stick.update(0.1f);
+  // khúc trên gập 90 độ: đầu xương ở (-1, 1), trục x của nó giờ chỉ lên trời
+  check("đồ gắn vào tay đi theo xương", closeTo(held.getWorldPosition(), Vec3(-2, 4, 5), 1e-3f));
+}
+
+static void testTimers() {
+  Timers timers;
+  std::string log;
+  timers.after(0.5f, [&] {
+    log += "a";
+    timers.after(0.5f, [&] { log += "b"; });
+  });
+  const TimerId repeating = timers.every(0.25f, [&] { log += "."; });
+  const TimerId never = timers.after(0.1f, [&] { log += "x"; });
+  timers.cancel(never);
+  for (int i = 0; i < 10; i++)
+    timers.update(0.125f);
+  timers.cancel(repeating);
+  timers.update(10);
+  check("hẹn giờ đúng thứ tự, lặp và hủy được", log == ".a...b." && timers.getCount() == 0);
+}
+
+static void testData() {
+  Data save;
+  save["tên"] = "Hiệp sĩ \"Lúp\"\n\\";
+  save["máu"] = 80;
+  save["chỗ"] = Vec3(0.1f, -2.5f, 1e-7f);
+  save["sống"] = true;
+  save["túi"].push("kiếm");
+  save["túi"].push(Data());
+  save["túi"].push(3);
+  save["sâu"]["hơn"]["nữa"] = 1.0 / 3;
+  const TempFolder temp;
+  const auto path = temp.path / "lưu.json";
+  saveData(path, Data(1));
+  saveData(path, save); // ghi đè lên file cũ
+  const Data back = loadData(path).value();
+  check("lưu rồi đọc lại y nguyên",
+        back["tên"].text() == "Hiệp sĩ \"Lúp\"\n\\" && back["máu"].whole() == 80 &&
+            back["chỗ"].vec3() == Vec3(0.1f, -2.5f, 1e-7f) && back["sống"].flag() &&
+            back["túi"].size() == 3 && back["túi"][0].text() == "kiếm" && back["túi"][1].isEmpty() &&
+            back["sâu"]["hơn"]["nữa"].precise() == 1.0 / 3 && back.toText() == save.toText());
+  check("thiếu mục nào thì dùng giá trị dự phòng",
+        back["không có"]["gì cả"].number(7) == 7 && back["máu"].text("?") == "?" &&
+            back["túi"][99].isEmpty() && !loadData(temp.path / "khong-co.json"));
+  const Data other = Data::fromText(" { \"a\" : [ 1e2 , -0.5, true,null ] ,\r\n\"b\":\"\\u1ec7\\ud83d\\ude00\\/\", \"c\":{} } ");
+  check("đọc được JSON do nơi khác viết", other["a"][0].number() == 100 && other["a"].size() == 4 &&
+                                              other["b"].text() == "ệ\xF0\x9F\x98\x80/");
+  int refused = 0;
+  const char *broken[] = {"", "{", "[1,]", "{\"a\" 1}", "\"abc", "[1] 2", "tru", "{\"a\":1,}", "\"\\ud83d\"", "-", "nan"};
+  for (const char *text : broken)
+    try {
+      Data::fromText(text);
+    } catch (const std::runtime_error &) {
+      refused++;
+    }
+  try {
+    Data::fromText(std::string(100000, '['));
+  } catch (const std::runtime_error &) {
+    refused++;
+  }
+  check("file hỏng thì báo lỗi chứ không sập", refused == 12);
+}
+
+static void testAssets() {
+  Assets assets(std::filesystem::path(KNIGHT_FILE).parent_path());
+  auto first = assets.model("knight.glb");
+  const auto second = assets.model("knight.glb");
+  check("một file chỉ đọc một lần", first == second && assets.font("tahoma.ttf", 11) != nullptr);
+
+  // ảnh 3 x 2 không vuông
+  const TempFolder temp;
+  unsigned char bmp[54 + 24] = {'B', 'M', 78, 0, 0, 0, 0, 0, 0, 0, 54, 0, 0, 0, 40, 0, 0, 0, 3};
+  bmp[22] = 2, bmp[26] = 1, bmp[28] = 24, bmp[34] = 24;
+  bmp[54 + 2] = 255;              // góc dưới trái đỏ
+  bmp[54 + 12 + 6 + 1] = 255;     // góc trên phải xanh lá
+  std::ofstream(temp.path / "a.bmp", std::ios::binary).write(reinterpret_cast<char *>(bmp), sizeof(bmp));
+  Assets local(temp.path);
+  const auto image = local.image("a.bmp");
+  const auto texture = local.texture("a.bmp");
+  check("ảnh không vuông vẫn dùng được",
+        image->getWidth() == 3 && image->getHeight() == 2 && image->at(2, 0).color == Color{0, 255, 0} &&
+            (*texture)[0].getSize() == 4 && (*texture)[0].sample(0.01f, 0.01f).color == Color{255, 0, 0} &&
+            (*texture)[0].sample(0.99f, 0.99f).color == Color{0, 255, 0});
+}
+
+static void testParticles() {
+  Particles::Settings settings;
+  settings.rate = 100;
+  settings.life = {1, 1};
+  settings.speed = {2, 2};
+  settings.spread = 0;
+  Particles stream(settings);
+  for (int i = 0; i < 180; i++)
+    stream.update(1 / 60.0f);
+  const int count = static_cast<int>(stream.getParticles().size());
+  bool straight = true;
+  for (const auto &p : stream.getParticles())
+    straight = straight && closeTo(p.position, Vec3(0, p.age * 2, 0), 0.01f);
+  check("nhả đúng số hạt, bay đúng đường", count >= 97 && count <= 102 && straight);
+  stream.emitting = false;
+  for (int i = 0; i < 70; i++)
+    stream.update(1 / 60.0f);
+  stream.burst(1000);
+  check("tắt thì hết dần, không vượt quá giới hạn", stream.getParticles().size() == 400);
+
+  // một hạt sáng ngay giữa màn hình, trước rồi sau bức tường
+  Camera view(Vec3(0, 0, 5), 0, 0, 0.1f, 100, 1, 3.14159f / 3);
+  Render render(SIZE, SIZE);
+  render.getScene().set_camera(&view);
+  Model wall(Vec3(0, 0, 0), std::make_shared<Mesh>(Mesh::createBox(Vec3(4, 4, 1))));
+  wall.color = {0, 0, 0};
+  render.getScene().addModel(&wall);
+  settings.sizeStart = settings.sizeEnd = 0.5f;
+  settings.colorStart = settings.colorEnd = {255, 0, 0};
+  settings.glow = 1;
+  const auto redAt = [&](float z) {
+    Particles dot(settings);
+    dot.position = Vec3(0, 0, z);
+    dot.burst(1);
+    render.getScene().addParticles(&dot);
+    render.drawFrame();
+    return render.getFrameBuffer().at(SIZE / 2, SIZE / 2).r;
+  };
+  check("hạt hiện trước tường, khuất sau tường", redAt(2) > 200 && redAt(-3) == 0);
+}
+
+static void testDebugLines() {
+  PhysicsWorld world;
+  const BodyId box = world.add(Shape::box(Vec3(2, 4, 6)), Vec3(1, 2, 3));
+  const auto lines = world.debugLines(Vec3(), 50);
+  Vec3 low(99, 99, 99), high(-99, -99, -99);
+  for (const Line &line : lines)
+    for (const Vec3 &p : {line.from, line.to}) {
+      low = Vec3((std::min)(low.x, p.x), (std::min)(low.y, p.y), (std::min)(low.z, p.z));
+      high = Vec3((std::max)(high.x, p.x), (std::max)(high.y, p.y), (std::max)(high.z, p.z));
+    }
+  check("khung va chạm khớp với hộp", lines.size() == 12 && closeTo(low, Vec3(0, 0, 0), 1e-3f) &&
+                                          closeTo(high, Vec3(2, 4, 6), 1e-3f));
+  world.remove(box);
+  check("ở xa hoặc đã gỡ thì không vẽ", world.debugLines(Vec3(), 50).empty());
+  const Mesh ground = Mesh::createBox(Vec3(4, 1, 4));
+  BodySettings fixed;
+  fixed.motion = Motion::FIXED;
+  world.add(Shape::triangles(ground), Vec3(), {}, fixed);
+  {
+    const Character person(world, Vec3(0, 1, 0));
+    world.add(Shape::sphere(1), Vec3(0, 8, 0));
+    world.add(Shape::cylinder(1, 2), Vec3(5, 8, 0));
+    check("đủ loại hình đều vẽ được", world.debugLines(Vec3(), 50).size() > 12 * 3 + 100);
+  }
+}
+
+static void runAll() {
+  testCanvas();
+  testFont();
+  testAudio();
+  testMembership();
+  testFamily();
+  testTimers();
+  testData();
+  testAssets();
+  testParticles();
+  testDebugLines();
   testAnimation();
   testModelFile();
   testScene();
@@ -1425,6 +1864,16 @@ int main() {
   testCamera();
   testCameraWalls();
   testLines();
+}
+
+int main() {
+  std::setvbuf(stdout, nullptr, _IONBF, 0); // sập giữa chừng thì vẫn thấy bài nào chạy cuối
+  try {
+    runAll();
+  } catch (const std::exception &error) {
+    std::printf("[HỎNG] dừng giữa chừng: %s\n", error.what());
+    failures++;
+  }
   std::printf(failures ? "\n%d bài hỏng\n" : "\nTất cả đều đạt\n", failures);
   return failures != 0;
 }

@@ -20,6 +20,18 @@ struct Quat {
     return l > 0 ? Quat{x / l, y / l, z / l, w / l} : Quat{};
   }
 
+  // hướng xoay đưa ba trục gốc về ba trục x, y, z này, vốn vuông góc và dài bằng 1
+  static Quat fromAxes(const Vec3 &x, const Vec3 &y, const Vec3 &z) {
+    const float trace = x.x + y.y + z.z;
+    if (trace > 0)
+      return Quat{y.z - z.y, z.x - x.z, x.y - y.x, 1 + trace}.normalized();
+    if (x.x > y.y && x.x > z.z)
+      return Quat{1 + x.x - y.y - z.z, x.y + y.x, x.z + z.x, y.z - z.y}.normalized();
+    if (y.y > z.z)
+      return Quat{x.y + y.x, 1 + y.y - x.x - z.z, y.z + z.y, z.x - x.z}.normalized();
+    return Quat{x.z + z.x, y.z + z.y, 1 + z.z - x.x - y.y, x.y - y.x}.normalized();
+  }
+
   // pha hai hướng xoay theo đường ngắn hơn, t từ 0 (a) tới 1 (b)
   static Quat mix(const Quat &a, const Quat &b, float t) {
     const float side = a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w < 0 ? -t : t;

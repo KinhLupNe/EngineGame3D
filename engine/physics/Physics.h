@@ -7,6 +7,7 @@
 #define PHYSICS_H
 #include "engine/math/Math.h"
 #include "engine/math/Quat.h"
+#include "engine/render/Line.h"
 #include "engine/scene/Model.h"
 #include <memory>
 #include <optional>
@@ -132,6 +133,11 @@ public:
 
   // số vật còn đang động đậy, vật nằm yên thì gần như không tốn gì
   int getAwakeCount() const;
+
+  // Khung va chạm của mọi vật ở gần center, để nhìn xem có khớp với hình không. Xám là đứng yên,
+  // xanh lá là đang chuyển động, xanh dương là đã ngủ, vàng là do game lái, cam là khớp nối.
+  //   if (engine.debug) engine.render.setDebugLines(physics->debugLines(camera.pos, 30));
+  std::vector<Line> debugLines(const Vec3 &center, float radius) const;
 };
 
 // Nhân vật do người chơi điều khiển: không ngã, leo được bậc thấp và dốc vừa,

@@ -65,6 +65,12 @@ struct PhysicsWorld::Impl : JPH::ContactListener {
   JPH::PhysicsSystem system;
 
   std::unordered_map<BodyId, Model *> models;
+  // hình của từng vật, chỉ để vẽ khung va chạm. lift: tâm hình cao hơn gốc của vật bao nhiêu
+  struct Outline {
+    Shape shape;
+    float lift = 0;
+  };
+  std::unordered_map<BodyId, Outline> outlines;
   struct Joint {
     BodyId a, b;
     JPH::Ref<JPH::TwoBodyConstraint> constraint;
@@ -202,6 +208,7 @@ BodyId PhysicsWorld::add(const Shape &shape, const Vec3 &position, const Quat &o
                                              : JPH::EActivation::Activate);
   if (id.IsInvalid())
     throw std::runtime_error("Too many physics bodies");
+  impl->outlines[id.GetIndexAndSequenceNumber()] = {shape};
   return id.GetIndexAndSequenceNumber();
 }
 
@@ -213,6 +220,7 @@ void PhysicsWorld::remove(BodyId body) {
     return true;
   });
   impl->models.erase(body);
+  impl->outlines.erase(body);
   impl->bodies().RemoveBody(JPH::BodyID(body));
   impl->bodies().DestroyBody(JPH::BodyID(body));
 }
@@ -314,6 +322,95 @@ int PhysicsWorld::getAwakeCount() const {
   return static_cast<int>(impl->system.GetNumActiveBodies(JPH::EBodyType::RigidBody));
 }
 
+std::vector<Line> PhysicsWorld::debugLines(const Vec3 &center, float radius) const {
+  std::vector<Line> lines;
+  for (const auto &[id, outline] : impl->outlines) {
+    const JPH::Body &body = impl->body(id);
+    const JPH::AABox bounds = body.GetWorldSpaceBounds();
+    if (bounds.GetSqDistanceTo(toJolt(center)) > radius * radius)
+      continue;
+    const Color color = body.IsStatic()      ? Color{150, 150, 150}
+                        : body.IsKinematic() ? Color{255, 220, 60}
+                        : body.IsActive()    ? Color{90, 255, 110}
+                                             : Color{90, 150, 255};
+    const Vec3 origin = getPosition(id);
+    const Quat turn = getOrientation(id);
+    const auto line = [&](const Vec3 &a, const Vec3 &b) {
+      const Vec3 up(0, outline.lift, 0);
+      lines.push_back({origin + turn.rotate(a + up), origin + turn.rotate(b + up), color});
+    };
+    // cung tròn từ góc first tới last, u và v là hai trục của mặt phẳng chứa nó
+    const auto arc = [&](const Vec3 &middle, const Vec3 &u, const Vec3 &v, float first, float last) {
+      static const int PARTS = 16;
+      const auto at = [&](int i) {
+        const float angle = first + (last - first) * i / PARTS;
+        return middle + u * std::cos(angle) + v * std::sin(angle);
+      };
+      for (int i = 0; i < PARTS; i++)
+        line(at(i), at(i + 1));
+    };
+    static const float HALF = 3.1415927f;
+    const Vec3 &size = outline.shape.size;
+    const Vec3 x(size.x, 0, 0), z(0, 0, size.x), y(0, size.x, 0);
+    switch (outline.shape.kind) {
+    case Shape::Kind::BOX:
+      for (const Line &edge : boxLines(size * -0.5f, size * 0.5f, color))
+        line(edge.from, edge.to);
+      break;
+    case Shape::Kind::SPHERE:
+      arc(Vec3(), x, y, 0, HALF * 2);
+      arc(Vec3(), z, y, 0, HALF * 2);
+      arc(Vec3(), x, z, 0, HALF * 2);
+      break;
+    case Shape::Kind::CYLINDER:
+    case Shape::Kind::CAPSULE: {
+      const bool round = outline.shape.kind == Shape::Kind::CAPSULE;
+      const Vec3 end(0, size.y / 2 - (round ? size.x : 0), 0);
+      arc(end, x, z, 0, HALF * 2);
+      arc(end * -1, x, z, 0, HALF * 2);
+      for (const Vec3 &side : {x, x * -1, z, z * -1})
+        line(end + side, end * -1 + side);
+      if (round)
+        for (const Vec3 &side : {x, z}) {
+          arc(end, side, y, 0, HALF);
+          arc(end * -1, side, y, HALF, HALF * 2);
+        }
+      break;
+    }
+    case Shape::Kind::MESH: {
+      // hỏi lại Jolt, vì lưới gốc của game có thể không còn
+      JPH::Shape::GetTrianglesContext context;
+      body.GetShape()->GetTrianglesStart(context, bounds, body.GetCenterOfMassPosition(),
+                                         body.GetRotation(), JPH::Vec3::sReplicate(1));
+      JPH::Float3 corners[3 * 64];
+      while (const int count = body.GetShape()->GetTrianglesNext(context, 64, corners))
+        for (int i = 0; i < count; i++) {
+          const auto at = [&](int k) {
+            const JPH::Float3 &p = corners[i * 3 + k];
+            return Vec3(p.x, p.y, p.z);
+          };
+          lines.push_back({at(0), at(1), color});
+          lines.push_back({at(1), at(2), color});
+          lines.push_back({at(2), at(0), color});
+        }
+      break;
+    }
+    }
+  }
+  for (const Impl::Joint &joint : impl->joints) {
+    const auto end = [&](BodyId body, const JPH::Mat44 &offset) {
+      const JPH::Vec3 local = offset.GetTranslation();
+      return fromJolt(JPH::Vec3(impl->body(body).GetCenterOfMassTransform() * local));
+    };
+    const Vec3 point = end(joint.a, joint.constraint->GetConstraintToBody1Matrix());
+    const Vec3 d = point - center;
+    if (Vec3::multi(d, d) <= radius * radius)
+      lines.push_back({point, fromJolt(JPH::Vec3(impl->body(joint.b).GetCenterOfMassPosition())),
+                       Color{255, 150, 40}});
+  }
+  return lines;
+}
+
 // ---------------------------- Character ----------------------------
 
 struct Character::Impl {
@@ -340,9 +437,11 @@ Character::Character(PhysicsWorld &world, const Vec3 &position, const Settings &
                                                                JPH::Quat::sIdentity(),
                                                                &world.impl->system),
                                      settings.stepHeight});
+  impl->world.outlines[getBody()] = {Shape::capsule(settings.radius, settings.height),
+                                     settings.height / 2};
 }
 
-Character::~Character() = default;
+Character::~Character() { impl->world.outlines.erase(getBody()); }
 
 void Character::move(const Vec3 &walk, float jump, float seconds) {
   JPH::CharacterVirtual &character = *impl->character;

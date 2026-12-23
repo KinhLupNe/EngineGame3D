@@ -1,5 +1,6 @@
 #include "engine/app/Game.h"
 #include "engine/platform/FixedStep.h"
+#include "engine/platform/Profiler.h"
 #include "engine/platform/TerminalDisplay.h"
 #include "engine/platform/WindowDisplay.h"
 #include <algorithm>
@@ -8,7 +9,8 @@
 #include <stdexcept>
 #include <thread>
 
-std::optional<std::string> Engine::option(const std::string &name) const {
+static std::optional<std::string> findOption(const std::vector<std::string> &options,
+                                             const std::string &name) {
   for (const std::string &text : options) {
     if (text == name)
       return "";
@@ -18,7 +20,57 @@ std::optional<std::string> Engine::option(const std::string &name) const {
   return std::nullopt;
 }
 
-static void play(const GameConfig &config, Engine &engine, Game &game) {
+Engine::Engine(std::vector<std::string> given)
+  : audio(findOption(given, "--mute") ? Audio::Output::NONE : Audio::Output::SPEAKERS),
+    options(std::move(given)) {
+}
+
+std::optional<std::string> Engine::option(const std::string &name) const {
+  return findOption(options, name);
+}
+
+void Engine::change(std::unique_ptr<Game> next) { this->next = std::move(next); }
+
+// Bảng soi lỗi ở góc trên trái
+static void drawDebug(Engine &engine, Canvas &canvas, const Font &font) {
+  const auto &entries = Profiler::get().getEntries();
+  const Scene &scene = engine.render.getScene();
+  size_t triangles = 0, particles = 0;
+  for (const Model *model : scene.get_models())
+    if (model->mesh)
+      triangles += model->mesh->indices.size() / 3;
+  for (const Particles *cloud : scene.get_particles())
+    particles += cloud->getParticles().size();
+  std::vector<std::pair<std::string, std::string>> rows;
+  for (const Profiler::Entry &entry : entries) {
+    char number[32];
+    std::snprintf(number, sizeof(number), "%.1f ms", entry.shown);
+    rows.emplace_back(entry.name, number);
+  }
+  rows.emplace_back("vật", std::to_string(scene.get_models().size()));
+  rows.emplace_back("tam giác", std::to_string(triangles));
+  rows.emplace_back("đèn đang bật", std::to_string(scene.get_lights().size()));
+  rows.emplace_back("hạt", std::to_string(particles));
+  rows.emplace_back("tiếng", std::to_string(engine.audio.getVoiceCount()));
+
+  int left = 0, right = 0;
+  for (const auto &[name, value] : rows) {
+    left = (std::max)(left, font.measure(name));
+    right = (std::max)(right, font.measure(value));
+  }
+  // khung hình thấp thì ép các dòng sát lại cho đủ
+  const int line = std::clamp((canvas.getHeight() - 5) / static_cast<int>(rows.size()), 8,
+                              font.getLineHeight() - 2);
+  const int width = left + right + 14;
+  canvas.fillRect({0, 0, width, static_cast<int>(rows.size()) * line + 5}, {0, 0, 0}, 0.6f);
+  for (size_t i = 0; i < rows.size(); i++) {
+    const int y = 1 + static_cast<int>(i) * line;
+    canvas.drawText(font, rows[i].first, 4, y, {{200, 210, 220}});
+    canvas.drawText(font, rows[i].second, width - 4, y, {{255, 230, 120}, 1, true, Align::RIGHT});
+  }
+}
+
+static void play(const GameConfig &config, Engine &engine, Game &first) {
   const bool hasWindow = !engine.option("--terminal"), hasTerminal = !engine.option("--window");
   // chỉ có terminal thì vẽ đúng cỡ nó hiện luôn, vừa nhanh vừa đẹp hơn vẽ to rồi thu nhỏ
   // console cũ của Windows in chữ nhiều màu rất chậm, nên chỉ hiện một nửa mỗi chiều
@@ -31,7 +83,23 @@ static void play(const GameConfig &config, Engine &engine, Game &game) {
       throw std::invalid_argument("--size phải có dạng 320x180");
   engine.render = Render(width, height);
   engine.step = 1 / config.stepsPerSecond;
-  game.start(engine);
+  Game *game = &first;
+  std::unique_ptr<Game> owned; // màn mở bằng change
+  game->start(engine);
+  std::shared_ptr<const Font> debugFont;
+
+  const auto changeGame = [&] {
+    owned.reset(); // màn cũ đi trước, để nó còn dọn được những gì nó thêm vào
+    const FrameBuffer &old = engine.render.getFrameBuffer();
+    engine.render = Render(old.getWidth(), old.getHeight());
+    engine.timers.clear();
+    engine.audio.stopAll();
+    engine.speed = 1;
+    engine.paused = false;
+    owned = std::move(engine.next);
+    game = owned.get();
+    game->start(engine);
+  };
   const FrameBuffer &frame = engine.render.getFrameBuffer();
 
   std::unique_ptr<WindowDisplay> window;
@@ -83,6 +151,10 @@ static void play(const GameConfig &config, Engine &engine, Game &game) {
     }
     if (engine.input.takePress(Key::F1) && terminal)
       terminal->toggleMode();
+    if (engine.input.takePress(Key::F3)) {
+      engine.debug = !engine.debug;
+      engine.render.setDebugLines({});
+    }
     if (engine.input.takePress(Key::F2)) {
       // cỡ kế tiếp lớn hơn cỡ đang dùng, hết thì quay về nhỏ nhất
       static const int SIZES[][2] = {{160, 90}, {214, 120}, {320, 180}, {480, 270}};
@@ -97,13 +169,42 @@ static void play(const GameConfig &config, Engine &engine, Game &game) {
         camera->aspect = engine.getAspect();
     }
 
-    for (int i = 0; i < steps; i++) {
-      game.update(engine);
-      engine.input.endStep();
+    {
+      ProfileScope scope("game");
+      for (int i = 0; i < steps; i++) {
+        engine.step = engine.speed / config.stepsPerSecond;
+        if (engine.paused) {
+          game->updatePaused(engine);
+        } else {
+          engine.timers.update(engine.step);
+          game->update(engine);
+        }
+        engine.input.endStep();
+        if (engine.next)
+          changeGame();
+      }
+      if (const Camera *camera = engine.render.getScene().get_camera())
+        engine.audio.setListener(camera->pos, camera->getForward(), camera->getUp());
+      engine.audio.update(static_cast<float>(steps) / config.stepsPerSecond);
     }
     engine.render.drawFrame();
-    for (Display *display : displays)
-      display->show(frame);
+    {
+      ProfileScope scope("chữ và ảnh");
+      Canvas canvas(engine.render.getFrameBuffer());
+      game->draw(engine, canvas);
+      if (engine.debug) {
+        if (!debugFont)
+          debugFont = engine.assets.font("tahoma.ttf", 10);
+        canvas.clearClip();
+        drawDebug(engine, canvas, *debugFont);
+      }
+    }
+    {
+      ProfileScope scope("đưa ra màn hình");
+      for (Display *display : displays)
+        display->show(frame);
+    }
+    Profiler::get().endFrame(static_cast<double>(steps) / config.stepsPerSecond);
 
     if (currentTime - titleTime >= std::chrono::seconds(1)) {
       const std::wstring hint = hasMouse() ? L" hình/giây - Esc để thả chuột"
@@ -117,16 +218,16 @@ static void play(const GameConfig &config, Engine &engine, Game &game) {
 }
 
 int runGame(int argc, char **argv, const GameConfig &config, Game &game) {
-  Engine engine;
-  engine.options.assign(argv + 1, argv + argc);
-  if (!engine.option("--window") && !engine.option("--here")) {
+  const std::vector<std::string> options(argv + 1, argv + argc);
+  if (!findOption(options, "--window") && !findOption(options, "--here")) {
     std::wstring arguments = L"--here";
-    for (const std::string &text : engine.options)
+    for (const std::string &text : options)
       arguments += L' ' + std::wstring(text.begin(), text.end());
     if (openOwnTerminal(arguments))
       return 0;
   }
   try {
+    Engine engine(options);
     play(config, engine, game);
   } catch (const std::exception &error) {
     showError(config.title, error.what());

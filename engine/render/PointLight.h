@@ -5,8 +5,9 @@
 #ifndef POINT_LIGHT_H
 #define POINT_LIGHT_H
 #include "engine/render/Light.h"
+#include "engine/scene/Roster.h"
 
-class PointLight : public Light {
+class PointLight : public Light, public Listed<PointLight> {
 private:
   Vec3 position;
   float radius; // xa hơn khoảng này thì tối hẳn

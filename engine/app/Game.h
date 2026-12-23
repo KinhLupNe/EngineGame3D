@@ -5,8 +5,13 @@
  */
 #ifndef GAME_H
 #define GAME_H
+#include "engine/app/Assets.h"
+#include "engine/app/Timers.h"
+#include "engine/audio/Audio.h"
+#include "engine/draw/Canvas.h"
 #include "engine/platform/Input.h"
 #include "engine/render/Render.h"
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -19,23 +24,41 @@ struct GameConfig {
   float stepsPerSecond = 60;
 };
 
+class Game;
+
 // những thứ engine đưa cho game dùng
 struct Engine {
   Render render;
   Input input;
-  float step = 1.0f / 60; // một lần update dài bao nhiêu giây
+  Audio audio;
+  Assets assets;
+  Timers timers; // hẹn giờ, tính theo thời gian trong game
+
+  float step = 1.0f / 60; // lần update này dài bao nhiêu giây trong game
+  float speed = 1;        // thời gian trong game trôi nhanh gấp mấy, 0.3 là quay chậm
+  bool paused = false;    // tạm dừng: update và hẹn giờ nghỉ, chỉ updatePaused còn chạy
   bool running = true;    // đặt false để thoát
+  bool debug = false;     // đang bật bảng soi lỗi, F3 để bật tắt
   std::vector<std::string> options;
+
+  explicit Engine(std::vector<std::string> options);
 
   // giá trị của tùy chọn khi mở game, ví dụ option("--hour") với "--hour=21" ra "21"
   std::optional<std::string> option(const std::string &name) const;
+
+  // Chuyển sang màn khác sau khi xong lần update này. Màn cũ bị hủy, cảnh, đèn, trời, sương và
+  // hẹn giờ đều dọn sạch. Nhạc nền vẫn chạy tiếp.
+  void change(std::unique_ptr<Game> next);
 
   float getAspect() const {
     const FrameBuffer &frame = render.getFrameBuffer();
     return static_cast<float>(frame.getWidth()) / static_cast<float>(frame.getHeight());
   }
+
+  std::unique_ptr<Game> next; // màn sắp chuyển tới, dùng change để đặt
 };
 
+// Một màn chơi. Game nhỏ thì chỉ có một.
 class Game {
 public:
   virtual ~Game() = default;
@@ -43,6 +66,12 @@ public:
   virtual void start(Engine &engine) = 0;
 
   virtual void update(Engine &engine) = 0;
+
+  // thay cho update khi engine.paused, để còn bắt phím mà chơi tiếp
+  virtual void updatePaused(Engine &) {}
+
+  // vẽ chữ và ảnh đè lên cảnh, mỗi khung hình một lần, kể cả lúc tạm dừng
+  virtual void draw(Engine &, Canvas &) {}
 };
 
 // Gọi từ main, trả về mã thoát. Tùy chọn có sẵn cho mọi game:
@@ -50,8 +79,9 @@ public:
 //   --ascii     terminal dùng ký tự thay cho ô màu, đang chơi bấm F1 để đổi
 //   --size=320x180  độ phân giải lúc mở. Nếu chỉ có terminal mà máy không có
 //               Windows Terminal từ 1.24 thì là một nửa mỗi chiều cho đỡ chậm.
+//   --mute      không ra tiếng
 //   --here      dùng luôn terminal đang gõ lệnh, không mở cái mới chữ nhỏ
-// F2 đổi độ phân giải ngay trong lúc chơi.
+// F2 đổi độ phân giải ngay trong lúc chơi. F3 bật tắt bảng soi lỗi: mỗi phần tốn mấy ms.
 // Esc thả chuột, bấm lần nữa để thoát.
 int runGame(int argc, char **argv, const GameConfig &config, Game &game);
 #endif

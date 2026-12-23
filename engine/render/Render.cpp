@@ -1,4 +1,5 @@
 #include "engine/render/Render.h"
+#include "engine/platform/Profiler.h"
 #include "engine/math/Math.h"
 #include "engine/platform/Parallel.h"
 #include "engine/render/Rasterization.h"
@@ -9,27 +10,153 @@ static const uint32_t NO_FACE = 0xFFFFFFFF;
 
 void Render::drawFrame() {
   const View view = makeView();
-  poseModels(view);
-  if (shadow)
+  {
+    ProfileScope scope("đặt vật");
+    poseModels(view);
+  }
+  if (shadow) {
+    ProfileScope scope("bóng nắng");
     drawSunShadow();
-  drawSurfaces(view);
-  assignLights(view);
-  if (bounceStrength > 0)
+  }
+  {
+    ProfileScope scope("bề mặt");
+    drawSurfaces(view);
+  }
+  {
+    ProfileScope scope("đèn");
+    assignLights(view);
+  }
+  if (bounceStrength > 0) {
+    ProfileScope scope("sáng hắt");
     updateBounce(view);
+  }
 
-  // chiếu sáng: chỉ tính cho mặt nhìn thấy được, chia từng dòng cho các nhân CPU
-  parallelFor(frameBuffer.getHeight(), [&](int first, int last) {
-    for (int y = first; y < last; y++)
-      for (int x = 0; x < frameBuffer.getWidth(); x++) {
-        const Surface &surface = surfaces[static_cast<size_t>(y) * frameBuffer.getWidth() + x];
-        uint8_t alpha;
-        frameBuffer.set(x, y, surface.face == NO_FACE ? Pixel(sky.at(view.rayAt(x, y)), 0)
-                                                      : shade(x, y, surface, view, alpha));
+  {
+    // chiếu sáng: chỉ tính cho mặt nhìn thấy được, chia từng dòng cho các nhân CPU
+    ProfileScope scope("tô màu");
+    parallelFor(frameBuffer.getHeight(), [&](int first, int last) {
+      for (int y = first; y < last; y++)
+        for (int x = 0; x < frameBuffer.getWidth(); x++) {
+          const Surface &surface = surfaces[static_cast<size_t>(y) * frameBuffer.getWidth() + x];
+          uint8_t alpha;
+          frameBuffer.set(x, y, surface.face == NO_FACE ? Pixel(sky.at(view.rayAt(x, y)), 0)
+                                                        : shade(x, y, surface, view, alpha));
+        }
+    });
+  }
+
+  ProfileScope scope("kính, hạt, nét");
+  drawTranslucents(view);
+  drawParticles(view);
+  drawLines(lines, view);
+  drawLines(debugLines, view);
+}
+
+Vec3 Render::lightAround(const Vec3 &position) const {
+  const Vec3 up(0, 1, 0), down(0, -1, 0);
+  Vec3 light = (shader.ambient(up) + shader.ambient(down)) * 0.5f;
+  const Vec3 sun = shader.getDistantLight().getRadiance(position);
+  if (sun.x > 0 || sun.y > 0 || sun.z > 0)
+    light = light + sun * (0.5f * (shadow ? shadow->lightAt(position, up) : 1.0f));
+  for (const PointLight *lamp : scene.get_lights())
+    light = light + lamp->getRadiance(position) * 0.5f;
+  return light;
+}
+
+// Lượt 5: hạt. Vẽ từ xa tới gần như kính, chỗ hạt chạm vào vật thì mờ dần chứ không cắt phựt.
+void Render::drawParticles(const View &view) {
+  sprites.clear();
+  for (const Particles *cloud : scene.get_particles()) {
+    const Particles::Settings &s = cloud->settings;
+    for (const Particles::Particle &p : cloud->getParticles()) {
+      const Vec3 d = p.position - view.position;
+      const float distance = Vec3::multi(d, view.forward);
+      if (distance <= view.zNear || distance > view.zFar)
+        continue;
+      const float t = p.age / p.life;
+      const float size = s.sizeStart + (s.sizeEnd - s.sizeStart) * t;
+      Sprite sprite;
+      sprite.distance = distance;
+      sprite.x = (Vec3::multi(d, view.right) / distance / view.halfWidth + 1) / 2 * view.width - 0.5f;
+      sprite.y = (Vec3::multi(d, view.up) / distance / view.halfHeight + 1) / 2 * view.height - 0.5f;
+      sprite.size = size;
+      sprite.radius = (std::max)(0.6f, size / (distance * view.pixelSize)); // xa mấy cũng còn một chấm
+      if (sprite.x + sprite.radius < 0 || sprite.y + sprite.radius < 0 ||
+          sprite.x - sprite.radius > view.width || sprite.y - sprite.radius > view.height)
+        continue;
+      sprite.alpha = (s.alphaStart + (s.alphaEnd - s.alphaStart) * t) *
+                     (s.fadeIn > 0 ? (std::min)(1.0f, t / s.fadeIn) : 1.0f);
+      sprite.color = mixColor(s.colorStart, s.colorEnd, t);
+      sprite.glow = s.glow;
+      sprite.additive = s.additive;
+      sprite.position = p.position;
+      sprites.push_back(sprite);
+    }
+  }
+  if (sprites.empty())
+    return;
+  std::sort(sprites.begin(), sprites.end(),
+            [](const Sprite &a, const Sprite &b) { return a.distance > b.distance; });
+
+  // hạt nhỏ nên cả hạt nhận ánh sáng và sương như nhau
+  parallelFor(static_cast<int>(sprites.size()), [&](int first, int last) {
+    for (int i = first; i < last; i++) {
+      Sprite &sprite = sprites[i];
+      const Vec3 light = sprite.glow < 1 ? lightAround(sprite.position) : Vec3();
+      const auto lit = [&](uint8_t channel, float amount) {
+        return static_cast<uint8_t>(channel * (std::min)(1.0f, amount + sprite.glow) + 0.5f);
+      };
+      sprite.color = {lit(sprite.color.r, light.x), lit(sprite.color.g, light.y),
+                      lit(sprite.color.b, light.z)};
+      if (fogEnd > fogStart) {
+        const Vec3 d = sprite.position - view.position;
+        const float fog = std::clamp((std::sqrt(Vec3::multi(d, d)) - fogStart) / (fogEnd - fogStart),
+                                     0.0f, 1.0f);
+        if (sprite.additive) // cộng thêm ánh sáng thì xa quá chỉ việc yếu đi
+          sprite.alpha *= 1 - fog;
+        else
+          sprite.color = mixColor(sprite.color, sky.hazeAt(d), fog);
       }
+    }
   });
 
-  drawTranslucents(view);
-  drawLines(view);
+  static const int BANDS = 12;
+  parallelFor(BANDS, [&](int first, int last) {
+    const int low = view.height * first / BANDS, high = view.height * last / BANDS;
+    for (const Sprite &sprite : sprites) {
+      const int left = (std::max)(0, static_cast<int>(std::ceil(sprite.x - sprite.radius)));
+      const int right = (std::min)(view.width - 1, static_cast<int>(std::floor(sprite.x + sprite.radius)));
+      const int bottom = (std::max)(low, static_cast<int>(std::ceil(sprite.y - sprite.radius)));
+      const int top = (std::min)(high - 1, static_cast<int>(std::floor(sprite.y + sprite.radius)));
+      for (int y = bottom; y <= top; y++)
+        for (int x = left; x <= right; x++) {
+          const float dx = (x - sprite.x) / sprite.radius, dy = (y - sprite.y) / sprite.radius;
+          const float inside = 1 - dx * dx - dy * dy;
+          if (inside <= 0)
+            continue;
+          const Surface &surface = surfaces[static_cast<size_t>(y) * view.width + x];
+          float room = 1;
+          if (surface.face != NO_FACE)
+            room = (distanceAt(surface.depth, view) - sprite.distance) / sprite.size + 0.5f;
+          if (room <= 0)
+            continue; // nằm sau vật
+          // hạt to thì mép nhòe như khói, hạt chỉ vài điểm ảnh thì để đặc cho rõ
+          const float edge = sprite.radius > 2 ? inside : 1.0f;
+          const int amount = static_cast<int>(
+              std::clamp(sprite.alpha * edge * (std::min)(1.0f, room), 0.0f, 1.0f) * 256 + 0.5f);
+          const Pixel &behind = frameBuffer.at(x, y);
+          const auto over = [&](int front, int back) {
+            const int sum = sprite.additive ? back * 256 + front * amount
+                                            : front * amount + back * (256 - amount);
+            return static_cast<uint8_t>((std::min)(255, (sum + 128) >> 8));
+          };
+          const Color &c = sprite.color;
+          frameBuffer.set(x, y, Pixel({over(c.r, behind.r), over(c.g, behind.g), over(c.b, behind.b)},
+                                      (std::max)(uint8_t{1}, over((std::max)({c.r, c.g, c.b}),
+                                                                  behind.light))));
+        }
+    }
+  });
 }
 
 Render::View Render::makeView() const {
@@ -101,21 +228,29 @@ void Render::assignLights(const View &view) {
         tileLights[static_cast<size_t>(row) * columns + column].push_back({light, lampShadow});
   }
 
-  // mỗi đèn một bản đồ bóng riêng, nên mỗi nhân CPU lo vài đèn
-  parallelFor(static_cast<int>(shadowed.size()), [&](int first, int last) {
+  // Mỗi việc là một mặt của một đèn. Chia nhỏ vậy thì đèn nặng không bắt các nhân khác ngồi chờ.
+  struct Work {
+    int light, side;
+  };
+  std::vector<Work> work;
+  for (const int number : shadowed) {
+    lampShadows[number].begin(*lights[number], bounceStrength > 0);
+    for (int side = 0; side < lampShadows[number].getSideCount(); side++)
+      work.push_back({number, side});
+  }
+  parallelFor(static_cast<int>(work.size()), [&](int first, int last) {
     for (int i = first; i < last; i++) {
-      const PointLight &light = *lights[shadowed[i]];
-      LampShadow &map = lampShadows[shadowed[i]];
-      map.begin(light, bounceStrength > 0);
+      const PointLight &light = *lights[work[i].light];
+      LampShadow &map = lampShadows[work[i].light];
       for (const Posed &item : posed) {
         const Vec3 d = item.center - light.getPosition();
         const float limit = light.getRadius() + item.radius;
-        if (Vec3::multi(d, d) > limit * limit)
+        if (Vec3::multi(d, d) > limit * limit || !map.sees(work[i].side, item.center, item.radius))
           continue; // ánh đèn không tới
         eachBlocker(item, 0, item.model->mesh->indices.size(),
                     [&](const Vec3 &a, const Vec3 &b, const Vec3 &c, uint32_t triangle,
                         const Texture *texture, const Vec2 *uv) {
-          map.addTriangle(a, b, c, triangle, texture, uv);
+          map.addTriangle(work[i].side, a, b, c, triangle, texture, uv);
         });
       }
     }
@@ -188,7 +323,15 @@ void Render::poseModels(const View &view) {
       };
       item.center = move((low + high) * 0.5f);
       const Vec3 half = (high - low) * 0.5f;
-      const Vec3 stretched(half.x * model.scale.x, half.y * model.scale.y, half.z * model.scale.z);
+      Vec3 scale = model.scale;
+      if (model.getParent()) { // độ lớn thật là độ dài ba cột của ma trận
+        const auto length = [&](int i) {
+          return std::sqrt(world.m[0][i] * world.m[0][i] + world.m[1][i] * world.m[1][i] +
+                           world.m[2][i] * world.m[2][i]);
+        };
+        scale = Vec3(length(0), length(1), length(2));
+      }
+      const Vec3 stretched(half.x * scale.x, half.y * scale.y, half.z * scale.z);
       item.radius = std::sqrt(Vec3::multi(stretched, stretched));
 
       item.seen = model.visible && isInView(item.center, item.radius, view);
@@ -648,7 +791,7 @@ void Render::drawTranslucents(const View &view) {
     });
 }
 
-void Render::drawLines(const View &view) {
+void Render::drawLines(const std::vector<Line> &lines, const View &view) {
   const int width = frameBuffer.getWidth(), height = frameBuffer.getHeight();
   for (const Line &line : lines) {
     // đổi sang hệ trục của camera: x sang phải, y lên trên, z về phía trước

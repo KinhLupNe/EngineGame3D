@@ -10,6 +10,7 @@
 #include "engine/render/FragmentShader.h"
 #include "engine/render/FrameBuffer.h"
 #include "engine/render/LampShadow.h"
+#include "engine/render/Line.h"
 #include "engine/render/Pipeline.h"
 #include "engine/render/Rasterization.h"
 #include "engine/render/ShadowMap.h"
@@ -18,12 +19,6 @@
 #include <functional>
 #include <optional>
 #include <vector>
-
-// đoạn thẳng trong thế giới, dày một điểm ảnh, bị vật phía trước che
-struct Line {
-  Vec3 from, to;
-  Color color;
-};
 
 class Render {
 private:
@@ -119,6 +114,16 @@ private:
     const LampShadow *shadow; // nullptr là không đổ bóng
   };
 
+  // một hạt đã tính ra chỗ trên màn hình
+  struct Sprite {
+    Vec3 position;
+    float distance, x, y, radius; // radius tính bằng điểm ảnh
+    float size;                   // bán kính thật trong thế giới
+    float alpha, glow;
+    Color color;
+    bool additive;
+  };
+
   Scene scene;
   FrameBuffer frameBuffer;
   FragmentShader shader;
@@ -148,7 +153,8 @@ private:
   BounceLight bounce;
   std::vector<LitPatch> patches;
   std::vector<BounceLight::Source> bounceSources;
-  std::vector<Line> lines;
+  std::vector<Line> lines, debugLines;
+  std::vector<Sprite> sprites;
 
   // tìm chỗ đứng và quả cầu bao quanh của mọi model, vật nào không cần tới thì bỏ sớm
   void poseModels(const View &view);
@@ -171,7 +177,12 @@ private:
 
   void drawTranslucents(const View &view);
 
-  void drawLines(const View &view);
+  // ánh sáng rơi vào một điểm từ mọi phía, cho thứ không có mặt phẳng như khói
+  Vec3 lightAround(const Vec3 &position) const;
+
+  void drawParticles(const View &view);
+
+  void drawLines(const std::vector<Line> &lines, const View &view);
 
   View makeView() const;
 
@@ -229,6 +240,9 @@ public:
 
   const FrameBuffer &getFrameBuffer() const { return frameBuffer; }
 
+  // để vẽ chữ và ảnh đè lên, xem Canvas
+  FrameBuffer &getFrameBuffer() { return frameBuffer; }
+
   // trời một màu, không có mặt trời
   void setBackground(const Color &color) {
     sky = Sky();
@@ -246,12 +260,13 @@ public:
   // các đoạn thẳng vẽ đè lên cảnh, giữ nguyên tới lần gọi sau
   void setLines(std::vector<Line> lines) { this->lines = std::move(lines); }
 
+  // như setLines nhưng để riêng cho việc soi lỗi, không đụng tới nét vẽ của game
+  void setDebugLines(std::vector<Line> lines) { debugLines = std::move(lines); }
+
   // Hàm trả về true nếu giữa hai điểm có vật cản. Có nó thì ánh đuốc không xuyên tường.
   // Chỉ dùng cho đèn không bật đổ bóng. Hàm bị gọi từ nhiều luồng cùng lúc.
   void setLightBlocker(std::function<bool(const Vec3 &from, const Vec3 &to)> blocker) {
     lightBlocker = std::move(blocker);
   }
 };
-// mười hai cạnh của một hộp, dùng cho setLines
-std::vector<Line> boxLines(const Vec3 &min, const Vec3 &max, const Color &color);
 #endif

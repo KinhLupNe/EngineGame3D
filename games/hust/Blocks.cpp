@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <cstdlib>
 
-enum Image {
+enum BlockImage {
   STONE_IMAGE, DIRT_IMAGE, GRASS_TOP_IMAGE, GRASS_SIDE_IMAGE, BRICK_IMAGE, WOOD_SIDE_IMAGE,
   WOOD_TOP_IMAGE, LEAVES_IMAGE, GLASS_IMAGE, IMAGE_COUNT
 };

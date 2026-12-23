@@ -30,55 +30,65 @@ void LampShadow::begin(const PointLight &lamp, bool keepTriangles) {
   triangles.resize(keepTriangles ? closeness.size() : 0);
 }
 
-void LampShadow::addTriangle(const Vec3 &a, const Vec3 &b, const Vec3 &c, uint32_t triangle,
+bool LampShadow::sees(int side, const Vec3 &center, float radius) const {
+  const Side &s = sides[side];
+  const Vec3 d = center - lamp->getPosition();
+  const float ahead = Vec3::multi(d, s.forward);
+  if (ahead + radius < NEAREST)
+    return false;
+  // khoảng cách tới mặt bên của khung nhìn, âm là nằm ngoài
+  const float limit = -radius * std::sqrt(1 + reach * reach);
+  return ahead * reach - std::abs(Vec3::multi(d, s.right)) >= limit &&
+         ahead * reach - std::abs(Vec3::multi(d, s.up)) >= limit;
+}
+
+void LampShadow::addTriangle(int side, const Vec3 &a, const Vec3 &b, const Vec3 &c, uint32_t triangle,
                              const Texture *texture, const Vec2 *uv) {
   const Vec3 &origin = lamp->getPosition();
   const Vec3 p[3] = {a - origin, b - origin, c - origin};
   if (Vec3::multi((p[1] - p[0]) * (p[2] - p[1]), p[0]) >= 0)
     return; // quay lưng với đèn, mặt trước của vật đã che rồi
 
-  for (size_t side = 0; side < sides.size(); side++) {
-    const Side &s = sides[side];
-    Vec4 corners[3];
-    for (int i = 0; i < 3; i++) {
-      const float w = Vec3::multi(s.forward, p[i]);
-      corners[i] = Vec4(Vec3::multi(s.right, p[i]) / reach, Vec3::multi(s.up, p[i]) / reach,
-                        w - 2 * NEAREST, w);
-    }
-    ClipPolygon polygon(corners[0], corners[1], corners[2]);
-    if (!clipPolygon(polygon))
-      continue;
-
-    ScreenPoint points[ClipPolygon::MAX_VERTICES];
-    for (int i = 0; i < polygon.count; i++) {
-      const Vec4 &v = polygon.vertices[i].position;
-      points[i] = {(v.x / v.w + 1) / 2 * size - 0.5f, (v.y / v.w + 1) / 2 * size - 0.5f, 1 / v.w};
-    }
-    const size_t start = side * size * size;
-    for (int i = 1; i + 1 < polygon.count; i++)
-      rasterizeTriangle(points[0], points[i], points[i + 1], size, size,
-                        [&](int x, int y, float close, float wq, float wr) {
-                          const size_t cell = start + static_cast<size_t>(y) * size + x;
-                          if (close <= closeness[cell])
-                            return;
-                          if (texture) {
-                            const ClipVertex &v0 = polygon.vertices[0], &v1 = polygon.vertices[i],
-                                             &v2 = polygon.vertices[i + 1];
-                            const float k0 = (1 - wq - wr) * points[0].z / close;
-                            const float k1 = wq * points[i].z / close;
-                            const float k2 = wr * points[i + 1].z / close;
-                            const float bb = v0.b * k0 + v1.b * k1 + v2.b * k2;
-                            const float cc = v0.c * k0 + v1.c * k1 + v2.c * k2;
-                            const float u = uv[0].x + (uv[1].x - uv[0].x) * bb + (uv[2].x - uv[0].x) * cc;
-                            const float v = uv[0].y + (uv[1].y - uv[0].y) * bb + (uv[2].y - uv[0].y) * cc;
-                            if (texture->sample(u, v).alpha < 128)
-                              return;
-                          }
-                          closeness[cell] = close;
-                          if (!triangles.empty())
-                            triangles[cell] = triangle;
-                        });
+  const Side &s = sides[side];
+  Vec4 corners[3];
+  for (int i = 0; i < 3; i++) {
+    const float w = Vec3::multi(s.forward, p[i]);
+    corners[i] = Vec4(Vec3::multi(s.right, p[i]) / reach, Vec3::multi(s.up, p[i]) / reach,
+                      w - 2 * NEAREST, w);
   }
+  ClipPolygon polygon(corners[0], corners[1], corners[2]);
+  if (!clipPolygon(polygon))
+    return;
+
+  ScreenPoint points[ClipPolygon::MAX_VERTICES];
+  for (int i = 0; i < polygon.count; i++) {
+    const Vec4 &v = polygon.vertices[i].position;
+    points[i] = {(v.x / v.w + 1) / 2 * size - 0.5f, (v.y / v.w + 1) / 2 * size - 0.5f, 1 / v.w};
+  }
+  const size_t start = static_cast<size_t>(side) * size * size;
+  for (int i = 1; i + 1 < polygon.count; i++)
+    rasterizeTriangle(points[0], points[i], points[i + 1], size, size,
+                      [&](int x, int y, float close, float wq, float wr) {
+                        const size_t cell = start + static_cast<size_t>(y) * size + x;
+                        if (close <= closeness[cell])
+                          return;
+                        if (texture) {
+                          const ClipVertex &v0 = polygon.vertices[0], &v1 = polygon.vertices[i],
+                                           &v2 = polygon.vertices[i + 1];
+                          const float k0 = (1 - wq - wr) * points[0].z / close;
+                          const float k1 = wq * points[i].z / close;
+                          const float k2 = wr * points[i + 1].z / close;
+                          const float bb = v0.b * k0 + v1.b * k1 + v2.b * k2;
+                          const float cc = v0.c * k0 + v1.c * k1 + v2.c * k2;
+                          const float u = uv[0].x + (uv[1].x - uv[0].x) * bb + (uv[2].x - uv[0].x) * cc;
+                          const float v = uv[0].y + (uv[1].y - uv[0].y) * bb + (uv[2].y - uv[0].y) * cc;
+                          if (texture->sample(u, v).alpha < 128)
+                            return;
+                        }
+                        closeness[cell] = close;
+                        if (!triangles.empty())
+                          triangles[cell] = triangle;
+                      });
 }
 
 const LampShadow::Side &LampShadow::sideOf(const Vec3 &d, int &index) const {

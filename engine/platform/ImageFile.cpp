@@ -1,4 +1,5 @@
 #include "engine/platform/ImageFile.h"
+#include <algorithm>
 #include <stdexcept>
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -26,7 +27,7 @@ struct ComSession {
 };
 
 // open(factory, decoder) mở ảnh từ file hoặc từ bộ nhớ
-template <typename Open> static Texture decode(const std::string &name, Open open) {
+template <typename Open> static Image decode(const std::string &name, Open open) {
   const ComSession session;
   ComPtr<IWICImagingFactory> factory;
   ComPtr<IWICBitmapDecoder> decoder;
@@ -42,8 +43,8 @@ template <typename Open> static Texture decode(const std::string &name, Open ope
                                 WICBitmapPaletteTypeCustom), name);
   UINT width = 0, height = 0;
   require(converter->GetSize(&width, &height), name);
-  if (width != height || width == 0 || (width & (width - 1)) != 0 || width > 4096)
-    throw std::runtime_error("Image must be square, side 16, 32, 64...: " + name);
+  if (width == 0 || height == 0 || width > 8192 || height > 8192)
+    throw std::runtime_error("Image is empty or larger than 8192: " + name);
 
   std::vector<BYTE> bytes(static_cast<size_t>(width) * height * 4);
   require(converter->CopyPixels(nullptr, width * 4, static_cast<UINT>(bytes.size()), bytes.data()),
@@ -52,18 +53,36 @@ template <typename Open> static Texture decode(const std::string &name, Open ope
   texels.reserve(static_cast<size_t>(width) * height);
   for (size_t i = 0; i < bytes.size(); i += 4)
     texels.push_back({{bytes[i], bytes[i + 1], bytes[i + 2]}, bytes[i + 3]});
-  return Texture(static_cast<int>(width), std::move(texels));
+  return Image(static_cast<int>(width), static_cast<int>(height), std::move(texels));
 }
 
-Texture loadTexture(const std::filesystem::path &path) {
+// Ảnh dán lên vật phải vuông và cạnh là 16, 32, 64... Ảnh khác cỡ thì kéo giãn cho vừa, tọa độ
+// dán vẫn từ 0 tới 1 nên nhìn lên vật không bị méo.
+static Texture toTexture(const Image &image) {
+  int size = 1;
+  while (size < image.getWidth() || size < image.getHeight())
+    size *= 2;
+  size = (std::min)(size, 4096);
+  std::vector<Texel> texels;
+  texels.reserve(static_cast<size_t>(size) * size);
+  for (int y = 0; y < size; y++)
+    for (int x = 0; x < size; x++)
+      texels.push_back(image.at(static_cast<int>((x + 0.5) * image.getWidth() / size),
+                                static_cast<int>((y + 0.5) * image.getHeight() / size)));
+  return Texture(size, std::move(texels));
+}
+
+Image loadImage(const std::filesystem::path &path) {
   return decode(path.string(), [&](IWICImagingFactory *factory, IWICBitmapDecoder **decoder) {
     return factory->CreateDecoderFromFilename(path.c_str(), nullptr, GENERIC_READ,
                                               WICDecodeMetadataCacheOnDemand, decoder);
   });
 }
 
+Texture loadTexture(const std::filesystem::path &path) { return toTexture(loadImage(path)); }
+
 Texture loadTexture(const void *bytes, size_t size, const std::string &name) {
-  return decode(name, [&](IWICImagingFactory *factory, IWICBitmapDecoder **decoder) {
+  return toTexture(decode(name, [&](IWICImagingFactory *factory, IWICBitmapDecoder **decoder) {
     ComPtr<IWICStream> stream;
     HRESULT result = factory->CreateStream(&stream);
     if (SUCCEEDED(result))
@@ -73,5 +92,5 @@ Texture loadTexture(const void *bytes, size_t size, const std::string &name) {
       result = factory->CreateDecoderFromStream(stream.Get(), nullptr,
                                                 WICDecodeMetadataCacheOnDemand, decoder);
     return result;
-  });
+  }));
 }

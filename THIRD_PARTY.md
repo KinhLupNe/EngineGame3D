@@ -28,6 +28,14 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
+## stb_truetype 1.28
+
+Vẽ chữ từ file phông, nằm ở `third_party/stb`. Tác giả Sean Barrett, public domain hoặc MIT, xem `third_party/stb/LICENSE`. Mã nguồn: https://github.com/nothings/stb
+
+## miniaudio 0.11.26
+
+Phát âm thanh, nằm ở `third_party/miniaudio`. Tác giả David Reid, public domain hoặc MIT No Attribution, xem `third_party/miniaudio/LICENSE`. Mã nguồn: https://github.com/mackron/miniaudio
+
 ## KayKit: Adventurers Character Pack 1.0
 
 Nhân vật hiệp sĩ và các động tác, `games/physics_demo/assets/knight.glb`. Tác giả Kay Lousberg, www.kaylousberg.com. Giấy phép CC0 1.0, dùng tự do kể cả bán: http://creativecommons.org/publicdomain/zero/1.0/

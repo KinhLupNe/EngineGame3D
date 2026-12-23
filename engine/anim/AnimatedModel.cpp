@@ -162,6 +162,8 @@ void AnimatedModel::update(float seconds) {
     const int parent = file->bones[i].parent;
     bones[i] = parent >= 0 ? bones[parent] * matrixOf(pose[i]) : matrixOf(pose[i]);
   }
+  for (auto &[bone, anchor] : anchors)
+    placeAnchor(bone, anchor);
   pullMeshes();
 }
 
@@ -209,6 +211,27 @@ void AnimatedModel::pullMeshes() {
       }
     }
   });
+}
+
+void AnimatedModel::placeAnchor(int bone, Model &anchor) const {
+  const Mat4 &m = bones[bone];
+  const auto column = [&](int i) { return Vec3(m.m[0][i], m.m[1][i], m.m[2][i]); };
+  const auto length = [](const Vec3 &v) { return std::sqrt(Vec3::multi(v, v)); };
+  const Vec3 x = column(0), y = column(1), z = column(2);
+  anchor.position = position + orientation.rotate(column(3) * scale);
+  anchor.orientation =
+      orientation * Quat::fromAxes(x.normalize(), y.normalize(), z.normalize());
+  anchor.scale = Vec3(length(x), length(y), length(z)) * scale;
+}
+
+Model &AnimatedModel::getBone(const std::string &name) {
+  const int bone = file->findBone(name);
+  if (bone < 0)
+    throw std::invalid_argument("Model has no bone named " + name);
+  const auto [found, added] = anchors.try_emplace(bone);
+  if (added)
+    placeAnchor(bone, found->second);
+  return found->second;
 }
 
 Vec3 AnimatedModel::getBonePosition(const std::string &name) const {

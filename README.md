@@ -102,10 +102,13 @@ https://github.com/user-attachments/assets/3aa335b5-0aa1-4bc7-b1d4-7adcd95303ec
 engine/       Phần dùng chung cho mọi thể loại game, không gọi tới modules/ hay games/
   math/       Toán vector và ma trận
   render/     Pipeline, cắt xén, tô tam giác, ánh sáng, texture, trời, khung hình
-  scene/      Camera (góc nhìn thứ nhất và thứ ba, né tường, phóng to, rung), mesh, model, cảnh
+  scene/      Camera (góc nhìn thứ nhất và thứ ba, né tường, phóng to, rung), mesh, model, hạt, cảnh
   anim/       Nhân vật có xương: đọc file glTF (.glb), làm động tác, pha chuyển mượt
+  draw/       Vẽ chữ (có tiếng Việt), ảnh và ô màu đè lên khung hình
+  audio/      Tiếng động, tiếng theo vị trí, nhạc nền
+  data/       Lưu và đọc dữ liệu dạng JSON
   physics/    Vật lý: rơi, nảy, lăn, chồng, khớp nối, nhân vật đi trên dốc, bắn tia
-  app/        Vòng lặp chung: cửa sổ, terminal, phím chuột, nhịp thời gian
+  app/        Vòng lặp chung, chuyển màn, tạm dừng, hẹn giờ, kho tài nguyên
   platform/   Cửa sổ, terminal, phím và chuột, nhịp thời gian, đọc ảnh, tìm file assets
 modules/      Phần phụ, game nào cần thì bật trong CMakeLists.txt
   voxel/      Thế giới ghép từ khối vuông, chia mảnh, bắn tia; loại khối do game tự khai báo
@@ -140,7 +143,7 @@ Sau khi build, chạy `out\build\x64-release\games\hust\hust.exe`.
 | `hust.exe --terminal` | chỉ terminal, bằng ô màu |
 | `hust.exe --terminal --ascii` | chỉ terminal, bằng ký tự |
 
-Game tự mở một terminal riêng chữ nhỏ, đủ 320 x 180 điểm. Máy có Windows Terminal từ 1.24 thì game dùng console đi kèm nó, vẽ chữ bằng GPU nên mượt; không có thì dùng console cũ với 160 x 90 điểm. Bấm `F2` trong game để đổi giữa 160x90, 214x120, 320x180 và 480x270, càng nét càng chậm, hoặc mở bằng `--size=320x180`. Thêm `--hour=21` để bắt đầu lúc 21 giờ trong game. Thêm `--here` nếu muốn chơi ngay trong terminal đang gõ lệnh, khi đó hình tự co cho vừa nên sẽ thô hơn.
+Game tự mở một terminal riêng chữ nhỏ, đủ 320 x 180 điểm. Máy có Windows Terminal từ 1.24 thì game dùng console đi kèm nó, vẽ chữ bằng GPU nên mượt; không có thì dùng console cũ với 160 x 90 điểm. Bấm `F2` trong game để đổi giữa 160x90, 214x120, 320x180 và 480x270, càng nét càng chậm, hoặc mở bằng `--size=320x180`. Thêm `--hour=21` để bắt đầu lúc 21 giờ trong game. Thêm `--mute` để tắt tiếng. Thêm `--here` nếu muốn chơi ngay trong terminal đang gõ lệnh, khi đó hình tự co cho vừa nên sẽ thô hơn.
 
 | Phím | Việc |
 |---|---|
@@ -152,12 +155,13 @@ Game tự mở một terminal riêng chữ nhỏ, đủ 320 x 180 điểm. Máy 
 | `F` | bật tắt bay, khi bay thì `dấu cách` lên, `Shift` xuống |
 | `F1` | terminal đổi giữa ô màu và ký tự |
 | `F2` | đổi độ phân giải |
+| `F3` | bảng soi lỗi: mỗi phần tốn mấy ms, bao nhiêu vật, đèn, hạt, tiếng |
 | `T` | giữ để thời gian trôi nhanh |
 | `Esc` | thả chuột (bấm chuột vào game để giữ lại), bấm lần nữa để thoát |
 
 Có rất nhiều game mà tôi sẽ phát triển dựa vào engine này, bạn vào thư mục game, chỉ cần gọi ra là trải nghiệm game đó
 
-Cảnh vật lý: chạy `out\build\x64-release\games\physics_demo\physics_demo.exe`. Chuột trái bắn bóng, chuột phải bắn thùng, `F` chém kiếm, `V` đổi góc nhìn thứ nhất và thứ ba, lăn chuột để lùi xa hay lại gần, giữ `C` để phóng to, `R` dựng lại. `N` đổi ngày đêm, `L` bật tắt đèn pin. Thêm `--night` để vào thẳng ban đêm.
+Cảnh vật lý: chạy `out\build\x64-release\games\physics_demo\physics_demo.exe`. Chuột trái bắn bóng, chuột phải bắn thùng, `F` chém kiếm, `V` đổi góc nhìn thứ nhất và thứ ba, lăn chuột để lùi xa hay lại gần, giữ `C` để phóng to, `R` dựng lại. `N` đổi ngày đêm, `L` bật tắt đèn pin, giữ `G` để quay chậm, `P` tạm dừng, `K` lưu chỗ đứng, `J` về chỗ đã lưu, `F3` xem khung va chạm. Thêm `--night` để vào thẳng ban đêm.
 
 ### Đưa nhân vật vào game
 
@@ -174,6 +178,36 @@ knight.position = ...;
 knight.play("Walking_A");              // đổi động tác thì tự pha cho mượt
 knight.playOver("1H_Melee_Attack_Chop", "spine"); // vừa đi vừa chém
 knight.update(engine.step);
+```
+
+### Những món hay dùng
+
+```cpp
+// chữ và ảnh, vẽ trong hàm draw(Engine &engine, Canvas &canvas)
+canvas.drawText(*font, "Xin chào", 5, 5, {{255, 230, 120}}); // font = engine.assets.font("tahoma.ttf", 10)
+canvas.drawImage(*icon, {10, 30, 16, 16});                    // icon = engine.assets.image("icon.png")
+
+// tiếng
+engine.audio.playAt(engine.assets.sound("boom.wav"), position);
+engine.audio.playMusic(engine.assets.path("nhac.mp3"), 0.6f);
+
+// hẹn giờ, quay chậm, tạm dừng, chuyển màn
+engine.timers.after(2, [this] { openDoor(); });
+engine.speed = 0.3f;
+engine.paused = true;
+engine.change(std::make_unique<Level2>());
+
+// gắn vật vào vật, hay vào tay nhân vật
+lantern.attachTo(knight.getBone("handslot.l"));
+
+// hạt
+Particles fire(Particles::fire());
+scene.addParticles(&fire);   // rồi gọi fire.update(engine.step) mỗi bước
+
+// lưu
+Data save;
+save["player"]["position"] = position;
+saveData(savePath("save.json"), save);
 ```
 
 ### Làm game mới

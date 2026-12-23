@@ -45,6 +45,11 @@ add_library(engine STATIC
         engine/anim/AnimatedModel.cpp
         engine/anim/ModelFile.cpp
         engine/app/RunGame.cpp
+        engine/app/Assets.cpp
+        engine/audio/Audio.cpp
+        engine/data/Data.cpp
+        engine/draw/Canvas.cpp
+        engine/draw/Font.cpp
         engine/math/Math.cpp
         engine/physics/Body.cpp
         engine/platform/AssetPath.cpp
@@ -71,6 +76,7 @@ add_library(engine STATIC
         engine/scene/CameraRig.cpp
         engine/scene/Mesh.cpp
         engine/scene/Model.cpp
+        engine/scene/Particles.cpp
         engine/scene/Scene.cpp
 )
 
