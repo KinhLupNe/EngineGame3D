@@ -7,6 +7,7 @@
 #ifndef MODEL_FILE_H
 #define MODEL_FILE_H
 #include "engine/math/Quat.h"
+#include "engine/scene/Material.h"
 #include "engine/scene/Mesh.h"
 #include <array>
 #include <filesystem>
@@ -38,6 +39,7 @@ struct ModelFile {
   struct Part {
     std::string name;
     Mesh mesh; // chưa bị xương kéo
+    Look look; // bóng, sáng, thủy tinh như trong file
     int bone;  // xương mà mảnh gắn vào, dùng khi glue trống (đồ cứng như kiếm, mũ)
     std::vector<Glue> glue;           // khớp với mesh.vertices
     std::vector<int> joints;          // xương nào
@@ -70,6 +72,7 @@ struct ModelFile {
   std::vector<Bone> bones;
   std::vector<Part> parts;
   std::vector<Clip> clips;
+  std::vector<std::filesystem::path> sources; // file .bin, file ảnh nằm cạnh mà nó dùng
   int version = 0; // tăng khi file được nạp lại lúc đang chạy, xem Assets::refresh
 
   // -1 nếu không có
@@ -78,7 +81,8 @@ struct ModelFile {
   int findClip(const std::string &name) const;
 };
 
-// Lỗi thì ném std::runtime_error, nói rõ file nào
+// Lỗi thì ném std::runtime_error, nói rõ file nào. Trong file có gì engine chưa vẽ được (ảnh gồ ghề,
+// biến hình khuôn mặt...) thì vẫn mở, và ghi một dòng vào nhật ký cho biết đã bỏ qua những gì.
 std::shared_ptr<ModelFile> loadModelFile(const std::filesystem::path &path);
 
 // file mốc đi kèm mô hình này

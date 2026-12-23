@@ -222,6 +222,16 @@ door->model.material = engine.materials.get("gỗ");
 bodies.update(*physics, engine.stage); // StageBodies: cho vật của màn tham gia vật lý
 ```
 
+Mỗi vật có phần `Ghi chú cho game` ở cuối bảng Thuộc tính, gõ gì vào đó cũng được và code đọc ra, khỏi phải mã hóa vào tên:
+
+```cpp
+engine.stage.load(door->notes["sang màn"].text());
+```
+
+Thêm bớt vật giữa lúc chơi (`stage.add`, `stage.remove`, `stage.addPrefab`) thì `StageBodies` chỉ đụng tới đúng vật đó, những vật khác vẫn lăn tiếp. `stage.getRun()` đổi khi mở màn hay bấm Chạy, lúc đó game mới cần đưa người chơi về chỗ xuất phát.
+
+**Lưu không làm mất đồ cũ:** đang chơi mà bấm lưu thì ghi màn như lúc dựng, không ghi đống thùng đã đổ. File hỏng, hay file của màn khác trùng tên, thì được cất thành `man1.json.cu` trước khi ghi đè.
+
 ### Nhật ký và báo lỗi
 
 `Log::info`, `Log::warn`, `Log::error` tự ghi kèm file và dòng. Nhật ký nằm ở `%APPDATA%\EngineGame3D\<tên game>\log.txt`, lần chạy trước là `log-truoc.txt`.
@@ -258,6 +268,8 @@ knight.play("Walking_A");              // đổi động tác thì tự pha cho 
 knight.playOver("1H_Melee_Attack_Chop", "spine"); // vừa đi vừa chém
 knight.update(engine.step);
 ```
+
+Engine đọc được từ file glTF: xương, động tác, ảnh màu (nằm trong file, nằm cạnh, hay nhúng dạng chữ), màu tô ở đỉnh, màu vật liệu, độ bóng, phát sáng, thủy tinh, chỗ thủng, trong mờ. Chưa đọc: ảnh gồ ghề (normal map), ảnh độ bóng, ảnh phát sáng, biến hình khuôn mặt (shape key). Gặp những thứ này thì vẫn mở mô hình và nhắc một dòng trong Log. File nén kiểu Draco hay meshopt thì không mở được, lúc xuất từ Blender đừng chọn Compression. File `.fbx`, `.obj` thì mở bằng Blender rồi xuất ra `.glb`.
 
 Đứng, đi, chạy trộn vào nhau theo tốc độ, và mốc báo đúng lúc chân chạm đất:
 
@@ -356,6 +368,18 @@ int main(int argc, char **argv) {
   return runGame(argc, argv, GameConfig{L"Game của tôi"}, game);
 }
 ```
+
+Đặt thêm `config.saveName = "tengame"` để ván lưu nằm trong thư mục tên đó. Không đặt thì lấy tên file `.exe`, sau này đổi tên file là người chơi mất ván.
+
+### Đưa game cho người khác
+
+```bash
+.\build.cmd pack physics_demo
+```
+
+Ra `out\pack\physics_demo.zip`, giải nén ở máy nào cũng chạy được, không phải cài thêm gì (Windows 10 bản 1903 trở lên). Trong bản này `F3` và `F12` tắt sẵn, mở lại bằng `--tools` hoặc `config.playerTools = true`. Không muốn mở kèm terminal thì đặt `config.terminal = false`.
+
+File `out\pack\physics_demo.pdb` đừng gửi đi mà giữ lại: người chơi gửi `sap.dmp` về thì cần nó để biết sập ở dòng nào.
 
 ### Thay ảnh cho khối
 

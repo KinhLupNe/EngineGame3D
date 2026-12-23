@@ -1,8 +1,9 @@
 /**
  * @file Assets.h
  * @brief Kho tài nguyên: mỗi file chỉ đọc một lần rồi mọi nơi dùng chung
- * @detail Kho không giữ hộ. Còn ai dùng thì còn trong bộ nhớ, không ai dùng nữa thì tự giải phóng,
- * lần sau hỏi lại sẽ đọc lại. Tên file tính từ thư mục assets nằm cạnh file chạy.
+ * @detail Kho giữ hộ tới khi sang màn: Engine::change dựng xong màn mới thì thứ gì không ai dùng mới bị
+ * bỏ, thứ cả hai màn cùng dùng thì khỏi đọc lại. Nên cứ hỏi thẳng lúc cần, ví dụ
+ * playAt(engine.assets.sound("boom.wav"), ...). Tên file tính từ thư mục assets nằm cạnh file chạy.
  * Thiếu file hay file hỏng thì ném std::runtime_error.
  */
 #ifndef ASSETS_H
@@ -21,9 +22,13 @@ private:
   using Time = std::filesystem::file_time_type;
 
   struct Slot {
-    std::weak_ptr<const void> item;
+    std::shared_ptr<const void> item;
     // đọc lại từ file rồi ghi đè lên đúng chỗ cũ, nên mọi nơi đang dùng đều thấy bản mới
-    std::function<void(const void *old)> reload;
+    std::function<void()> reload;
+  };
+  struct User {
+    std::function<void()> changed;
+    bool always; // không thì sang màn là thôi theo dõi
   };
   // một file đang theo dõi. Chờ giờ sửa đứng yên qua hai lần xem rồi mới đọc, kẻo phần mềm vẽ
   // còn đang ghi dở.
@@ -31,13 +36,18 @@ private:
     std::filesystem::path path;
     Time known{}, last{};
     // Một ảnh có thể vừa dán lên vật vừa vẽ lên màn hình, cả hai cùng phải đổi
-    std::map<std::string, std::function<void()>> users;
+    std::map<std::string, User> users;
   };
 
   std::map<std::string, Slot> kept;
   std::map<std::string, Watched> watched;
   Audio *audio = nullptr;
   int reloads = 0;
+
+  void forgetUser(const std::string &user);
+
+  // mô hình .gltf lấy thêm dữ liệu từ file nằm cạnh, đổi file nào cũng phải đọc lại
+  void watchSources(const std::string &key, const ModelFile &file);
 
   template <typename T, typename Load>
   std::shared_ptr<const T> find(const std::string &key, const std::vector<std::filesystem::path> &files, Load load);
@@ -68,8 +78,21 @@ public:
   // vật mẫu đều được. File hỏng thì ghi lỗi và giữ bản cũ.
   void refresh();
 
-  // Theo dõi thêm một file, đổi thì gọi changed. Gọi lại cùng user thì thay hàm cũ.
-  void watch(const std::filesystem::path &path, const std::string &user, std::function<void()> changed);
+  // Theo dõi thêm một file, đổi thì gọi changed. Gọi lại cùng user thì thay hàm cũ. Sang màn khác thì
+  // tự thôi, trừ khi always.
+  void watch(const std::filesystem::path &path, const std::string &user, std::function<void()> changed,
+             bool always = false);
+
+  void unwatch(const std::filesystem::path &path, const std::string &user);
+
+  // engine tự gọi trước khi hủy màn cũ
+  void forgetSceneWatches();
+
+  // Bỏ những thứ không ai dùng nữa. Engine tự gọi sau khi Engine::change dựng xong màn mới. Game tự
+  // đổi màn bằng stage.load thì gọi sau khi mở xong, nếu thấy tốn bộ nhớ.
+  void releaseUnused();
+
+  size_t getCount() const { return kept.size(); }
 
   // nạp lại mô hình này ngay, khỏi chờ
   void reload(const std::string &model);

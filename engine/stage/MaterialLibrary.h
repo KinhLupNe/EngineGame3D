@@ -12,6 +12,11 @@ class MaterialLibrary {
 private:
   Assets &assets;
   std::vector<std::shared_ptr<Material>> materials;
+  // Vật đang đòi tên này mà kho không có. Giữ đúng tên để lưu màn không mất, có lại thì hiện đúng luôn.
+  std::map<std::string, std::shared_ptr<Material>> wanted;
+  std::string saved = "[]"; // chữ của lần đọc hay ghi gần nhất
+
+  std::shared_ptr<Material> makeNamed(const std::string &name);
 
 public:
   explicit MaterialLibrary(Assets &assets) : assets(assets) {}
@@ -41,7 +46,8 @@ public:
   // thay cả kho. Vật liệu trùng tên thì sửa tại chỗ, nên vật đang dùng nó đổi theo ngay.
   void fromData(const Data &data);
 
-  void save(const std::filesystem::path &path) const;
+  // không có gì đổi từ lần đọc trước thì không ghi
+  void save(const std::filesystem::path &path);
 
   // chưa có file thì thôi
   void load(const std::filesystem::path &path);

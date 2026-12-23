@@ -45,6 +45,7 @@ private:
   std::vector<std::string> passed;
   int version = 0; // của file, khác thì file vừa được nạp lại
   std::vector<std::string> clipNames, partNames, boneNames; // tên cũ, để tìm lại sau khi nạp lại
+  std::vector<Look> fileLooks; // mặt ngoài như trong file, khác đi là do game chỉnh
   Scene *shownIn = nullptr; // để nạp lại file thì thay hình trong đúng cảnh đó
 
   // động tác đè lên một phần cơ thể, ví dụ vừa chạy vừa chém

@@ -74,12 +74,20 @@ public:
   static Data fromText(const std::string &text);
 };
 
-// Ghi ra file tạm rồi mới đổi tên, nên mất điện giữa chừng thì file cũ vẫn còn nguyên.
+// Ghi ra file tạm rồi mới đổi tên, nên mất điện giữa chừng thì file cũ vẫn còn nguyên. File đang có mà
+// lần đọc gần nhất bị lỗi thì được cất thành <tên>.cu trước, không cất được thì ném lỗi và không ghi.
 void saveData(const std::filesystem::path &path, const Data &data);
+
+// Lần saveData tới vào file này thì cất bản đang có trên đĩa sang bên trước. loadData tự gọi khi file hỏng.
+void keepBeforeSaving(const std::filesystem::path &path);
 
 // chưa có file thì trả về rỗng, có mà hỏng thì ném std::runtime_error
 std::optional<Data> loadData(const std::filesystem::path &path);
 
-// chỗ để file lưu của game này: %APPDATA%\EngineGame3D\<tên game>\<name>, tự tạo thư mục
+// Chỗ để file lưu của game này: %APPDATA%\EngineGame3D\<tên>\<name>, tự tạo thư mục. <tên> lấy từ
+// GameConfig::saveName, không có thì là tên file chạy.
 std::filesystem::path savePath(const std::string &name);
+
+// runGame tự gọi, trước mọi savePath
+void setSaveName(const std::string &name);
 #endif

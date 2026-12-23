@@ -2,6 +2,7 @@
 rem build.cmd        : bản Release, chạy nhanh
 rem build.cmd debug  : bản Debug, chậm hơn nhiều, chỉ dùng khi cần dò lỗi
 rem build.cmd test   : build rồi chạy các bài thử của engine
+rem build.cmd pack hust : đóng gói game hust vào out\pack để gửi cho người khác
 chcp 65001 >nul
 setlocal
 cd /d "%~dp0"
@@ -20,6 +21,15 @@ call "%VSINST%\Common7\Tools\VsDevCmd.bat" -arch=x64 >nul || goto ERR
 
 :BUILD
 cmake --preset %PRESET% || goto ERR
+if /i "%~1"=="pack" (
+  if "%~2"=="" (
+    echo Thiếu tên game, ví dụ: build.cmd pack physics_demo
+    exit /b 1
+  )
+  cmake --build out\build\%PRESET% --target "%~2" || goto ERR
+  cmake -DNAME="%~2" -DROOT="%CD:\=/%" -DBUILD="%CD:\=/%/out/build/%PRESET%" -P cmake\pack.cmake || goto ERR
+  exit /b 0
+)
 cmake --build out\build\%PRESET% || goto ERR
 if /i "%~1"=="test" (
   out\build\%PRESET%\engine_tests.exe || exit /b 1

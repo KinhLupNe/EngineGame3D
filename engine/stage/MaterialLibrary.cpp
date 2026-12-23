@@ -34,10 +34,19 @@ std::string MaterialLibrary::freeName(const std::string &wanted, const Material 
   }
 }
 
-std::shared_ptr<Material> MaterialLibrary::create(const std::string &name, const Look &look) {
+std::shared_ptr<Material> MaterialLibrary::makeNamed(const std::string &name) {
   auto material = std::make_shared<Material>();
+  if (const auto found = wanted.find(name); found != wanted.end()) {
+    material = found->second; // vật đang chờ nó thấy ngay
+    wanted.erase(found);
+  }
+  material->name = name;
+  return material;
+}
+
+std::shared_ptr<Material> MaterialLibrary::create(const std::string &name, const Look &look) {
+  const auto material = makeNamed(freeName(name));
   static_cast<Look &>(*material) = look;
-  material->name = freeName(name);
   materials.push_back(material);
   return material;
 }
@@ -46,14 +55,14 @@ std::shared_ptr<Material> MaterialLibrary::get(const std::string &name) {
   if (const auto found = find(name))
     return found;
   Log::error("Không có vật liệu tên \"" + name + "\"");
-  static const auto missing = [] {
-    auto material = std::make_shared<Material>();
-    material->name = "(thiếu)";
+  auto &material = wanted[name];
+  if (!material) {
+    material = std::make_shared<Material>();
+    material->name = name;
     material->color = {255, 0, 200};
     material->glow = 0.5f;
-    return material;
-  }();
-  return missing;
+  }
+  return material;
 }
 
 void MaterialLibrary::remove(const std::shared_ptr<Material> &material) {
@@ -98,7 +107,7 @@ void MaterialLibrary::fromData(const Data &data) {
     const std::string name = freeName(item["name"].text());
     const auto old = std::find_if(before.begin(), before.end(),
                                   [&](const auto &material) { return material->name == name; });
-    const auto material = old != before.end() ? *old : std::make_shared<Material>();
+    const auto material = old != before.end() ? *old : makeNamed(name);
     material->name = name;
     material->color = colorFrom(item["color"], {});
     material->gloss = item["gloss"].number();
@@ -110,12 +119,21 @@ void MaterialLibrary::fromData(const Data &data) {
   }
 }
 
-void MaterialLibrary::save(const std::filesystem::path &path) const {
-  saveData(path, toData());
+void MaterialLibrary::save(const std::filesystem::path &path) {
+  const Data data = toData();
+  std::string now = data.toText();
+  std::error_code ignored;
+  if (now == saved && (materials.empty() || std::filesystem::exists(path, ignored)))
+    return;
+  saveData(path, data);
   assets.noteSaved(path);
+  saved = std::move(now);
 }
 
 void MaterialLibrary::load(const std::filesystem::path &path) {
   if (const auto data = loadData(path))
     fromData(*data);
+  else
+    return;
+  saved = toData().toText();
 }

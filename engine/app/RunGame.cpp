@@ -2,6 +2,7 @@
 #include "engine/app/PhotoMode.h"
 #include "engine/editor/Editor.h"
 #include "engine/editor/LogWindow.h"
+#include "engine/platform/AssetPath.h"
 #include "engine/platform/CrashHandler.h"
 #include "engine/platform/Log.h"
 #include "engine/platform/FixedStep.h"
@@ -91,8 +92,17 @@ static void reportSlowFrame() {
   Log::warn(text);
 }
 
+static bool wantsTerminal(const std::vector<std::string> &options, const GameConfig &config) {
+  return !findOption(options, "--window") && (config.terminal || findOption(options, "--terminal"));
+}
+
 static void play(const GameConfig &config, Engine &engine, Game &first) {
-  const bool hasWindow = !engine.option("--terminal"), hasTerminal = !engine.option("--window");
+  const bool hasWindow = !engine.option("--terminal"), hasTerminal = wantsTerminal(engine.options, config);
+  const bool tools = isDeveloping() || config.playerTools || engine.option("--tools");
+  if (DWORD other; !hasTerminal && GetConsoleProcessList(&other, 1) == 1)
+    FreeConsole(); // Windows tự mở một console trống cho riêng mình, không ai cần nó
+  if (!tools)
+    engine.settings.logWindow = false;
   // chỉ có terminal thì vẽ đúng cỡ nó hiện luôn, vừa nhanh vừa đẹp hơn vẽ to rồi thu nhỏ
   // console cũ của Windows in chữ nhiều màu rất chậm, nên chỉ hiện một nửa mỗi chiều
   const int shrink = engine.option("--gpu-console") ? 1 : 2;
@@ -116,7 +126,7 @@ static void play(const GameConfig &config, Engine &engine, Game &first) {
   engine.assets.setAudio(&engine.audio);
   engine.stage.loadPrefabs();
   engine.assets.watch(engine.assets.path("materials.json"), "vật liệu",
-                      [&engine] { engine.materials.load(engine.assets.path("materials.json")); });
+                      [&engine] { engine.materials.load(engine.assets.path("materials.json")); }, true);
   Game *game = &first;
   std::unique_ptr<Game> owned; // màn mở bằng change
   game->start(engine);
@@ -132,6 +142,7 @@ static void play(const GameConfig &config, Engine &engine, Game &first) {
   std::chrono::steady_clock::time_point noticeEnd;
 
   const auto changeGame = [&] {
+    engine.assets.forgetSceneWatches();
     owned.reset(); // màn cũ đi trước, để nó còn dọn được những gì nó thêm vào
     const FrameBuffer &old = engine.render.getFrameBuffer();
     engine.stage.clear(); // trước khi bỏ bộ vẽ cũ, vật của màn đang nằm trong đó
@@ -146,6 +157,7 @@ static void play(const GameConfig &config, Engine &engine, Game &first) {
     owned = std::move(engine.next);
     game = owned.get();
     game->start(engine);
+    engine.assets.releaseUnused();
   };
   const FrameBuffer &frame = engine.render.getFrameBuffer();
 
@@ -213,7 +225,7 @@ static void play(const GameConfig &config, Engine &engine, Game &first) {
       Log::error(std::string("Không mở được cửa sổ biên tập: ") + error.what());
     }
   };
-  if (engine.option("--editor") || (config.openEditor && !engine.option("--play")))
+  if (tools && (engine.option("--editor") || (config.openEditor && !engine.option("--play"))))
     openEditor(true);
 
   // đóng cửa sổ biên tập thì không còn gì giữ game lại nữa
@@ -300,10 +312,10 @@ static void play(const GameConfig &config, Engine &engine, Game &first) {
       if (!logWindow->isOpen())
         engine.settings.logWindow = false;
     }
-    if (engine.input.takePress(Key::F3))
+    if (engine.input.takePress(Key::F3) && tools)
       engine.settings.logWindow = !engine.settings.logWindow;
     followLogWindow();
-    if (engine.input.takePress(Key::F12)) {
+    if (engine.input.takePress(Key::F12) && tools) {
       if (editor)
         closeEditor();
       else
@@ -424,19 +436,42 @@ static void play(const GameConfig &config, Engine &engine, Game &first) {
       for (Display *display : displays)
         display->setTitle(config.title + L" " + std::to_wstring(frame.getWidth()) + L"x" +
                           std::to_wstring(frame.getHeight()) + L" - " + std::to_wstring(display->takeShownFrames()) +
-                          L" hình/giây - " + hint + L" - F3 thông số, F12 biên tập");
+                          L" hình/giây - " + hint + (tools ? L" - F3 thông số, F12 biên tập" : L""));
       titleTime = currentTime;
     }
   }
   keepSettings();
 }
 
+// viết theo đúng luật tách dòng lệnh của Windows, để chỗ có dấu cách và dấu nháy không bị cắt đôi
+static std::wstring quoted(const std::string &text) {
+  const int length = static_cast<int>(text.size());
+  std::wstring wide(MultiByteToWideChar(CP_ACP, 0, text.data(), length, nullptr, 0), L'\0');
+  MultiByteToWideChar(CP_ACP, 0, text.data(), length, wide.data(), static_cast<int>(wide.size()));
+  if (!wide.empty() && wide.find_first_of(L" \t\"") == std::wstring::npos)
+    return wide;
+  std::wstring out = L"\"";
+  size_t slashes = 0;
+  for (const wchar_t c : wide) {
+    if (c == L'\\') {
+      slashes++;
+      continue;
+    }
+    out.append(c == L'"' ? slashes * 2 + 1 : slashes, L'\\');
+    slashes = 0;
+    out += c;
+  }
+  out.append(slashes * 2, L'\\');
+  return out + L'"';
+}
+
 int runGame(int argc, char **argv, const GameConfig &config, Game &game) {
+  setSaveName(config.saveName);
   const std::vector<std::string> options(argv + 1, argv + argc);
-  if (!findOption(options, "--window") && !findOption(options, "--here")) {
+  if (wantsTerminal(options, config) && !findOption(options, "--here")) {
     std::wstring arguments = L"--here";
     for (const std::string &text : options)
-      arguments += L' ' + std::wstring(text.begin(), text.end());
+      arguments += L' ' + quoted(text);
     if (openOwnTerminal(arguments))
       return 0;
   }

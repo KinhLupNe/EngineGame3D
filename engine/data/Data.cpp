@@ -1,9 +1,12 @@
 #include "engine/data/Data.h"
+#include "engine/platform/Log.h"
 #include <charconv>
 #include <cmath>
 #include <cstdlib>
 #include <fstream>
 #include <iterator>
+#include <mutex>
+#include <set>
 #include <stdexcept>
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -338,7 +341,44 @@ Data Data::fromMap(Map map) {
 
 Data Data::fromText(const std::string &text) { return Reader(text).read(); }
 
+static std::mutex keepLock;
+
+static std::set<std::filesystem::path> &toKeep() {
+  static std::set<std::filesystem::path> files;
+  return files;
+}
+
+static std::filesystem::path tidy(const std::filesystem::path &path) {
+  return std::filesystem::absolute(path).lexically_normal();
+}
+
+void keepBeforeSaving(const std::filesystem::path &path) {
+  const std::lock_guard lock(keepLock);
+  toKeep().insert(tidy(path));
+}
+
+// cất file đang có sang <tên>.cu, <tên>.cu2...
+static void putAside(const std::filesystem::path &path) {
+  const std::lock_guard lock(keepLock);
+  const auto found = toKeep().find(tidy(path));
+  if (found == toKeep().end())
+    return;
+  if (std::filesystem::exists(path)) {
+    std::filesystem::path aside = path;
+    aside += ".cu";
+    for (int i = 2; std::filesystem::exists(aside); i++) {
+      aside = path;
+      aside += ".cu" + std::to_string(i);
+    }
+    std::filesystem::copy_file(path, aside); // không chép được thì ném lỗi, file cũ còn nguyên
+    const std::u8string name = aside.filename().u8string();
+    Log::warn("Đã cất bản cũ thành " + std::string(name.begin(), name.end()) + " trước khi ghi đè");
+  }
+  toKeep().erase(found);
+}
+
 void saveData(const std::filesystem::path &path, const Data &data) {
+  putAside(path);
   std::filesystem::path draft = path;
   draft += ".tmp";
   {
@@ -354,17 +394,27 @@ void saveData(const std::filesystem::path &path, const Data &data) {
 std::optional<Data> loadData(const std::filesystem::path &path) {
   std::ifstream stream(path, std::ios::binary);
   if (!stream) {
-    if (std::filesystem::exists(path))
+    if (std::filesystem::exists(path)) {
+      keepBeforeSaving(path);
       throw std::runtime_error("Could not open file: " + path.string());
+    }
     return std::nullopt;
   }
   const std::string text((std::istreambuf_iterator<char>(stream)), std::istreambuf_iterator<char>());
   try {
-    return Data::fromText(text);
+    Data data = Data::fromText(text);
+    const std::lock_guard lock(keepLock);
+    toKeep().erase(tidy(path));
+    return data;
   } catch (const std::runtime_error &error) {
+    keepBeforeSaving(path);
     throw std::runtime_error(path.string() + ": " + error.what());
   }
 }
+
+static std::string saveName;
+
+void setSaveName(const std::string &name) { saveName = name; }
 
 std::filesystem::path savePath(const std::string &name) {
   wchar_t folder[MAX_PATH], program[MAX_PATH];
@@ -375,8 +425,9 @@ std::filesystem::path savePath(const std::string &name) {
   if (length == 0 || length >= MAX_PATH)
     throw std::runtime_error("Could not find the user data folder");
   GetModuleFileNameW(nullptr, program, MAX_PATH);
-  const auto home = std::filesystem::path(folder) / "EngineGame3D" /
-                    std::filesystem::path(program).stem();
+  const std::filesystem::path own = saveName.empty() ? std::filesystem::path(program).stem()
+                                                     : std::filesystem::path(std::u8string(saveName.begin(), saveName.end()));
+  const auto home = std::filesystem::path(folder) / "EngineGame3D" / own;
   std::filesystem::create_directories(home);
   return home / name;
 }

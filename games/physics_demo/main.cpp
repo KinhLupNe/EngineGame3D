@@ -719,5 +719,6 @@ int main(int argc, char **argv) {
   PhysicsDemo game;
   GameConfig config;
   config.title = L"Vật lý";
+  config.saveName = "physics_demo";
   return runGame(argc, argv, config, game);
 }

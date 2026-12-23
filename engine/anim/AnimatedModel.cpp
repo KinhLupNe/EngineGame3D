@@ -38,10 +38,16 @@ void AnimatedModel::rebuild() {
   for (const ModelFile::Bone &bone : file->bones)
     newBones.push_back(bone.name);
 
+  const auto takeLook = [&](Model &model, size_t part, int old) {
+    if (old < 0 || static_cast<const Look &>(model) == fileLooks[old])
+      static_cast<Look &>(model) = file->parts[part].look;
+  };
   if (newParts == partNames) { // vẫn những mảnh cũ: thay lưới tại chỗ, game đang giữ tham chiếu vẫn đúng
-    for (size_t i = 0; i < models.size(); i++)
+    for (size_t i = 0; i < models.size(); i++) {
+      takeLook(models[i], i, static_cast<int>(i));
       if (models[i].mesh)
         models[i].mesh = std::make_shared<Mesh>(file->parts[i].mesh);
+    }
   } else {
     std::vector<Model> fresh;
     fresh.reserve(file->parts.size()); // cảnh giữ địa chỉ, không được dời chỗ
@@ -49,7 +55,8 @@ void AnimatedModel::rebuild() {
       Model &model = fresh.emplace_back(Vec3(), std::make_shared<Mesh>(part.mesh));
       model.name = part.name;
       model.takesDecals = false; // người đi ngang vũng nước thì chân không bị tô thành nước
-      if (const int old = indexOf(partNames, part.name); old >= 0) {
+      const int old = indexOf(partNames, part.name);
+      if (old >= 0) {
         static_cast<Look &>(model) = models[old];
         model.material = models[old].material;
         model.visible = models[old].visible;
@@ -57,12 +64,17 @@ void AnimatedModel::rebuild() {
         if (!models[old].mesh)
           model.mesh = nullptr; // game đang giấu mảnh này
       }
+      takeLook(model, fresh.size() - 1, old);
     }
     models = std::move(fresh);
     if (shownIn)
       for (Model &model : models)
         shownIn->addModel(&model);
   }
+
+  fileLooks.clear();
+  for (const ModelFile::Part &part : file->parts)
+    fileLooks.push_back(part.look);
 
   // mốc do code đặt thì giữ lại, mốc trong file thì lấy bản mới
   std::vector<std::vector<ModelFile::Mark>> own(file->clips.size());

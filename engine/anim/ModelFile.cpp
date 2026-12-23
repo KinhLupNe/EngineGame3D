@@ -5,7 +5,10 @@
 #include <algorithm>
 #include <fstream>
 #include <iterator>
+#include <map>
+#include <set>
 #include <stdexcept>
+#include <tuple>
 #include <unordered_map>
 
 #define CGLTF_IMPLEMENTATION
@@ -78,6 +81,8 @@ static void addBackSide(Mesh &mesh, std::vector<ModelFile::Glue> &glue) {
   const std::vector<ModelFile::Glue> front = glue;
   glue.insert(glue.end(), front.begin(), front.end());
   const size_t corners = mesh.indices.size();
+  const std::vector<Color> colors = mesh.triangleColors;
+  mesh.triangleColors.insert(mesh.triangleColors.end(), colors.begin(), colors.end());
   for (size_t k = 0; k < corners; k += 3)
     for (int i : {0, 2, 1}) {
       mesh.indices.push_back(mesh.indices[k + i] + count);
@@ -86,26 +91,178 @@ static void addBackSide(Mesh &mesh, std::vector<ModelFile::Glue> &glue) {
     }
 }
 
-// đọc mọi số thực của một thuộc tính, mỗi đỉnh có width số
-static std::vector<float> readFloats(const cgltf_accessor *accessor, int width) {
-  std::vector<float> values(accessor->count * width);
-  for (cgltf_size i = 0; i < accessor->count; i++)
-    cgltf_accessor_read_float(accessor, i, &values[i * width], width);
+// Đọc mọi số thực của một thuộc tính, mỗi đỉnh lấy width số, file có ít hơn thì điền missing
+static std::vector<float> readFloats(const cgltf_accessor *accessor, size_t width, float missing = 0) {
+  const size_t own = cgltf_num_components(accessor->type);
+  std::vector<float> raw(accessor->count * own);
+  cgltf_accessor_unpack_floats(accessor, raw.data(), raw.size());
+  if (own == width)
+    return raw;
+  std::vector<float> values(accessor->count * width, missing);
+  for (size_t i = 0; i < accessor->count; i++)
+    std::copy_n(&raw[i * own], (std::min)(own, width), &values[i * width]);
   return values;
 }
 
 using TextureList = std::shared_ptr<const std::vector<Texture>>;
 
+// glTF ghi màu theo lượng ánh sáng thật, engine và file ảnh ghi theo mắt nhìn (sRGB)
+static uint8_t toChannel(float light) {
+  light = std::clamp(light, 0.0f, 1.0f);
+  const float seen = light <= 0.0031308f ? light * 12.92f : 1.055f * std::pow(light, 1 / 2.4f) - 0.055f;
+  return static_cast<uint8_t>(seen * 255 + 0.5f);
+}
+
+// Mặt ngoài của một mảnh, đọc từ vật liệu trong file
+struct Surface {
+  Vec3 light{1, 1, 1}; // màu, theo lượng ánh sáng thật
+  Look look;
+  TextureList textures;
+  bool clear = false; // trong mờ mà không có ảnh, textures khi đó là một điểm duy nhất
+  bool bothSides = false;
+  int uvSet = 0;
+  cgltf_texture_transform place{{0, 0}, 0, {1, 1}};
+};
+
+class Importer {
+private:
+  const std::string &name;
+  const std::filesystem::path &folder;
+  std::map<const cgltf_image *, TextureList> images;
+  // ảnh đã sửa độ trong theo vật liệu: (ảnh, kiểu, ngưỡng, độ trong)
+  std::map<std::tuple<const cgltf_image *, int, int, int>, TextureList> variants;
+
+  TextureList decode(const cgltf_image &image) {
+    if (image.buffer_view)
+      return std::make_shared<std::vector<Texture>>(
+          1, loadTexture(cgltf_buffer_view_data(image.buffer_view), image.buffer_view->size, name + ": " + textOf(image.name)));
+    std::string uri = textOf(image.uri);
+    if (uri.starts_with("data:")) {
+      const size_t comma = uri.find(',');
+      if (comma == std::string::npos || uri.find(";base64") > comma)
+        throw std::runtime_error("ảnh nhúng viết sai kiểu");
+      size_t letters = uri.size() - comma - 1;
+      while (letters > 0 && uri[comma + letters] == '=')
+        letters--;
+      const size_t size = letters * 3 / 4;
+      const cgltf_options options{};
+      void *bytes = nullptr;
+      if (cgltf_load_buffer_base64(&options, size, uri.c_str() + comma + 1, &bytes) != cgltf_result_success)
+        throw std::runtime_error("ảnh nhúng bị hỏng");
+      const std::unique_ptr<void, decltype(&std::free)> holder(bytes, std::free);
+      return std::make_shared<std::vector<Texture>>(1, loadTexture(bytes, size, name + ": " + textOf(image.name)));
+    }
+    uri.resize(cgltf_decode_uri(uri.data()));
+    const auto path = folder / std::filesystem::path(std::u8string(uri.begin(), uri.end()));
+    file.sources.push_back(path);
+    return std::make_shared<std::vector<Texture>>(1, loadTexture(path));
+  }
+
+  // nullptr nếu không đọc được: thiếu một tấm ảnh thì vẫn nên thấy mô hình
+  TextureList find(const cgltf_image &image) {
+    const auto [slot, added] = images.try_emplace(&image);
+    if (added)
+      try {
+        slot->second = decode(image);
+      } catch (const std::exception &error) {
+        Log::error("Mô hình " + name + " thiếu ảnh: " + error.what());
+      }
+    return slot->second;
+  }
+
+  // file nói ảnh kín, thủng hay trong mờ thì ảnh phải đúng như vậy
+  TextureList withAlpha(const cgltf_image &image, const cgltf_material &material, float alpha) {
+    const TextureList source = find(image);
+    if (!source)
+      return nullptr;
+    const Texture &texture = source->front();
+    const auto mode = material.alpha_mode;
+    const int cutoff = static_cast<int>(material.alpha_cutoff * 255 + 0.5f), factor = static_cast<int>(alpha * 255 + 0.5f);
+    if (mode == cgltf_alpha_mode_blend ? factor == 255 : texture.getKind() == Texture::Kind::SOLID && (mode == cgltf_alpha_mode_opaque || factor >= cutoff))
+      return source;
+    TextureList &made = variants[{&image, mode, mode == cgltf_alpha_mode_mask ? cutoff : 0, factor}];
+    if (made)
+      return made;
+    std::vector<Texel> texels = texture.getTexels();
+    for (Texel &texel : texels) {
+      const int own = texel.alpha * factor / 255;
+      texel.alpha = static_cast<uint8_t>(mode == cgltf_alpha_mode_opaque ? 255 : mode == cgltf_alpha_mode_blend ? own : own >= cutoff ? 255 : 0);
+    }
+    return made = std::make_shared<std::vector<Texture>>(1, Texture(texture.getSize(), std::move(texels)));
+  }
+
+public:
+  ModelFile &file;
+  std::set<std::string> ignored; // có trong file mà engine chưa vẽ được
+
+  Importer(const std::string &name, const std::filesystem::path &folder, ModelFile &file)
+    : name(name), folder(folder), file(file) {
+  }
+
+  Surface surfaceOf(const cgltf_material &material) {
+    Surface surface;
+    surface.bothSides = material.double_sided;
+    const cgltf_pbr_metallic_roughness &base = material.pbr_metallic_roughness;
+    surface.light = Vec3(base.base_color_factor[0], base.base_color_factor[1], base.base_color_factor[2]);
+    const float alpha = material.alpha_mode == cgltf_alpha_mode_blend || material.alpha_mode == cgltf_alpha_mode_mask
+                            ? std::clamp(base.base_color_factor[3], 0.0f, 1.0f) : 1.0f;
+    if (const cgltf_texture *texture = base.base_color_texture.texture) {
+      const cgltf_image *image = texture->image ? texture->image : texture->webp_image;
+      if (image)
+        surface.textures = withAlpha(*image, material, alpha);
+      else
+        ignored.insert("ảnh nén KTX2");
+      surface.uvSet = base.base_color_texture.texcoord;
+      if (base.base_color_texture.has_transform) {
+        surface.place = base.base_color_texture.transform;
+        if (surface.place.has_texcoord)
+          surface.uvSet = surface.place.texcoord;
+      }
+    }
+    if (!surface.textures && material.alpha_mode == cgltf_alpha_mode_blend && alpha < 1) {
+      const Texel texel{{255, 255, 255}, static_cast<uint8_t>((std::max)(1.0f, alpha * 255))};
+      surface.textures = std::make_shared<std::vector<Texture>>(1, Texture(1, {texel}));
+      surface.clear = true;
+    }
+
+    // Engine chỉ có một mức bóng: kim loại nhẵn là 1, đồ nhựa nhẵn chừng một phần ba, từ nhám vừa
+    // (0.5, mức mặc định của Blender) trở lên thì coi như lì.
+    const float smooth = 1 - std::clamp(base.roughness_factor, 0.0f, 1.0f), metal = std::clamp(base.metallic_factor, 0.0f, 1.0f);
+    surface.look.gloss = metal * smooth + (1 - metal) * (std::max)(0.0f, smooth - 0.5f) * 0.7f;
+    if (material.has_transmission && material.transmission.transmission_factor >= 0.5f)
+      surface.look.refraction = std::clamp(material.has_ior ? material.ior.ior : 1.5f, 1.01f, 2.5f);
+
+    const Vec3 glow(material.emissive_factor[0], material.emissive_factor[1], material.emissive_factor[2]);
+    const float brightest = (std::max)({glow.x, glow.y, glow.z});
+    if (material.emissive_texture.texture && brightest > 0) {
+      ignored.insert("ảnh phát sáng");
+    } else if (brightest > 0) {
+      const float strength = material.has_emissive_strength ? material.emissive_strength.emissive_strength : 1;
+      surface.look.glow = (std::min)(brightest * strength, 4.0f);
+      if (!surface.textures) // bóng đèn đỏ thường ghi thân đen, sáng đỏ
+        surface.light = surface.light + glow;
+    }
+    if (material.unlit)
+      surface.look.glow = 1;
+
+    if (material.normal_texture.texture)
+      ignored.insert("ảnh gồ ghề");
+    if (base.metallic_roughness_texture.texture)
+      ignored.insert("ảnh độ bóng");
+    return surface;
+  }
+};
+
 static ModelFile::Part readPart(const cgltf_node &node, const cgltf_primitive &primitive, int bone,
-                                const std::unordered_map<const cgltf_node *, int> &numbers,
-                                const std::unordered_map<const cgltf_image *, TextureList> &images) {
+                                const std::unordered_map<const cgltf_node *, int> &numbers, Importer &importer) {
   ModelFile::Part part;
   part.name = textOf(node.name);
   part.bone = bone;
   Mesh &mesh = part.mesh;
   mesh.smooth = true;
+  const Surface surface = primitive.material ? importer.surfaceOf(*primitive.material) : Surface();
 
-  std::vector<float> normals, uvs, weights;
+  std::vector<float> normals, uvs, weights, colors;
   const cgltf_accessor *joints = nullptr, *positions = nullptr;
   for (cgltf_size i = 0; i < primitive.attributes_count; i++) {
     const cgltf_attribute &attribute = primitive.attributes[i];
@@ -113,13 +270,17 @@ static ModelFile::Part readPart(const cgltf_node &node, const cgltf_primitive &p
       positions = attribute.data;
     else if (attribute.type == cgltf_attribute_type_normal)
       normals = readFloats(attribute.data, 3);
-    else if (attribute.type == cgltf_attribute_type_texcoord && attribute.index == 0)
+    else if (attribute.type == cgltf_attribute_type_texcoord && attribute.index == surface.uvSet)
       uvs = readFloats(attribute.data, 2);
+    else if (attribute.type == cgltf_attribute_type_color && attribute.index == 0)
+      colors = readFloats(attribute.data, 3);
     else if (attribute.type == cgltf_attribute_type_joints && attribute.index == 0)
       joints = attribute.data;
     else if (attribute.type == cgltf_attribute_type_weights && attribute.index == 0)
       weights = readFloats(attribute.data, 4);
   }
+  if (primitive.targets_count > 0)
+    importer.ignored.insert("biến hình (shape key)");
   if (!positions)
     throw std::runtime_error("mesh without positions");
   const std::vector<float> places = readFloats(positions, 3);
@@ -131,6 +292,10 @@ static ModelFile::Part readPart(const cgltf_node &node, const cgltf_primitive &p
   if (normals.empty())
     mesh.smooth = false;
 
+  if (surface.textures && (surface.clear || !uvs.empty()))
+    mesh.textures = surface.textures;
+  const cgltf_texture_transform &place = surface.place;
+  const float turnCos = std::cos(place.rotation), turnSin = std::sin(place.rotation);
   const size_t corners = primitive.indices ? primitive.indices->count : count;
   for (size_t i = 0; i < corners / 3 * 3; i++) {
     const uint32_t index = static_cast<uint32_t>(
@@ -138,23 +303,30 @@ static ModelFile::Part readPart(const cgltf_node &node, const cgltf_primitive &p
     if (index >= count)
       throw std::runtime_error("mesh index out of range");
     mesh.indices.push_back(index);
-    if (!uvs.empty()) // glTF tính v từ trên xuống, engine tính từ dưới lên
-      mesh.cornerUVs.push_back(Vec2(uvs[index * 2], 1 - uvs[index * 2 + 1]));
+    if (surface.clear) {
+      mesh.cornerUVs.push_back(Vec2(0, 0));
+    } else if (!uvs.empty()) { // glTF tính v từ trên xuống, engine tính từ dưới lên
+      const float u = uvs[index * 2] * place.scale[0], v = uvs[index * 2 + 1] * place.scale[1];
+      mesh.cornerUVs.push_back(Vec2(turnCos * u + turnSin * v + place.offset[0],
+                                    1 - (turnCos * v - turnSin * u + place.offset[1])));
+    }
   }
 
-  Color color;
-  bool bothSides = false;
-  if (const cgltf_material *material = primitive.material) {
-    bothSides = material->double_sided;
-    const cgltf_float *c = material->pbr_metallic_roughness.base_color_factor;
-    const auto channel = [](float v) {
-      return static_cast<uint8_t>(std::clamp(v, 0.0f, 1.0f) * 255 + 0.5f);
-    };
-    color = {channel(c[0]), channel(c[1]), channel(c[2])};
-    const cgltf_texture *texture = material->pbr_metallic_roughness.base_color_texture.texture;
-    if (texture && images.count(texture->image) && !uvs.empty())
-      mesh.textures = images.at(texture->image);
-  }
+  // màu tô ở đỉnh nhân với màu vật liệu, mỗi tam giác lấy trung bình ba góc
+  const auto colorOf = [](const Vec3 &light) { return Color{toChannel(light.x), toChannel(light.y), toChannel(light.z)}; };
+  part.look = surface.look;
+  part.look.color = colorOf(surface.light);
+  mesh.triangleColors.assign(mesh.indices.size() / 3, part.look.color);
+  if (!colors.empty())
+    for (size_t k = 0; k < mesh.triangleColors.size(); k++) {
+      Vec3 sum;
+      for (int i = 0; i < 3; i++) {
+        const float *own = &colors[mesh.indices[k * 3 + i] * size_t{3}];
+        sum = sum + Vec3(own[0], own[1], own[2]);
+      }
+      const Vec3 &base = surface.light;
+      mesh.triangleColors[k] = colorOf(Vec3(sum.x / 3 * base.x, sum.y / 3 * base.y, sum.z / 3 * base.z));
+    }
 
   if (node.skin && joints && !weights.empty()) {
     for (cgltf_size i = 0; i < node.skin->joints_count; i++) {
@@ -188,10 +360,19 @@ static ModelFile::Part readPart(const cgltf_node &node, const cgltf_primitive &p
       part.glue.push_back(glue);
     }
   }
-  if (bothSides && isOpen(mesh))
+  if (surface.bothSides && isOpen(mesh))
     addBackSide(mesh, part.glue);
-  mesh.triangleColors.assign(mesh.indices.size() / 3, color);
   return part;
+}
+
+// Có những kiểu nén mà không giải ra thì lưới chỉ là một điểm, thà báo ngay
+static void refuseCompressed(const cgltf_data &data) {
+  for (cgltf_size i = 0; i < data.extensions_required_count; i++) {
+    const std::string extension = data.extensions_required[i];
+    if (extension.find("draco") != std::string::npos || extension.find("meshopt") != std::string::npos)
+      throw std::runtime_error("lưới bị nén kiểu " + std::string(extension.find("draco") != std::string::npos ? "Draco" : "meshopt") +
+                               ", engine không đọc được. Mở bằng Blender rồi xuất lại, bỏ dấu ở mục Compression.");
+  }
 }
 
 static std::shared_ptr<ModelFile> convert(const cgltf_data &data, const std::string &name,
@@ -211,28 +392,27 @@ static std::shared_ptr<ModelFile> convert(const cgltf_data &data, const std::str
     if (!data.nodes[i].parent)
       add(add, &data.nodes[i], -1);
 
-  std::unordered_map<const cgltf_image *, TextureList> images;
-  for (cgltf_size i = 0; i < data.images_count; i++) {
-    const cgltf_image &image = data.images[i];
-    if (!image.buffer_view) {
-      if (image.uri && std::string(image.uri).rfind("data:", 0) != 0) { // ảnh nằm cạnh file
-        std::string uri = image.uri;
-        uri.resize(cgltf_decode_uri(uri.data()));
-        images[&image] = std::make_shared<std::vector<Texture>>(
-            1, loadTexture(folder / std::filesystem::path(std::u8string(uri.begin(), uri.end()))));
-      }
-      continue;
+  Importer importer(name, folder, *file);
+  for (cgltf_size i = 0; i < data.buffers_count; i++)
+    if (std::string uri = textOf(data.buffers[i].uri); !uri.empty() && !uri.starts_with("data:")) {
+      uri.resize(cgltf_decode_uri(uri.data()));
+      file->sources.push_back(folder / std::filesystem::path(std::u8string(uri.begin(), uri.end())));
     }
-    const uint8_t *bytes = cgltf_buffer_view_data(image.buffer_view);
-    images[&image] = std::make_shared<std::vector<Texture>>(
-        1, loadTexture(bytes, image.buffer_view->size, name + ": " + textOf(image.name)));
-  }
-
-  for (const auto &[node, number] : numbers)
+  for (const auto &[node, number] : numbers) {
+    if (node->has_mesh_gpu_instancing)
+      importer.ignored.insert("nhân bản hàng loạt");
     if (node->mesh)
       for (cgltf_size i = 0; i < node->mesh->primitives_count; i++)
         if (node->mesh->primitives[i].type == cgltf_primitive_type_triangles)
-          file->parts.push_back(readPart(*node, node->mesh->primitives[i], number, numbers, images));
+          file->parts.push_back(readPart(*node, node->mesh->primitives[i], number, numbers, importer));
+        else
+          importer.ignored.insert("nét, điểm hay dải tam giác");
+  }
+  std::string ignored;
+  for (const std::string &item : importer.ignored)
+    ignored += (ignored.empty() ? "" : ", ") + item;
+  if (!ignored.empty())
+    Log::warn("Mô hình " + name + " có những thứ engine chưa vẽ được nên bỏ qua: " + ignored);
   std::stable_sort(file->parts.begin(), file->parts.end(),
                    [](const auto &a, const auto &b) { return a.bone < b.bone; });
 
@@ -330,6 +510,7 @@ std::shared_ptr<ModelFile> loadModelFile(const std::filesystem::path &path) {
   if (result != cgltf_result_success)
     throw std::runtime_error("Not a usable glTF file: " + path.string());
   try {
+    refuseCompressed(*data);
     auto file = convert(*data, name, path.parent_path());
     loadMarks(*file, marksPath(path));
     return file;

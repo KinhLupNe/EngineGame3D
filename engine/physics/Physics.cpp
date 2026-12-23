@@ -374,6 +374,8 @@ std::string PhysicsWorld::getGroup(BodyId body) const {
 }
 
 void PhysicsWorld::remove(BodyId body) {
+  if (body == NO_BODY || !impl->bodies().IsAdded(JPH::BodyID(body)))
+    return; // đã gỡ rồi
   std::erase_if(impl->joints, [&](const Impl::Joint &joint) {
     if (joint.a != body && joint.b != body)
       return false;

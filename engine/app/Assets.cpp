@@ -21,31 +21,67 @@ static std::filesystem::file_time_type timeOf(const std::filesystem::path &path)
 
 template <typename T, typename Load>
 std::shared_ptr<const T> Assets::find(const std::string &key, const std::vector<std::filesystem::path> &files, Load load) {
-  Slot &slot = kept[key];
-  if (const auto found = slot.item.lock())
-    return std::static_pointer_cast<const T>(found);
+  if (const auto found = kept.find(key); found != kept.end())
+    return std::static_pointer_cast<const T>(found->second.item);
   const std::shared_ptr<T> fresh = load(); // không tạo bằng const, vì lúc nạp lại sẽ ghi đè lên nó
+  Slot &slot = kept[key];
   slot.item = fresh;
-  slot.reload = [this, load](const void *old) {
+  slot.reload = [this, load, key, place = fresh.get()] {
     const std::shared_ptr<T> next = load();
-    T &place = *static_cast<T *>(const_cast<void *>(old));
-    if constexpr (std::is_same_v<T, ModelFile>)
-      next->version = place.version + 1;
+    if constexpr (std::is_same_v<T, ModelFile>) {
+      next->version = place->version + 1;
+      watchSources(key, *next);
+    }
     if constexpr (std::is_same_v<T, Sound>) {
       if (audio) {
-        audio->replace(place, std::move(*next));
+        audio->replace(*place, std::move(*next));
         return;
       }
     }
-    place = std::move(*next);
+    *place = std::move(*next);
   };
   for (const auto &file : files)
-    watch(file, key, [this, key] {
-      const Slot &now = kept.at(key);
-      if (const auto item = now.item.lock())
-        now.reload(item.get());
-    });
+    watch(file, key, slot.reload, true);
+  if constexpr (std::is_same_v<T, ModelFile>)
+    watchSources(key, *fresh);
   return fresh;
+}
+
+void Assets::watchSources(const std::string &key, const ModelFile &file) {
+  for (const auto &source : file.sources)
+    watch(source, key, kept.at(key).reload, true);
+}
+
+void Assets::forgetUser(const std::string &user) {
+  for (auto &[path, item] : watched)
+    item.users.erase(user);
+  std::erase_if(watched, [](const auto &item) { return item.second.users.empty(); });
+}
+
+void Assets::releaseUnused() {
+  std::vector<std::string> unused;
+  for (const auto &[key, slot] : kept)
+    if (slot.item.use_count() == 1)
+      unused.push_back(key);
+  for (const std::string &key : unused) {
+    forgetUser(key);
+    kept.erase(key);
+  }
+}
+
+void Assets::forgetSceneWatches() {
+  for (auto &[path, item] : watched)
+    std::erase_if(item.users, [](const auto &user) { return !user.second.always; });
+  std::erase_if(watched, [](const auto &item) { return item.second.users.empty(); });
+}
+
+void Assets::unwatch(const std::filesystem::path &path, const std::string &user) {
+  const auto found = watched.find(keyOf(path));
+  if (found == watched.end())
+    return;
+  found->second.users.erase(user);
+  if (found->second.users.empty())
+    watched.erase(found);
 }
 
 std::shared_ptr<const ModelFile> Assets::model(const std::string &name) {
@@ -76,22 +112,22 @@ std::shared_ptr<const Font> Assets::font(const std::string &name, float size) {
   });
 }
 
-void Assets::watch(const std::filesystem::path &path, const std::string &user, std::function<void()> changed) {
+void Assets::watch(const std::filesystem::path &path, const std::string &user, std::function<void()> changed,
+                   bool always) {
   const auto [found, added] = watched.try_emplace(keyOf(path));
   Watched &item = found->second;
   if (added) {
     item.path = path;
     item.known = item.last = timeOf(path);
   }
-  item.users[user] = std::move(changed);
+  item.users[user] = {std::move(changed), always};
 }
 
 void Assets::reload(const std::string &model) {
   const auto found = kept.find("model:" + model);
   if (found == kept.end())
     return;
-  if (const auto item = found->second.item.lock())
-    found->second.reload(item.get());
+  found->second.reload();
   noteSaved(folder / model);
   noteSaved(marksPath(folder / model));
 }
@@ -110,14 +146,17 @@ void Assets::refresh() {
     item.last = time;
   }
   for (const std::string &key : due) {
-    Watched &item = watched.at(key);
+    const auto found = watched.find(key);
+    if (found == watched.end())
+      continue; // file vừa đọc lại trước đó không còn dùng nó
+    Watched &item = found->second;
     item.known = item.last;
     const auto users = item.users; // chép ra, lỡ trong lúc nạp lại có ai thêm vào
     const std::u8string file = item.path.filename().u8string();
     const std::string name(file.begin(), file.end());
     try {
-      for (const auto &[user, changed] : users)
-        changed();
+      for (const auto &[user, entry] : users)
+        entry.changed();
       reloads++;
       Log::info("File " + name + " vừa đổi, đã nạp lại");
     } catch (const std::exception &error) {

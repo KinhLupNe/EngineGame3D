@@ -658,11 +658,259 @@ static void testStageParts() {
   check("màn: dọn màn thì vết dán và sương cũng hết", render.getScene().get_decals().empty() && render.getMist() == 0);
 }
 
+static std::string readAll(const std::filesystem::path &path) {
+  std::ifstream stream(path, std::ios::binary);
+  return {std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>()};
+}
+
+// Không việc lưu nào được làm mất thứ người ta đã dựng
+static void testKeepWork() {
+  const TempFolder folder;
+  Render render(32, 32);
+  Assets assets(folder.path);
+  MaterialLibrary materials(assets);
+  Stage stage(render, assets, materials);
+  std::ofstream(folder.path / "m.json") << "{\"objects\": [ hỏng";
+  const std::string broken = readAll(folder.path / "m.json");
+  const bool opened = stage.load("m.json");
+  stage.add(StageKind::BOX, "hộp");
+  stage.save("m.json");
+  check("giữ màn: file hỏng thì được cất sang bên trước khi ghi đè",
+        !opened && readAll(folder.path / "m.json.cu") == broken && loadData(folder.path / "m.json"));
+  stage.save("m.json");
+  check("giữ màn: lưu lại chính màn đang mở thì không đẻ thêm bản cũ", !std::filesystem::exists(folder.path / "m.json.cu2"));
+
+  const std::string before = readAll(folder.path / "m.json");
+  stage.clear();
+  stage.start();
+  stage.save("m.json");
+  check("giữ màn: màn mới lưu trùng tên màn khác thì màn kia còn bản cũ", readAll(folder.path / "m.json.cu2") == before);
+
+  std::ofstream(folder.path / "moi.json") << "{\"version\": 99, \"objects\": []}";
+  check("giữ màn: màn của engine mới hơn thì không đọc bừa", !stage.load("moi.json"));
+  stage.save("moi.json");
+  check("giữ màn: và cũng không ghi mất nó", readAll(folder.path / "moi.json.cu").find("99") != std::string::npos);
+
+  // game làm xê dịch rồi thì bản dựng vẫn còn nguyên
+  stage.clear();
+  stage.start();
+  StageObject &crate = stage.add(StageKind::BOX, "thùng");
+  crate.notes["sang màn"] = "man2.json";
+  crate.notes["máu"] = 5;
+  stage.save("m.json");
+  stage.load("m.json");
+  stage.find("thùng")->model.position = Vec3(9, 9, 9);
+  const Data &design = stage.getDesign();
+  check("giữ màn: chơi rồi mà bản lúc dựng vẫn còn", design["objects"][size_t{0}]["position"].vec3() == Vec3() && design["version"].whole() == 1);
+  check("màn: ghi chú cho game lưu rồi đọc lại đúng", std::as_const(stage.find("thùng")->notes)["sang màn"].text() == "man2.json" &&
+                                                           std::as_const(stage.find("thùng")->notes)["máu"].whole() == 5);
+
+  // vật liệu không có trong kho
+  const auto file = folder.path / "materials.json";
+  std::ofstream(file) << "[ hỏng";
+  try {
+    materials.load(file);
+  } catch (const std::exception &) {
+  }
+  materials.save(file);
+  check("giữ vật liệu: kho hỏng mà không sửa gì thì không đụng vào file", readAll(file) == "[ hỏng");
+  Model &model = stage.find("thùng")->model;
+  model.material = materials.get("gạch");
+  check("giữ vật liệu: thiếu thì màn vẫn nhớ đúng tên", stage.toData().toText().find("\"gạch\"") != std::string::npos);
+  materials.fromData(Data::fromText("[{\"name\": \"gạch\", \"color\": \"#0a0b0c\"}]"));
+  check("giữ vật liệu: có lại thì vật đang chờ hiện đúng ngay", model.material->color == Color{10, 11, 12});
+  materials.save(file);
+  check("giữ vật liệu: sửa rồi lưu thì bản hỏng được cất", readAll(folder.path / "materials.json.cu") == "[ hỏng" && loadData(file));
+}
+
+// Thêm bớt vật giữa lúc chơi không được đụng tới vật khác
+static void testLiveChanges() {
+  const TempFolder folder;
+  Render render(32, 32);
+  Assets assets(folder.path);
+  MaterialLibrary materials(assets);
+  Stage stage(render, assets, materials);
+  stage.start();
+  const auto put = [&](StageKind kind, const char *name, const Vec3 &position, StageBody body) {
+    StageObject &object = stage.add(kind, name);
+    object.model.position = position;
+    object.body = body;
+    return object.id;
+  };
+  const int floor = put(StageKind::BOX, "sàn", Vec3(0, -0.5f, 0), StageBody::FIXED);
+  stage.find(floor)->model.scale = Vec3(40, 1, 40);
+  const int ball = put(StageKind::BALL, "bóng", Vec3(0, 0.5f, 0), StageBody::FREE);
+  const int coin = put(StageKind::BOX, "xu", Vec3(5, 0.5f, 5), StageBody::FIXED);
+  const int zone = put(StageKind::ZONE, "vùng", Vec3(0, 1, 0), StageBody::NONE);
+  stage.find(zone)->model.scale = Vec3(30, 2, 30);
+  PhysicsWorld world;
+  StageBodies bodies;
+  bodies.update(world, stage);
+  const BodyId rolling = bodies.get(*stage.find(ball)), gold = bodies.get(*stage.find(coin));
+  world.setVelocity(rolling, Vec3(4, 0, 0));
+  for (int i = 0; i < 30; i++)
+    world.step(STEP);
+  const Vec3 speed = world.getVelocity(rolling);
+  const int run = stage.getRun();
+  stage.remove(coin);
+  const int extra = put(StageKind::BOX, "thùng mới", Vec3(-6, 3, 0), StageBody::FREE);
+  bodies.update(world, stage);
+  check("đang chơi: nhặt một đồng xu thì bóng vẫn lăn tiếp", bodies.get(*stage.find(ball)) == rolling && speed.x > 1 &&
+                                                                 world.getVelocity(rolling) == speed && stage.getRun() == run);
+  check("đang chơi: vật bị xóa thì thân cũng hết, vật mới có thân", bodies.find(stage, gold) == nullptr &&
+                                                                       bodies.get(*stage.find(extra)) != NO_BODY);
+  world.step(STEP);
+  check("đang chơi: vùng cảm ứng chỉ báo vật mới vào", world.getZoneEvents().size() <= 1);
+
+  stage.find(extra)->body = StageBody::FIXED;
+  stage.touch();
+  bodies.update(world, stage);
+  check("đang chơi: đổi kiểu vật lý thì chỉ vật đó dựng lại",
+        world.getMotion(bodies.get(*stage.find(extra))) == Motion::FIXED && bodies.get(*stage.find(ball)) == rolling);
+  world.remove(rolling);
+  stage.remove(ball); // game tự gỡ thân rồi mới xóa vật
+  bodies.update(world, stage);
+  world.step(STEP);
+  const BodyId ground = bodies.get(*stage.find(floor));
+  stage.restart();
+  bodies.update(world, stage);
+  check("bấm Chạy thì dựng lại từ đầu", stage.getRun() == run + 1 && bodies.get(*stage.find(floor)) != ground);
+}
+
+// Một tam giác: ba đỉnh, tọa độ ảnh, màu ở đỉnh. material và extra là đoạn JSON chèn thêm.
+static void writeTriangle(const std::filesystem::path &path, const std::string &material, const std::string &extra = "",
+                          bool colors = false, float width = 1) {
+  const float numbers[] = {0, 0, 0, width, 0, 0, 0, 1, 0, /* uv */ 0, 0, 1, 0, 0, 1, /* màu */ 1, 0, 0, 0, 1, 0, 0, 0, 1};
+  std::filesystem::path bin = path;
+  bin.replace_extension(".bin");
+  std::ofstream(bin, std::ios::binary).write(reinterpret_cast<const char *>(numbers), sizeof(numbers));
+  const std::u8string file = bin.filename().u8string();
+  std::ofstream(path, std::ios::binary)
+      << R"({"asset":{"version":"2.0"},"nodes":[{"name":"a","mesh":0}],"meshes":[{"primitives":[{"material":0,"attributes":{"POSITION":0,"TEXCOORD_0":1)"
+      << (colors ? R"(,"COLOR_0":2)" : "") << R"(}}]}],"accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[9,1,0]},
+        {"bufferView":1,"componentType":5126,"count":3,"type":"VEC2"},{"bufferView":2,"componentType":5126,"count":3,"type":"VEC3"}],
+        "bufferViews":[{"buffer":0,"byteLength":36},{"buffer":0,"byteOffset":36,"byteLength":24},{"buffer":0,"byteOffset":60,"byteLength":36}],
+        "buffers":[{"byteLength":96,"uri":")" << std::string(file.begin(), file.end()) << R"("}],"materials":[{)" << material << "}]" << extra << "}";
+}
+
+static const char *RED_DOT = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGM4wcUFAAJ6AN1nJ0J9AAAAAElFTkSuQmCC"; // ảnh PNG một điểm, màu (200, 10, 10)
+
+static std::string named(const std::u8string &text) { return {text.begin(), text.end()}; }
+
+static void testForeignModels() {
+  const TempFolder folder;
+  const auto at = [&](const char *name) { return folder.path / name; };
+  const auto image = [](const std::string &uri) { return R"(,"textures":[{"source":0}],"images":[{"uri":")" + uri + "\"}]"; };
+  const std::string withImage = R"("pbrMetallicRoughness":{"baseColorTexture":{"index":0}})";
+
+  // tên và thư mục có dấu, chữ không có trong bảng mã cũ của Windows
+  const auto home = folder.path / u8"thư mục nhân vật ậ";
+  std::filesystem::create_directories(home);
+  writeTriangle(home / u8"kỵ sĩ.gltf", R"("pbrMetallicRoughness":{"baseColorFactor":[1,1,1,1]})");
+  writeBmp(home / u8"ảnh ậ.bmp", 4, {9, 8, 7});
+  Assets assets(home);
+  check("mở file: tên và thư mục có dấu", assets.model(named(u8"kỵ sĩ.gltf"))->parts.size() == 1 &&
+                                              assets.texture(named(u8"ảnh ậ.bmp"))->front().getAverage().b == 7);
+
+  writeTriangle(at("mau.gltf"), R"("pbrMetallicRoughness":{"baseColorFactor":[0.5,1,1,1]})", "", true);
+  auto file = loadModelFile(at("mau.gltf"));
+  // 1/3 ánh sáng mỗi màu, riêng đỏ còn một nửa
+  check("mở file: màu tô ở đỉnh nhân với màu vật liệu", file->parts[0].mesh.triangleColors.front() == Color{113, 156, 156});
+  writeTriangle(at("mau.gltf"), R"("doubleSided":true,"pbrMetallicRoughness":{"baseColorFactor":[0.2158605,1,0,1]})");
+  file = loadModelFile(at("mau.gltf"));
+  check("mở file: màu vật liệu đổi đúng sang màu nhìn thấy, mặt sau cũng có màu",
+        file->parts[0].mesh.triangleColors == std::vector<Color>(2, Color{128, 255, 0}));
+
+  writeTriangle(at("anh.gltf"), withImage, image(std::string("data:image/png;base64,") + RED_DOT));
+  file = loadModelFile(at("anh.gltf"));
+  check("mở file: ảnh nhúng dạng chữ", file->parts[0].mesh.textures && file->parts[0].mesh.textures->front().getAverage() == Color{200, 10, 10});
+  Log::clear();
+  writeTriangle(at("thieu.gltf"), withImage, image("khong-co.png"));
+  file = loadModelFile(at("thieu.gltf"));
+  check("mở file: thiếu ảnh thì vẫn mở được và ghi lỗi", !file->parts[0].mesh.textures && Log::count(LogLevel::FAIL) == 1);
+
+  writeTriangle(at("mat.gltf"), R"("pbrMetallicRoughness":{"metallicFactor":1,"roughnessFactor":0.1},"emissiveFactor":[0,0.5,0])");
+  Look look = loadModelFile(at("mat.gltf"))->parts[0].look;
+  const bool metal = near(look.gloss, 0.9f, 1e-3f) && near(look.glow, 0.5f, 1e-3f) && look.refraction == 0;
+  writeTriangle(at("mat.gltf"), R"("pbrMetallicRoughness":{"metallicFactor":0,"roughnessFactor":0.5},
+      "extensions":{"KHR_materials_transmission":{"transmissionFactor":1},"KHR_materials_ior":{"ior":1.33}})",
+                R"(,"extensionsUsed":["KHR_materials_transmission","KHR_materials_ior"])");
+  look = loadModelFile(at("mat.gltf"))->parts[0].look;
+  check("mở file: kim loại, phát sáng, thủy tinh", metal && look.gloss == 0 && near(look.refraction, 1.33f, 1e-3f));
+
+  writeTriangle(at("mo.gltf"), R"("alphaMode":"BLEND","pbrMetallicRoughness":{"baseColorFactor":[1,0,0,0.5]})");
+  file = loadModelFile(at("mo.gltf"));
+  check("mở file: trong mờ mà không có ảnh", file->parts[0].mesh.textures && file->parts[0].mesh.textures->front().getKind() == Texture::Kind::TRANSLUCENT &&
+                                                 file->parts[0].mesh.cornerUVs.size() == 3);
+
+  // ví dụ trong tài liệu của KHR_texture_transform: góc dưới trái của ảnh, xoay 90 độ
+  writeTriangle(at("xoay.gltf"), R"("pbrMetallicRoughness":{"baseColorTexture":{"index":0,"extensions":{"KHR_texture_transform":
+      {"offset":[0,1],"rotation":1.57079632679,"scale":[0.5,0.5]}}}})", image(std::string("data:image/png;base64,") + RED_DOT));
+  file = loadModelFile(at("xoay.gltf"));
+  bool inside = true;
+  for (const Vec2 &uv : file->parts[0].mesh.cornerUVs)
+    inside = inside && uv.x > -1e-4f && uv.x < 0.5001f && uv.y > -1e-4f && uv.y < 0.5001f;
+  check("mở file: ảnh ghép nhiều hình thì lấy đúng ô", inside);
+
+  std::string refusal;
+  writeTriangle(at("nen.gltf"), "", R"(,"extensionsRequired":["KHR_draco_mesh_compression"])");
+  try {
+    loadModelFile(at("nen.gltf"));
+  } catch (const std::exception &error) {
+    refusal = error.what();
+  }
+  check("mở file: lưới bị nén thì nói rõ chứ không ra một điểm", refusal.find("Draco") != std::string::npos);
+  Log::clear();
+  writeTriangle(at("go.gltf"), R"("normalTexture":{"index":0})", image(std::string("data:image/png;base64,") + RED_DOT));
+  loadModelFile(at("go.gltf"));
+  check("mở file: có thứ chưa vẽ được thì nhắc một dòng", Log::count(LogLevel::WARN) == 1 && Log::getEntries().back().text.find("gồ ghề") != std::string::npos);
+}
+
+static void testKeeping() {
+  const TempFolder folder;
+  Assets assets(folder.path);
+  writeBmp(folder.path / "a.bmp", 8, {1, 2, 3});
+  writeBmp(folder.path / "b.bmp", 8, {4, 5, 6});
+  const void *first = assets.texture("a.bmp").get();
+  const auto held = assets.texture("b.bmp");
+  check("kho: không ai giữ thì vẫn khỏi đọc lại", assets.texture("a.bmp").get() == first);
+  assets.releaseUnused();
+  check("kho: dọn thì bỏ thứ không ai dùng, giữ thứ đang dùng", assets.getCount() == 1 && assets.texture("b.bmp") == held);
+
+  int scene = 0, always = 0;
+  std::ofstream(folder.path / "x.txt") << "1";
+  assets.watch(folder.path / "x.txt", "màn", [&] { scene++; });
+  assets.watch(folder.path / "x.txt", "engine", [&] { always++; }, true);
+  assets.forgetSceneWatches(); // màn cũ sắp bị hủy
+  touchFile(folder.path / "x.txt");
+  assets.refresh();
+  assets.refresh();
+  check("kho: sang màn thì thôi báo cho màn cũ", scene == 0 && always == 1);
+
+  writeTriangle(folder.path / "m.gltf", "");
+  const auto model = assets.model("m.gltf");
+  writeTriangle(folder.path / "m.gltf", "", "", false, 5);
+  touchFile(folder.path / "m.bin"); // chỉ file nằm cạnh đổi giờ
+  assets.refresh();
+  assets.refresh();
+  check("nạp lại: file .bin cạnh mô hình đổi thì mô hình cũng đổi", model->parts[0].mesh.vertices[1].positon.x == 5 && model->version > 0);
+
+  setSaveName(named(u8"trò ậ"));
+  const auto place = savePath("van.json").parent_path();
+  setSaveName("");
+  check("ván lưu: thư mục theo tên đã đặt, không theo tên file chạy", place.filename() == std::filesystem::path(u8"trò ậ") &&
+                                                                             savePath("van.json").parent_path() != place);
+  std::error_code ignored;
+  std::filesystem::remove(place, ignored);
+}
+
 int main() {
   std::setvbuf(stdout, nullptr, _IONBF, 0);
   const std::pair<const char *, void (*)()> TESTS[] = {
       {"nhóm", testGroups}, {"vùng", testZones}, {"mốc", testMarksAndMix}, {"phím", testActions}, {"nạp lại", testReload},
-      {"vết dán", testDecals}, {"luồng sáng", testMist}, {"mẫu", testPrefabs}, {"màn", testStageParts}};
+      {"vết dán", testDecals}, {"luồng sáng", testMist}, {"mẫu", testPrefabs}, {"màn", testStageParts},
+      {"giữ màn", testKeepWork}, {"đang chơi", testLiveChanges},
+      {"mở file", testForeignModels}, {"kho", testKeeping}};
   for (const auto &[name, test] : TESTS)
     try {
       test();

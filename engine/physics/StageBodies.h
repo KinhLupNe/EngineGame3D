@@ -12,15 +12,35 @@
 // nhóm nào. Trả về số của vật trong màn -> thân của nó.
 std::map<int, BodyId> addStage(PhysicsWorld &world, const Stage &stage);
 
-// Giữ thân vật lý khớp với màn chơi. Gọi update mỗi bước, trước world.step.
+// Giữ thân vật lý khớp với màn chơi. Gọi update mỗi bước, trước world.step. Giữa lúc chơi mà thêm,
+// bớt vật thì chỉ đụng tới đúng vật đó, những vật khác vẫn lăn tiếp.
 class StageBodies {
+public:
+  // thân được dựng từ những gì, khác đi thì phải dựng lại
+  struct Source {
+    uint64_t made = 0;
+    StageBody body = StageBody::NONE;
+    float mass = 0;
+    std::string group;
+    Vec3 scale;
+    std::vector<float> place; // chỉ cho vật không tự đi theo thân: đang gắn vào vật khác, mô hình, vùng
+    const void *figure = nullptr;
+    int figureVersion = 0;
+
+    bool operator==(const Source &other) const;
+  };
+
 private:
-  std::map<int, BodyId> bodies;
+  struct Built {
+    BodyId body;
+    Source source;
+  };
+
+  std::map<int, Built> built;
   std::vector<std::pair<std::string, std::string>> apart; // cặp nhóm đang bị cấm đụng nhau
-  int version = -1;
+  int version = -1, run = -1;
 
 public:
-  // màn có thay đổi thì dựng lại, không thì thôi
   void update(PhysicsWorld &world, const Stage &stage);
 
   // thân của vật này, NO_BODY nếu nó không tham gia vật lý

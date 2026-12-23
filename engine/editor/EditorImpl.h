@@ -31,7 +31,8 @@ struct Editor::Impl {
   // ---- chạy, dừng
   int warmUp = 0; // mới mở thì cho game đi vài bước để nó đặt xong camera
   std::string beforeWarmUp; // rồi trả các vật của màn về như lúc mới mở
-  std::optional<Data> beforeRun; // màn lúc bấm Chạy, bấm Dừng thì trả về đây
+  bool running = false;     // đã bấm Chạy. Bấm Dừng thì trả màn về Stage::getDesign.
+  std::string seenFile;     // file màn game đang mở, đổi thì stageName đổi theo
 
   // ---- góc nhìn
   ToolTexture picture;
@@ -55,6 +56,7 @@ struct Editor::Impl {
   std::string prefabName;  // đang gõ tên mẫu mới
   std::string capturing;   // đang chờ bấm phím mới cho hành động này
   std::string markName;    // mốc sắp thêm
+  std::string noteName;    // ghi chú sắp thêm
   float markTime = 0;
   std::string apartA, apartB; // hai nhóm sắp cấm đụng nhau
   std::map<Material *, std::pair<std::string, ToolTexture>> thumbnails;
@@ -88,6 +90,8 @@ struct Editor::Impl {
   void stop();
   void save();
   void openStage(const std::string &name);
+  std::string freeStageName();
+  void drawNotes(StageObject &object);
   std::string snapshot() const;
   void restore(const std::string &text);
   void noteChange();

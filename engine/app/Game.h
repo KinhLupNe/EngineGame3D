@@ -26,6 +26,13 @@ struct GameConfig {
   int width = 320;
   int height = 180;
   float stepsPerSecond = 60;
+  // Tên thư mục chứa ván lưu và cài đặt trong %APPDATA%\EngineGame3D. Đặt rồi thì đừng đổi: đổi là
+  // người chơi mất ván đang lưu. Trống thì lấy tên file chạy, tức đổi tên file .exe cũng mất.
+  std::string saveName;
+  bool terminal = true; // mở kèm cửa sổ terminal. false thì chỉ khi có --terminal.
+  // Bản đóng gói đưa cho người chơi thì F3 (Log) và F12 (biên tập) không mở được, trừ khi đặt true
+  // hay chạy với --tools. Bản build trên máy mình thì lúc nào cũng mở được.
+  bool playerTools = false;
   bool openEditor = false; // mở sẵn cửa sổ biên tập, như thể có --editor. --play thì không mở.
 };
 
@@ -93,6 +100,7 @@ public:
 //   --size=320x180  độ phân giải lúc mở. Nếu chỉ có terminal mà máy không có
 //               Windows Terminal từ 1.24 thì là một nửa mỗi chiều cho đỡ chậm.
 //   --mute      không ra tiếng
+//   --tools     bản đóng gói cũng mở được F3, F12
 //   --cpu       chế độ chụp ảnh tính bằng CPU thay vì card màn hình
 //   --here      dùng luôn terminal đang gõ lệnh, không mở cái mới chữ nhỏ
 // F2 đổi độ phân giải ngay trong lúc chơi. F3 mở cửa sổ Log: tốc độ, thông số, lỗi.

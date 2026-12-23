@@ -3,6 +3,7 @@
 #include "engine/scene/Pick.h"
 #include "third_party/imgui/imgui_internal.h"
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <cstring>
 #include <set>
@@ -85,7 +86,8 @@ void Editor::Impl::drawToolbar() {
       engine.stage.clear();
       engine.stage.start();
       selected = std::monostate();
-      beforeRun.reset();
+      stageName = freeStageName();
+      running = false;
       hold.held = true;
       wasBusy = true;
     }
@@ -122,12 +124,13 @@ void Editor::Impl::drawToolbar() {
   }
   ImGui::BeginDisabled(!hold.held);
   if (ImGui::Button("Một bước", wide)) {
-    if (!beforeRun)
-      beforeRun = engine.stage.toData();
+    if (!running && engine.stage.isOpen())
+      engine.stage.setDesign(engine.stage.toData());
+    running = true;
     hold.wantStep = true;
   }
   ImGui::EndDisabled();
-  ImGui::BeginDisabled(!beforeRun);
+  ImGui::BeginDisabled(!running);
   if (ImGui::Button("Dừng", wide))
     stop();
   ImGui::SetItemTooltip("đứng lại, các vật của màn về chỗ lúc chưa chạy");
@@ -140,7 +143,7 @@ void Editor::Impl::drawToolbar() {
     ImGui::TextUnformatted(("Game dừng vì lỗi: " + hold.error).c_str());
     ImGui::PopStyleColor();
   } else {
-    ImGui::TextDisabled(hold.held ? beforeRun ? "đang tạm dừng" : "đang dựng cảnh" : "game đang chạy");
+    ImGui::TextDisabled(hold.held ? running ? "đang tạm dừng" : "đang dựng cảnh" : "game đang chạy");
   }
   const std::string counts = std::to_string(Log::count(LogLevel::FAIL)) + " lỗi, " +
                              std::to_string(Log::count(LogLevel::WARN)) + " nhắc";
@@ -807,6 +810,8 @@ void Editor::Impl::drawModel(Model &model, StageObject *object) {
     if (object->body != StageBody::NONE)
       drawGroup(*object);
   }
+  if (object)
+    drawNotes(*object);
   if (model.mesh) {
     ImGui::SeparatorText("Lưới");
     const Vec3 world = model.getWorldPosition();
@@ -814,6 +819,58 @@ void Editor::Impl::drawModel(Model &model, StageObject *object) {
                 static_cast<int>(model.mesh->indices.size() / 3));
     ImGui::Text("trong thế giới: %.2f  %.2f  %.2f", world.x, world.y, world.z);
   }
+}
+
+// Gõ số thì thành số, đúng hay sai thì thành đúng sai, còn lại là chữ
+static Data noteFrom(const std::string &text) {
+  if (text == "đúng" || text == "sai")
+    return Data(text == "đúng");
+  double number = 0;
+  const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), number);
+  if (error == std::errc() && end == text.data() + text.size() && std::isfinite(number))
+    return Data(number);
+  return Data(text);
+}
+
+void Editor::Impl::drawNotes(StageObject &object) {
+  ImGui::SeparatorText("Ghi chú cho game");
+  ImGui::SetItemTooltip("code đọc bằng object->notes[\"tên\"], ví dụ cửa này dẫn sang màn nào");
+  Data::Map notes = object.notes.entries();
+  bool changed = false;
+  for (size_t i = 0; i < notes.size(); i++) {
+    ImGui::PushID(static_cast<int>(i));
+    row(notes[i].first.c_str());
+    Data &value = notes[i].second;
+    const bool flag = value.flag(false) || !value.flag(true);
+    std::string text = flag ? value.flag() ? "đúng" : "sai" : value.text();
+    if (!flag && text.empty() && !value.isEmpty() && value.toText() != "\"\"")
+      text = value.toText();
+    ImGui::SetNextItemWidth(-ImGui::GetFrameHeight() * 1.3f);
+    if (textBox("##giá trị", text)) {
+      value = noteFrom(text);
+      changed = true;
+    }
+    ImGui::SameLine();
+    const bool remove = ImGui::SmallButton("x");
+    ImGui::PopID();
+    if (remove) {
+      notes.erase(notes.begin() + i);
+      changed = true;
+      break;
+    }
+  }
+  ImGui::SetNextItemWidth(ImGui::GetFontSize() * 9);
+  textBox("##tên ghi chú", noteName, "tên ghi chú mới");
+  ImGui::SameLine();
+  ImGui::BeginDisabled(noteName.empty() || !std::as_const(object.notes)[noteName].isEmpty());
+  if (ImGui::Button("Thêm##ghi chú")) {
+    notes.emplace_back(noteName, Data(""));
+    noteName.clear();
+    changed = wasBusy = true;
+  }
+  ImGui::EndDisabled();
+  if (changed)
+    object.notes = notes.empty() ? Data() : Data::fromMap(std::move(notes));
 }
 
 void Editor::Impl::drawPrefab(StageObject &object) {

@@ -58,6 +58,11 @@ Lấy từ https://github.com/KayKit-Game-Assets/KayKit-Character-Pack-Adventure
 - Cây hộp bao để dò tia nhanh: https://github.com/jbikker/bvh_article
 - Bắn thẳng về phía đèn: https://pbr-book.org/4ed/Light_Transport_I_Surface_Reflection/A_Better_Path_Tracer
 - Bố cục cửa sổ biên tập theo Godot: https://docs.godotengine.org/en/stable/getting_started/introduction/first_look_at_the_editor.html
+- Tên file có dấu, để mọi hàm Windows hiểu UTF-8: https://learn.microsoft.com/en-us/windows/apps/design/globalizing/use-utf8-code-page
+- Màu và vật liệu trong file glTF: https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html
+- Lấy một ô trong ảnh ghép: https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_texture_transform
+- Dọn tài nguyên khi sang màn: https://docs.unity3d.com/ScriptReference/Resources.UnloadUnusedAssets.html
+- Đưa game sang máy khác: https://learn.microsoft.com/en-us/cpp/windows/deployment-in-visual-cpp
 - Ghi lại lúc sập: https://learn.microsoft.com/en-us/windows/win32/dxtecharts/crash-dump-analysis
 - Khử nhiễu dùng lại khung trước và làm mịn theo bề mặt (SVGF): https://cg.ivd.kit.edu/publications/2017/svgf/svgf_preprint.pdf
 - Path tracing lúc chơi, bỏ ánh sáng cũ khi cảnh động đậy: https://developer.nvidia.com/blog/path-tracing-quake-ii

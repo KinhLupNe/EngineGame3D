@@ -19,10 +19,11 @@ Editor::Editor(Engine &engine, GameHold &hold, const std::wstring &title, bool s
 
   d.hold.held = startHeld;
   d.warmUp = startHeld ? 3 : 0;
-  if (!startHeld)
-    d.beforeRun = engine.stage.toData();
-  if (!engine.stage.getFileName().empty())
-    d.stageName = engine.stage.getFileName();
+  d.running = !startHeld;
+  if (engine.stage.isOpen() && engine.stage.getDesign().isEmpty())
+    engine.stage.setDesign(engine.stage.toData());
+  d.seenFile = engine.stage.getFileName();
+  d.stageName = d.seenFile.empty() ? d.freeStageName() : d.seenFile;
   d.current = d.snapshot();
   if (startHeld)
     d.beforeWarmUp = d.current;
@@ -31,7 +32,11 @@ Editor::Editor(Engine &engine, GameHold &hold, const std::wstring &title, bool s
   Log::info("Đã mở cửa sổ biên tập");
 }
 
-Editor::~Editor() = default;
+// Đóng cửa sổ mà chưa lưu thì chỗ vừa dựng vẫn còn trong game. Mở lại phải còn thấy nó.
+Editor::~Editor() {
+  if (!impl->running && impl->engine.stage.isOpen())
+    impl->engine.stage.setDesign(impl->engine.stage.toData());
+}
 
 bool Editor::isOpen() const { return impl->frame.isOpen(); }
 
@@ -84,6 +89,11 @@ const Camera *Editor::Impl::shownCamera() const {
 void Editor::draw() {
   Impl &d = *impl;
   d.forgetDead();
+  if (const std::string now = d.engine.stage.getFileName(); now != d.seenFile) { // game vừa sang màn khác
+    d.seenFile = now;
+    if (!now.empty())
+      d.stageName = now;
+  }
   if (d.hold.held)
     d.engine.stage.update(0); // đang đứng yên mà kéo đèn thì ánh sáng vẫn theo
 
@@ -184,9 +194,11 @@ void Editor::Impl::stepForward() {
 void Editor::Impl::run() {
   if (!hold.held)
     return;
-  if (!beforeRun) {
-    beforeRun = engine.stage.toData();
-    engine.stage.touch(); // có thể vừa dời vật hay đổi kiểu vật lý
+  if (!running) {
+    running = true;
+    if (engine.stage.isOpen())
+      engine.stage.setDesign(engine.stage.toData());
+    engine.stage.restart();
   }
   hold.error.clear();
   hold.held = false;
@@ -195,12 +207,12 @@ void Editor::Impl::run() {
 void Editor::Impl::pause() { hold.held = true; }
 
 void Editor::Impl::stop() {
-  if (!beforeRun)
+  if (!running)
     return;
   hold.held = true;
-  if (engine.stage.isOpen())
-    engine.stage.fromData(*beforeRun);
-  beforeRun.reset();
+  if (engine.stage.isOpen() && !engine.stage.getDesign().isEmpty())
+    engine.stage.fromData(Data(engine.stage.getDesign()));
+  running = false;
   hold.error.clear();
   current = snapshot();
 }
@@ -209,15 +221,14 @@ void Editor::Impl::save() {
   try {
     if (!engine.stage.isOpen())
       engine.stage.start(false);
-    if (beforeRun) { // đang chạy dở: lưu màn lúc chưa chạy, không lưu đống thùng đã đổ
-      const std::filesystem::path path = engine.assets.path(stageName);
-      saveData(path, *beforeRun);
-      engine.stage.savePrefabs();
+    if (running && !engine.stage.getDesign().isEmpty()) { // không lưu đống thùng đã đổ
+      engine.stage.save(stageName, Data(engine.stage.getDesign()));
       Log::warn("Game đang chạy nên đã lưu màn như lúc chưa bấm Chạy. Muốn lưu chỗ vừa sửa thì bấm Dừng rồi sửa.");
     } else {
       engine.stage.save(stageName);
     }
     engine.materials.save(engine.assets.path("materials.json"));
+    seenFile = engine.stage.getFileName();
     filesTime = -100;
   } catch (const std::exception &error) {
     Log::error(std::string("Không lưu được: ") + error.what());
@@ -227,12 +238,21 @@ void Editor::Impl::save() {
 void Editor::Impl::openStage(const std::string &name) {
   stageName = name;
   engine.stage.load(name);
+  seenFile = engine.stage.getFileName();
   selected = std::monostate();
-  beforeRun.reset();
+  running = false;
   hold.held = true;
   undo.clear();
   redo.clear();
   current = snapshot();
+}
+
+// tên chưa có file nào dùng, để màn mới không ghi đè màn cũ
+std::string Editor::Impl::freeStageName() {
+  std::error_code ignored;
+  for (int i = 1;; i++)
+    if (std::string name = "man" + std::to_string(i) + ".json"; !std::filesystem::exists(engine.assets.path(name), ignored))
+      return name;
 }
 
 // ---------------------------- chọn vật ----------------------------

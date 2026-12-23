@@ -4,11 +4,20 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
-std::filesystem::path assetPath(const std::string &name) {
+static std::filesystem::path homeFolder() {
   wchar_t exePath[MAX_PATH];
   GetModuleFileNameW(nullptr, exePath, MAX_PATH);
-  static const std::filesystem::path folder = [&] {
-    const auto home = std::filesystem::path(exePath).parent_path();
+  return std::filesystem::path(exePath).parent_path();
+}
+
+bool isDeveloping() {
+  static const bool found = std::filesystem::exists(homeFolder() / "assets-goc.txt");
+  return found;
+}
+
+std::filesystem::path assetPath(const std::string &name) {
+  static const std::filesystem::path folder = [] {
+    const auto home = homeFolder();
     // Đang ở máy viết game thì dùng thẳng thư mục trong mã nguồn. Nhờ vậy sửa trong cửa sổ biên
     // tập không bị lần build sau ghi đè. Đưa game sang máy khác thì đường dẫn này không còn.
     std::ifstream stream(home / "assets-goc.txt", std::ios::binary);

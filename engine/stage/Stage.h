@@ -45,6 +45,12 @@ struct StageObject {
   int instance = 0;   // số của vật gốc, 0 là không thuộc bản sao nào
   int part = 0;       // nó là vật thứ mấy trong mẫu
   Data missing;       // mẫu không đọc được: giữ nguyên dữ liệu để lần lưu sau không làm mất
+
+  // Ghi chú cho game, gõ ở cuối bảng Thuộc tính, lưu cùng màn. Tên gì, nghĩa gì là do game:
+  //   engine.stage.load(door->notes["sang màn"].text());
+  Data notes;
+
+  uint64_t made = 0; // mỗi lần dựng một số, để biết vật cùng id đã bị dựng lại
 };
 
 class Stage {
@@ -66,7 +72,9 @@ private:
   MaterialLibrary &materials;
   std::vector<std::unique_ptr<StageObject>> objects;
   int lastId = 0;
-  int version = 0;
+  int version = 0, run = 0;
+  uint64_t lastMade = 0;
+  Data design; // xem getDesign
   Environment environment;
   bool open = false;    // có màn đang mở
   bool ownSky = true;   // trời và sương do màn quyết định, không thì do code của game
@@ -196,19 +204,39 @@ public:
 
   void fromData(const Data &data);
 
-  // Tên file tính từ assets. Không có file thì mở màn trống, trả về false.
+  // Tên file tính từ assets. Không có file, hay file hỏng, thì mở màn trống, trả về false.
   bool load(const std::string &name);
 
-  void save(const std::string &name);
+  // ghi màn như đang thấy
+  void save(const std::string &name) { save(name, toData()); }
+
+  // Ghi nội dung này. Đang có file cùng tên của một màn khác, hay file hỏng, thì nó được cất sang bên.
+  void save(const std::string &name, const Data &content);
+
+  // Màn như lúc người ta dựng, chưa bị game làm xê dịch: từ lần load, save hay bấm Chạy gần nhất.
+  // Trống nếu màn dựng bằng code.
+  const Data &getDesign() const { return design; }
+
+  void setDesign(Data data) { design = std::move(data); }
 
   // tên file của lần load hay save gần nhất, trống nếu chưa có
   std::string getFileName() const { return path.filename().string(); }
 
-  // Tăng mỗi khi thêm, bớt vật, mở màn hay bấm Chạy. Khác lần trước thì game phải dựng lại những
-  // gì nó dựng từ màn, ví dụ thân vật lý.
+  // Tăng mỗi khi có vật được thêm, bớt hay dựng lại, kể cả giữa lúc chơi. StageBodies xem số này rồi
+  // chỉ dựng thân cho đúng những vật đã đổi.
   int getVersion() const { return version; }
 
+  // Tăng mỗi khi vào chơi lại từ đầu: mở màn, bấm Chạy, bấm Dừng. Khác lần trước thì game đưa người
+  // chơi về chỗ xuất phát, dựng lại thế giới.
+  int getRun() const { return run; }
+
+  // vừa sửa body, mass, group hay chỗ đứng của vật bằng code thì gọi để vật lý biết
   void touch() { version++; }
+
+  void restart() {
+    run++;
+    touch();
+  }
 
   // Engine tự gọi mỗi bước. seconds = 0 thì chỉ đưa đèn, hạt, nhân vật về đúng chỗ của vật.
   void update(float seconds);

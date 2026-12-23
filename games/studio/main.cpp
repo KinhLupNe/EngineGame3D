@@ -51,8 +51,8 @@ public:
   }
 
   void update(Engine &engine) override {
-    if (seen != engine.stage.getVersion()) { // vừa bấm Chạy, hoặc vừa mở màn khác
-      seen = engine.stage.getVersion();
+    if (seen != engine.stage.getRun()) { // vừa bấm Chạy, hoặc vừa mở màn khác
+      seen = engine.stage.getRun();
       restart(engine);
     }
     bodies.update(*physics, engine.stage);
@@ -97,6 +97,8 @@ int main(int argc, char **argv) {
   Studio game;
   GameConfig config;
   config.title = L"Phòng dựng";
+  config.saveName = "studio";
   config.openEditor = true;
+  config.playerTools = true;
   return runGame(argc, argv, config, game);
 }

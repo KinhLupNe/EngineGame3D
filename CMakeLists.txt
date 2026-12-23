@@ -11,7 +11,9 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 # ---------------- Jolt Physics (giấy phép MIT), CMake tự tải về khi build lần đầu ----------------
 include(FetchContent)
-set(USE_STATIC_MSVC_RUNTIME_LIBRARY OFF CACHE BOOL "" FORCE)
+# Thư viện C++ của Microsoft nằm luôn trong file chạy, máy người chơi khỏi phải cài thêm gì
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>" CACHE STRING "" FORCE)
+set(USE_STATIC_MSVC_RUNTIME_LIBRARY ON CACHE BOOL "" FORCE)
 set(OVERRIDE_CXX_FLAGS OFF CACHE BOOL "" FORCE)
 set(INTERPROCEDURAL_OPTIMIZATION OFF CACHE BOOL "" FORCE)
 set(ENABLE_ALL_WARNINGS OFF CACHE BOOL "" FORCE)
@@ -143,12 +145,13 @@ target_link_libraries(voxel PUBLIC engine)
 # ---------------- games: mỗi game một thư mục, một file chạy ----------------
 # add_game(tên file.cpp...): biên dịch games/<tên> và chép assets ra cạnh file chạy
 function(add_game NAME)
-    add_executable(${NAME} ${ARGN})
+    add_executable(${NAME} ${ARGN} ${CMAKE_SOURCE_DIR}/engine/platform/utf8.manifest)
     target_link_libraries(${NAME} PRIVATE engine physics)
     set_target_properties(${NAME} PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/games/${NAME})
+    # có file này là bản build trên máy viết game, "build.cmd pack" không chép nó theo
+    file(GENERATE OUTPUT ${CMAKE_BINARY_DIR}/games/${NAME}/assets-goc.txt
+            CONTENT "${CMAKE_SOURCE_DIR}/games/${NAME}/assets")
     if (EXISTS ${CMAKE_SOURCE_DIR}/games/${NAME}/assets)
-        file(GENERATE OUTPUT ${CMAKE_BINARY_DIR}/games/${NAME}/assets-goc.txt
-                CONTENT "${CMAKE_SOURCE_DIR}/games/${NAME}/assets")
         add_custom_command(TARGET ${NAME} POST_BUILD
                 COMMAND ${CMAKE_COMMAND} -E copy_directory
                 ${CMAKE_SOURCE_DIR}/games/${NAME}/assets $<TARGET_FILE_DIR:${NAME}>/assets)
@@ -170,9 +173,9 @@ add_game(physics_demo games/physics_demo/main.cpp)
 add_game(studio games/studio/main.cpp)
 
 # ---------------- bài thử cho engine: build.cmd test ----------------
-add_executable(engine_tests tests/engine_tests.cpp)
+add_executable(engine_tests tests/engine_tests.cpp engine/platform/utf8.manifest)
 target_link_libraries(engine_tests PRIVATE engine physics voxel)
 target_compile_definitions(engine_tests PRIVATE KNIGHT_FILE="${CMAKE_SOURCE_DIR}/games/physics_demo/assets/knight.glb")
-add_executable(feature_tests tests/feature_tests.cpp)
+add_executable(feature_tests tests/feature_tests.cpp engine/platform/utf8.manifest)
 target_link_libraries(feature_tests PRIVATE engine physics)
 target_compile_definitions(feature_tests PRIVATE KNIGHT_FILE="${CMAKE_SOURCE_DIR}/games/physics_demo/assets/knight.glb")

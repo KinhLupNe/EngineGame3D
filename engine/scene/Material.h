@@ -18,6 +18,8 @@ struct Look {
   // Lớn hơn 0 là thủy tinh, số này là mức bẻ cong ánh sáng: nước 1.33, thủy tinh 1.5, kim cương
   // 2.4. Lúc chơi chỉ thấy trong mờ, chế độ chụp ảnh (F4) mới thấy ánh sáng gãy thật.
   float refraction = 0;
+
+  bool operator==(const Look &) const = default;
 };
 
 struct Material : Look {

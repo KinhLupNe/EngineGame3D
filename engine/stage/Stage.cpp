@@ -42,6 +42,7 @@ StageObject &Stage::make(StageKind kind, int id) {
   auto fresh = std::make_unique<StageObject>();
   StageObject &object = *fresh;
   object.id = id;
+  object.made = ++lastMade;
   lastId = (std::max)(lastId, id);
   object.kind = kind;
   object.model.mesh = meshFor(kind);
@@ -68,7 +69,8 @@ StageObject &Stage::make(StageKind kind, int id) {
 
 void Stage::clear() {
   objects.clear(); // vật tự rời khỏi cảnh
-  touch();
+  restart();
+  design = {};
   environment = {};
   apart.clear();
   if (open && ownSky)
@@ -259,6 +261,8 @@ static Data objectData(const StageObject &object) {
   }
   if (!object.group.empty())
     item["group"] = object.group;
+  if (object.notes.size() > 0)
+    item["notes"] = object.notes;
   if (object.decal) {
     item["image"] = object.file;
     item["tint"] = colorData(object.decal->color);
@@ -299,8 +303,12 @@ static Data objectData(const StageObject &object) {
   return item;
 }
 
+// Tăng khi đổi cách ghi mà engine cũ đọc vào sẽ mất dữ liệu
+static const int FORMAT = 1;
+
 Data Stage::toData() const {
   Data data;
+  data["version"] = FORMAT;
   data["ownSky"] = ownSky;
   data["hour"] = environment.hour;
   data["fogStart"] = environment.fogStart;
@@ -345,6 +353,7 @@ static void readObject(Stage &stage, MaterialLibrary &materials, StageObject &ob
     object.body = kindFrom(item["body"].text(), BODY_KEYS, StageBody::NONE);
   object.mass = item["mass"].number();
   object.group = item["group"].text();
+  object.notes = item["notes"];
   if (object.decal) {
     stage.setFile(object, item["image"].text());
     object.decal->color = colorFrom(item["tint"], object.decal->color);
@@ -386,7 +395,7 @@ static void readObject(Stage &stage, MaterialLibrary &materials, StageObject &ob
 
 void Stage::fromData(const Data &data) {
   objects.clear();
-  touch();
+  restart();
   open = true;
   ownSky = data["ownSky"].flag(true);
   Environment read;
@@ -838,7 +847,7 @@ void Stage::loadPrefabs() {
     } catch (const std::exception &error) {
       Log::error("Không đọc được vật mẫu " + name + ": " + error.what());
     }
-    assets.watch(entry.path(), "vật mẫu", read);
+    assets.watch(entry.path(), "vật mẫu", read, true);
   }
 }
 
@@ -858,8 +867,14 @@ bool Stage::load(const std::string &name) {
   clear();
   path = assets.path(name);
   try {
-    if (const auto data = loadData(path)) {
+    if (auto data = loadData(path)) {
+      if (std::as_const(*data)["version"].whole() > FORMAT) {
+        keepBeforeSaving(path);
+        throw std::runtime_error(name + " do engine mới hơn lưu, bản này không đọc được");
+      }
       fromData(*data);
+      (*data)["version"] = FORMAT; // file cũ chưa có số này
+      design = std::move(*data);
       Log::info("Đã mở màn " + name + ", " + std::to_string(objects.size()) + " vật");
       return true;
     }
@@ -871,9 +886,13 @@ bool Stage::load(const std::string &name) {
   return false;
 }
 
-void Stage::save(const std::string &name) {
-  path = assets.path(name);
-  saveData(path, toData());
+void Stage::save(const std::string &name, const Data &content) {
+  const std::filesystem::path target = assets.path(name);
+  if (target != path)
+    keepBeforeSaving(target); // file của màn khác, có thể ghi đè nhầm
+  saveData(target, content);
+  path = target;
+  design = content;
   savePrefabs();
   Log::info("Đã lưu màn " + name + ", " + std::to_string(objects.size()) + " vật");
 }
