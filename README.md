@@ -96,6 +96,7 @@ engine/       Phần dùng chung cho mọi game, không gọi tới games/
   render/     Pipeline, cắt xén, tô tam giác, ánh sáng, khung hình
   scene/      Camera, mesh, model, cảnh
   voxel/      Thế giới khối
+  physics/    Va chạm, rơi, trượt dọc tường
   platform/   Cửa sổ, terminal, phím và chuột, nhịp thời gian, tìm file assets
 games/        Mỗi game một thư mục, có assets riêng
   hust/       Chữ HUST bằng khối và khối lập phương bay quanh
@@ -131,7 +132,10 @@ Game tự mở một terminal riêng chữ nhỏ để đủ chỗ cho cả 320 
 |---|---|
 | `W A S D` | đi, giữ nhiều phím cùng lúc được |
 | chuột hoặc phím mũi tên | nhìn quanh |
-| `dấu cách`, `Shift` | lên, xuống |
+| `dấu cách` | nhảy |
+| `Ctrl` | giữ để chạy |
+| chuột trái, chuột phải | đập khối đang ngắm, đặt gạch |
+| `F` | bật tắt bay, khi bay thì `dấu cách` lên, `Shift` xuống |
 | `C` | terminal đổi giữa ô màu và ký tự |
 | `T` | giữ để thời gian trôi nhanh |
 | `Esc` | thả chuột (bấm chuột vào game để giữ lại), bấm lần nữa để thoát |

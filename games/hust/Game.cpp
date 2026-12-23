@@ -29,21 +29,21 @@ void Game::init() {
   });
 
   // khởi tạo camera, load vào game renderer, player
-  cam = Camera(Vec3(8.5f, 10, 22), 0, -0.4f, 0.5f, 100.0f,
+  cam = Camera(Vec3(), 0, 0.02f, 0.1f, 100.0f,
                static_cast<float>(WIDTH) / static_cast<float>(HEIGHT), 3.14f / 3);
   gameRender.getRenderer().getScene().set_camera(&cam);
-  player.init(&cam);
+  player.init(&cam, Vec3(8.5f, 1, 19.5f));
 
   // khổi tạo world , load vào game render
-  world = World(17, 10, 13);
+  world = World(17, 12, 21);
   // world.init();
   world.loadWorldFromFile(assetPath("worldMap.txt"));
   // muốn thay ảnh khối thì bỏ file vào assets/textures, xem tên trong BlockTextures.h
-  const auto blockImages = makeBlockTextures(assetPath("textures"));
-  auto worldMesh = std::make_shared<Mesh>(buildWorldMesh(world, blockImages));
+  blockImages = makeBlockTextures(assetPath("textures"));
 
   // sinh model từ mesh của world
-  models.emplace_back(Vec3(0, 0, 0), worldMesh);
+  models.emplace_back(Vec3(0, 0, 0));
+  rebuildWorld();
 
   // model đối tượng thứ 2
   auto cubeMesh = std::make_shared<Mesh>(Mesh::createCube(1.0f, 1.0f, 1.0f));
@@ -61,6 +61,7 @@ void Game::init() {
     models.emplace_back(Vec3(x, 2.0f, 11.5f), pillarMesh).color = {255, 246, 228};
     models.emplace_back(Vec3(x, 3.8f, 11.5f), ballMesh).color = {64, 132, 214};
     models.back().gloss = 0.7f; // quả cầu bóng loáng
+    obstacles.push_back({Vec3(x - 0.5f, 1, 11.0f), Vec3(x + 0.5f, 4.7f, 12.0f)});
   }
 
   auto stick = std::make_shared<Mesh>(Mesh::createCylinder(0.07f, 0.8f, 8));
@@ -71,6 +72,37 @@ void Game::init() {
 
   for (auto &model : models) {
     gameRender.loadModelToGame(model);
+  }
+}
+
+void Game::rebuildWorld() {
+  models[0].mesh = std::make_shared<Mesh>(buildWorldMesh(world, blockImages));
+}
+
+void Game::updateAim(const Input &input) {
+  Render &renderer = gameRender.getRenderer();
+  const auto hit = castRay(world, cam.pos, cam.getForward(), 6,
+                           [](BlockType type) { return type != BlockType::AIR; });
+  if (!hit) {
+    renderer.setLines({});
+    return;
+  }
+  const auto corner = [](int x, int y, int z) {
+    return Vec3(static_cast<float>(x), static_cast<float>(y), static_cast<float>(z));
+  };
+  const Vec3 block = corner(hit->x, hit->y, hit->z);
+  renderer.setLines(boxLines(block, block + Vec3(1, 1, 1), {255, 255, 255}));
+
+  if (input.wasPressed(Key::MouseLeft)) {
+    world.setBlock(hit->x, hit->y, hit->z, BlockType::AIR);
+    rebuildWorld();
+  } else if (input.wasPressed(Key::MouseRight)) {
+    const int x = hit->x + hit->nx, y = hit->y + hit->ny, z = hit->z + hit->nz;
+    const Vec3 place = corner(x, y, z);
+    if (Box{place, place + Vec3(1, 1, 1)}.overlaps(player.getBody().box()))
+      return; // không xây gạch vào người mình
+    world.setBlock(x, y, z, BlockType::BRICK);
+    rebuildWorld();
   }
 }
 
@@ -86,7 +118,8 @@ void Game::addTorch(const Vec3 &ground, std::shared_ptr<Mesh> stick,
 }
 
 void Game::updateLogic(const Input &input) {
-  player.update(input);
+  player.update(input, world, obstacles);
+  updateAim(input);
 
   // một ngày trong game dài hai phút, giữ T cho trôi nhanh
   hour += (input.isDown(Key::T) ? 10 : 1) * 24.0f / (120 * 60);

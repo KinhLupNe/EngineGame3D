@@ -17,8 +17,15 @@ private:
   // deque: thêm model mới không làm đổi địa chỉ các model cũ mà scene đang giữ
   std::deque<Model> models;
   std::deque<PointLight> torches;
+  std::vector<Box> obstacles; // cột trụ, thứ duy nhất phải tránh mà không phải khối
+  std::shared_ptr<const std::vector<Texture>> blockImages;
   float hour;     // giờ trong game, từ 0 tới 24
   float time = 0; // giây, dùng cho lửa bập bùng
+
+  void rebuildWorld();
+
+  // ngắm khối: hiện viền, chuột trái đập, chuột phải đặt gạch
+  void updateAim(const Input &input);
 
   void addTorch(const Vec3 &ground, std::shared_ptr<Mesh> stick, std::shared_ptr<Mesh> flame);
 

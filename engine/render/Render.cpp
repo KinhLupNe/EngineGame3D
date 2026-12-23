@@ -24,6 +24,7 @@ void Render::drawFrame() {
     }
 
   drawTranslucents(view);
+  drawLines(view);
 }
 
 Render::View Render::makeView() const {
@@ -363,4 +364,70 @@ void Render::drawTranslucents(const View &view) {
                    (std::max)(uint8_t{1}, over(front.light, behind.light)));
       frameBuffer.set(x, y, result);
     });
+}
+
+void Render::drawLines(const View &view) {
+  const int width = frameBuffer.getWidth(), height = frameBuffer.getHeight();
+  for (const Line &line : lines) {
+    // đổi sang hệ trục của camera: x sang phải, y lên trên, z về phía trước
+    const auto toView = [&](const Vec3 &p) {
+      const Vec3 d = p - view.position;
+      return Vec3(Vec3::multi(d, view.right), Vec3::multi(d, view.up), Vec3::multi(d, view.forward));
+    };
+    Vec3 a = toView(line.from), b = toView(line.to);
+    if (a.z > b.z)
+      std::swap(a, b);
+    if (b.z <= view.zNear)
+      continue; // cả hai đầu ở sau lưng
+    if (a.z < view.zNear)
+      a = a + (b - a) * ((view.zNear - a.z) / (b.z - a.z));
+
+    const auto screenX = [&](const Vec3 &p) { return (p.x / p.z / view.halfWidth + 1) / 2 * width - 0.5f; };
+    const auto screenY = [&](const Vec3 &p) { return (p.y / p.z / view.halfHeight + 1) / 2 * height - 0.5f; };
+    const float x0 = screenX(a), y0 = screenY(a), dx = screenX(b) - x0, dy = screenY(b) - y0;
+
+    // chỉ đi phần nằm trong màn hình, không thì đoạn sát mắt dài tới hàng nghìn điểm
+    float first = 0, last = 1;
+    const auto limit = [&](float start, float delta, float size) {
+      if (delta == 0) {
+        if (start < -0.5f || start > size - 0.5f)
+          last = -1;
+        return;
+      }
+      const float t0 = (-0.5f - start) / delta, t1 = (size - 0.5f - start) / delta;
+      first = (std::max)(first, (std::min)(t0, t1));
+      last = (std::min)(last, (std::max)(t0, t1));
+    };
+    limit(x0, dx, static_cast<float>(width));
+    limit(y0, dy, static_cast<float>(height));
+    if (first > last)
+      continue;
+
+    const int steps = static_cast<int>(std::ceil(
+        (std::max)(std::abs(dx), std::abs(dy)) * (last - first))) + 1;
+    for (int i = 0; i <= steps; i++) {
+      const float t = first + (last - first) * i / steps;
+      const int x = static_cast<int>(std::floor(x0 + dx * t + 0.5f));
+      const int y = static_cast<int>(std::floor(y0 + dy * t + 0.5f));
+      if (x < 0 || y < 0 || x >= width || y >= height)
+        continue;
+      const float distance = 1 / (1 / a.z + (1 / b.z - 1 / a.z) * t);
+      const Surface &surface = surfaces[static_cast<size_t>(y) * width + x];
+      // nới 1% để đoạn thẳng nằm ngay trên mặt không bị chính mặt đó che lỗ chỗ
+      if (surface.face == NO_FACE || distance * 0.99f < distanceAt(surface.depth, view))
+        frameBuffer.set(x, y, Pixel(line.color, 255));
+    }
+  }
+}
+
+std::vector<Line> boxLines(const Vec3 &min, const Vec3 &max, const Color &color) {
+  const auto corner = [&](int i) {
+    return Vec3(i & 1 ? max.x : min.x, i & 2 ? max.y : min.y, i & 4 ? max.z : min.z);
+  };
+  std::vector<Line> lines;
+  for (int i = 0; i < 8; i++)
+    for (int axis : {1, 2, 4})
+      if (!(i & axis)) // mỗi cạnh nối hai góc chỉ khác nhau ở một trục
+        lines.push_back({corner(i), corner(i | axis), color});
+  return lines;
 }

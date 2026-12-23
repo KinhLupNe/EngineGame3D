@@ -16,6 +16,12 @@
 #include <optional>
 #include <vector>
 
+// đoạn thẳng trong thế giới, dày một điểm ảnh, bị vật phía trước che
+struct Line {
+  Vec3 from, to;
+  Color color;
+};
+
 class Render {
 private:
   // một tam giác nhìn thấy được trong khung này
@@ -75,6 +81,7 @@ private:
   // Nhờ vậy cảnh có trăm ngọn đuốc thì mỗi điểm cũng chỉ xét vài ngọn gần nhất.
   static const int TILE = 16;
   std::vector<std::vector<const PointLight *>> tileLights;
+  std::vector<Line> lines;
   std::vector<ScreenPoint> shadowPoints;
 
   void drawShadows();
@@ -84,6 +91,8 @@ private:
   void drawModel(const Model &model, const Mat4 &viewProjection, const View &view);
 
   void drawTranslucents(const View &view);
+
+  void drawLines(const View &view);
 
   View makeView() const;
 
@@ -139,9 +148,14 @@ public:
     fogEnd = end;
   }
 
+  // các đoạn thẳng vẽ đè lên cảnh, giữ nguyên tới lần gọi sau
+  void setLines(std::vector<Line> lines) { this->lines = std::move(lines); }
+
   // Hàm trả về true nếu giữa hai điểm có vật cản. Có nó thì ánh đuốc không xuyên tường.
   void setLightBlocker(std::function<bool(const Vec3 &from, const Vec3 &to)> blocker) {
     lightBlocker = std::move(blocker);
   }
 };
+// mười hai cạnh của một hộp, dùng cho setLines
+std::vector<Line> boxLines(const Vec3 &min, const Vec3 &max, const Color &color);
 #endif

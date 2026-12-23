@@ -21,6 +21,7 @@ include_directories(${CMAKE_SOURCE_DIR})
 # ---------------- engine: dùng chung, không được gọi tới games ----------------
 add_library(engine STATIC
         engine/math/Math.cpp
+        engine/physics/Body.cpp
         engine/platform/AssetPath.cpp
         engine/platform/CursorCover.cpp
         engine/platform/ImageFile.cpp

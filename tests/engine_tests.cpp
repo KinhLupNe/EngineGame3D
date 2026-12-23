@@ -1,4 +1,5 @@
 // Bài thử cho engine, chạy bằng: build.cmd test
+#include "engine/physics/Body.h"
 #include "engine/platform/FixedStep.h"
 #include "engine/platform/Input.h"
 #include "engine/platform/TerminalDisplay.h"
@@ -492,6 +493,94 @@ static void testLamps() {
         faded && center(render.getFrameBuffer().getPixels()).g == 0);
 }
 
+static void testBody() {
+  World world(12, 8, 12);
+  for (int x = 0; x < 12; x++)
+    for (int z = 0; z < 12; z++)
+      world.setBlock(x, 0, z, BlockType::STONE);
+  for (int z = 0; z < 12; z++)
+    for (int y = 1; y < 4; y++)
+      world.setBlock(8, y, z, BlockType::STONE); // tường
+  const auto run = [&](Body &body, int steps, float gravity) {
+    for (int i = 0; i < steps; i++) {
+      body.velocity.y -= gravity / 60;
+      moveBody(body, world, {}, 1.0f / 60);
+    }
+  };
+
+  Body body;
+  body.position = Vec3(4.5f, 5, 4.5f);
+  run(body, 120, 28);
+  check("rơi xuống và đứng trên mặt đất",
+        body.onGround && std::abs(body.position.y - 1) < 0.01f);
+
+  body.position = Vec3(4.5f, 7, 4.5f);
+  body.velocity = Vec3(0, -5000, 0);
+  moveBody(body, world, {}, 1.0f / 60);
+  check("rơi cực nhanh cũng không lọt qua sàn", body.onGround && body.position.y >= 1);
+
+  body.position = Vec3(6, 1.01f, 3);
+  for (int i = 0; i < 60; i++) {
+    body.velocity = Vec3(4, -1, 4);
+    moveBody(body, world, {}, 1.0f / 60);
+  }
+  check("đi chéo vào tường thì trượt dọc tường",
+        std::abs(body.position.x - 7.7f) < 0.01f && body.position.z > 6.9f);
+
+  body.position = Vec3(4.5f, 1.01f, 4.5f);
+  const Box pillar{Vec3(5.5f, 1, 4), Vec3(6.5f, 4, 5)};
+  for (int i = 0; i < 60; i++) {
+    body.velocity = Vec3(4, 0, 0);
+    moveBody(body, world, {pillar}, 1.0f / 60);
+  }
+  check("vật cản không phải khối cũng chặn được", std::abs(body.position.x - 5.2f) < 0.01f);
+
+  // đi lung tung trong mê cung khối ngẫu nhiên: không lúc nào được lấn vào khối
+  uint32_t seed = 12345;
+  const auto random = [&] {
+    seed = seed * 1103515245 + 12345;
+    return (seed >> 16 & 32767) / 32767.0f;
+  };
+  for (int i = 0; i < 260; i++)
+    world.setBlock(int(random() * 12), 1 + int(random() * 7), int(random() * 12), BlockType::STONE);
+  world.setBlock(4, 1, 4, BlockType::AIR), world.setBlock(4, 2, 4, BlockType::AIR);
+  body = Body();
+  body.position = Vec3(4.5f, 1.01f, 4.5f);
+  bool clean = true;
+  for (int i = 0; i < 20000 && clean; i++) {
+    if (i % 25 == 0)
+      body.velocity = Vec3(random() * 24 - 12, random() * 24 - 12, random() * 24 - 12);
+    moveBody(body, world, {}, 1.0f / 60);
+    const Box box = body.box();
+    for (int x = int(box.min.x); x <= int(box.max.x); x++)
+      for (int y = int(box.min.y); y <= int(box.max.y); y++)
+        for (int z = int(box.min.z); z <= int(box.max.z); z++)
+          clean = clean && (box.min.x < 0 || box.min.y < 0 || box.min.z < 0 ||
+                            world.getDataBlock(x, y, z) == BlockType::AIR);
+    if (box.min.x < 0 || box.min.z < 0 || box.max.x > 12 || box.max.z > 12 || box.min.y < 0)
+      body.position = Vec3(4.5f, 1.01f, 4.5f);
+  }
+  check("20.000 bước lung tung không lần nào lấn vào khối", clean);
+}
+
+static void testLines() {
+  Model cube(Vec3(0, 0, 0), cubeMesh());
+  Render render(SIZE, SIZE);
+  render.getScene().set_camera(&camera);
+  render.getScene().addModel(&cube);
+  const auto whitePixels = [&](const Vec3 &at) {
+    render.setLines(boxLines(at - Vec3(0.3f, 0.3f, 0.3f), at + Vec3(0.3f, 0.3f, 0.3f), {1, 2, 3}));
+    render.drawFrame();
+    int count = 0;
+    for (const Pixel &pixel : render.getFrameBuffer().getPixels())
+      count += pixel.color() == Color{1, 2, 3};
+    return count;
+  };
+  check("đường viền thấy được, bị vật phía trước che thì mất",
+        whitePixels(Vec3(0, 0, 1)) > 40 && whitePixels(Vec3(0, 0, -1.2f)) == 0);
+  check("đường viền ở sau lưng thì không vẽ", whitePixels(Vec3(0, 0, 9)) == 0);
+}
+
 static void testDay() {
   Render render(SIZE, SIZE);
   const auto brightness = [&](float hour) {
@@ -561,6 +650,8 @@ int main() {
   testRaycast();
   testLamps();
   testDay();
+  testBody();
+  testLines();
   std::printf(failures ? "\n%d bài hỏng\n" : "\nTất cả đều đạt\n", failures);
   return failures != 0;
 }
