@@ -138,7 +138,7 @@ Sau khi build, chạy `out\build\x64-release\games\hust\hust.exe`.
 | `hust.exe --terminal` | chỉ terminal, bằng ô màu |
 | `hust.exe --terminal --ascii` | chỉ terminal, bằng ký tự |
 
-Game tự mở một terminal riêng chữ nhỏ để hiện 160 x 90 điểm cho mượt. Thêm `--sharp` nếu muốn đủ 320 x 180 điểm, nét hơn nhưng chậm. Thêm `--hour=21` để bắt đầu lúc 21 giờ trong game. Thêm `--here` nếu muốn chơi ngay trong terminal đang gõ lệnh, khi đó hình tự co cho vừa nên sẽ thô hơn.
+Game tự mở một terminal riêng chữ nhỏ để hiện 160 x 90 điểm cho mượt. Bấm `F2` trong game để đổi giữa 160x90, 214x120, 320x180 và 480x270, càng nét càng chậm, hoặc mở bằng `--size=320x180`. Thêm `--hour=21` để bắt đầu lúc 21 giờ trong game. Thêm `--here` nếu muốn chơi ngay trong terminal đang gõ lệnh, khi đó hình tự co cho vừa nên sẽ thô hơn.
 
 | Phím | Việc |
 |---|---|
@@ -149,6 +149,7 @@ Game tự mở một terminal riêng chữ nhỏ để hiện 160 x 90 điểm c
 | chuột trái, chuột phải | đập khối đang ngắm, đặt gạch |
 | `F` | bật tắt bay, khi bay thì `dấu cách` lên, `Shift` xuống |
 | `F1` | terminal đổi giữa ô màu và ký tự |
+| `F2` | đổi độ phân giải |
 | `T` | giữ để thời gian trôi nhanh |
 | `Esc` | thả chuột (bấm chuột vào game để giữ lại), bấm lần nữa để thoát |
 

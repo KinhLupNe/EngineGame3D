@@ -48,9 +48,10 @@ public:
 // Gọi từ main, trả về mã thoát. Tùy chọn có sẵn cho mọi game:
 //   --window    chỉ cửa sổ, --terminal chỉ terminal, không ghi gì thì cả hai
 //   --ascii     terminal dùng ký tự thay cho ô màu, đang chơi bấm F1 để đổi
-//   --sharp     terminal hiện đủ mọi điểm ảnh, nét hơn nhưng chậm. Bình thường chỉ hiện một nửa
-//               mỗi chiều, vì console của Windows in chữ nhiều màu rất chậm.
+//   --size=320x180  độ phân giải lúc mở. Chỉ có terminal thì bình thường là một nửa mỗi chiều,
+//               vì console của Windows in chữ nhiều màu rất chậm.
 //   --here      dùng luôn terminal đang gõ lệnh, không mở cái mới chữ nhỏ
+// F2 đổi độ phân giải ngay trong lúc chơi.
 // Esc thả chuột, bấm lần nữa để thoát.
 int runGame(int argc, char **argv, const GameConfig &config, Game &game);
 #endif

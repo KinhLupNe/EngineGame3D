@@ -4,6 +4,7 @@
 #include "engine/platform/WindowDisplay.h"
 #include <algorithm>
 #include <chrono>
+#include <cstdio>
 #include <stdexcept>
 #include <thread>
 
@@ -18,11 +19,15 @@ std::optional<std::string> Engine::option(const std::string &name) const {
 }
 
 static void play(const GameConfig &config, Engine &engine, Game &game) {
-  const bool hasWindow = !engine.option("--terminal");
-  const int shrink = engine.option("--sharp") ? 1 : 2;
-  const int columns = config.width / shrink, lines = config.height / shrink;
+  const bool hasWindow = !engine.option("--terminal"), hasTerminal = !engine.option("--window");
   // chỉ có terminal thì vẽ đúng cỡ nó hiện luôn, vừa nhanh vừa đẹp hơn vẽ to rồi thu nhỏ
-  engine.render = hasWindow ? Render(config.width, config.height) : Render(columns, lines);
+  int width = hasWindow ? config.width : config.width / 2;
+  int height = hasWindow ? config.height : config.height / 2;
+  if (const auto text = engine.option("--size"))
+    if (std::sscanf(text->c_str(), "%dx%d", &width, &height) != 2 || width < 16 || height < 16 ||
+        width > 4096 || height > 4096)
+      throw std::invalid_argument("--size phải có dạng 320x180");
+  engine.render = Render(width, height);
   engine.step = 1 / config.stepsPerSecond;
   game.start(engine);
   const FrameBuffer &frame = engine.render.getFrameBuffer();
@@ -31,9 +36,9 @@ static void play(const GameConfig &config, Engine &engine, Game &game) {
   std::unique_ptr<TerminalDisplay> terminal;
   if (hasWindow)
     window = std::make_unique<WindowDisplay>(config.title, frame.getWidth(), frame.getHeight());
-  if (!engine.option("--window"))
+  if (hasTerminal)
     terminal = std::make_unique<TerminalDisplay>(
-        engine.option("--ascii") ? TerminalMode::ASCII : TerminalMode::COLOR, columns, lines);
+        engine.option("--ascii") ? TerminalMode::ASCII : TerminalMode::COLOR, hasWindow ? 2 : 1);
   std::vector<Display *> displays;
   if (window)
     displays.push_back(window.get());
@@ -76,6 +81,19 @@ static void play(const GameConfig &config, Engine &engine, Game &game) {
     }
     if (engine.input.takePress(Key::F1) && terminal)
       terminal->toggleMode();
+    if (engine.input.takePress(Key::F2)) {
+      // cỡ kế tiếp lớn hơn cỡ đang dùng, hết thì quay về nhỏ nhất
+      static const int SIZES[][2] = {{160, 90}, {214, 120}, {320, 180}, {480, 270}};
+      const int *next = SIZES[0];
+      for (const auto &size : SIZES)
+        if (size[0] > frame.getWidth()) {
+          next = size;
+          break;
+        }
+      engine.render.resize(next[0], next[1]);
+      if (Camera *camera = engine.render.getScene().get_camera())
+        camera->aspect = engine.getAspect();
+    }
 
     for (int i = 0; i < steps; i++) {
       game.update(engine);
@@ -89,7 +107,8 @@ static void play(const GameConfig &config, Engine &engine, Game &game) {
       const std::wstring hint = hasMouse() ? L" hình/giây - Esc để thả chuột"
                                            : L" hình/giây - bấm chuột vào đây để nhìn quanh";
       for (Display *display : displays)
-        display->setTitle(config.title + L" - " + std::to_wstring(display->takeShownFrames()) + hint);
+        display->setTitle(config.title + L" " + std::to_wstring(frame.getWidth()) + L"x" +
+                          std::to_wstring(frame.getHeight()) + L" (F2 đổi) - " + std::to_wstring(display->takeShownFrames()) + hint);
       titleTime = currentTime;
     }
   }

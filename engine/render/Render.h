@@ -201,6 +201,12 @@ public:
     : frameBuffer(width, height), surfaces(static_cast<size_t>(width) * height) {
   }
 
+  // đổi độ phân giải, cảnh và đèn giữ nguyên
+  void resize(int width, int height) {
+    frameBuffer = FrameBuffer(width, height);
+    surfaces.resize(static_cast<size_t>(width) * height);
+  }
+
   // vẽ cảnh hiện tại vào khung hình
   void drawFrame();
 

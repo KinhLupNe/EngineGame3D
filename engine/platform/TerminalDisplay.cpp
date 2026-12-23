@@ -188,7 +188,7 @@ static void fitConsole(HANDLE output, int width, int height) {
   SetConsoleWindowInfo(output, TRUE, &full);
 }
 
-TerminalDisplay::TerminalDisplay(TerminalMode mode, int width, int height) : mode(mode) {
+TerminalDisplay::TerminalDisplay(TerminalMode mode, int shrink) : mode(mode), shrink(shrink) {
   HANDLE output = GetStdHandle(STD_OUTPUT_HANDLE);
   if (GetConsoleMode(output, &originalMode))
     SetConsoleMode(output, originalMode | ENABLE_PROCESSED_OUTPUT |
@@ -202,8 +202,6 @@ TerminalDisplay::TerminalDisplay(TerminalMode mode, int width, int height) : mod
   originalCodePage = GetConsoleOutputCP();
   SetConsoleOutputCP(CP_UTF8);
   SetConsoleCtrlHandler(onConsoleClose, TRUE);
-  if (classicConsole())
-    fitConsole(output, width, height); // phải làm trước khi sang màn hình phụ
   send("\x1b[?1049h\x1b[?25l"); // màn hình phụ, giấu con trỏ
   host = GetForegroundWindow();
   closing = false;
@@ -233,6 +231,7 @@ void TerminalDisplay::show(const FrameBuffer &frame) {
 void TerminalDisplay::sendFrames() {
   TerminalEncoder encoder;
   FrameBuffer frame;
+  int fittedWidth = 0, fittedHeight = 0;
   while (true) {
     {
       std::unique_lock lock(mutex);
@@ -241,6 +240,17 @@ void TerminalDisplay::sendFrames() {
         return;
       std::swap(frame, pending);
       hasPending = false;
+    }
+    if (frame.getWidth() != fittedWidth || frame.getHeight() != fittedHeight) {
+      fittedWidth = frame.getWidth();
+      fittedHeight = frame.getHeight();
+      if (classicConsole() && !closing) {
+        // chỉ đổi cỡ được ở màn hình chính, nên ra đó rồi quay lại màn hình phụ
+        send("\x1b[?1049l");
+        fitConsole(GetStdHandle(STD_OUTPUT_HANDLE), fittedWidth / shrink, fittedHeight / shrink);
+        send("\x1b[?1049h\x1b[?25l");
+      }
+      encoder = TerminalEncoder(); // màn hình vừa bị xóa, phải gửi lại từ đầu
     }
     int columns = 160, rows = 45; // khi in ra file, không hỏi được kích thước
     CONSOLE_SCREEN_BUFFER_INFO info;

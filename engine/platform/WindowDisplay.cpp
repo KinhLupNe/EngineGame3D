@@ -11,6 +11,7 @@ static_assert(sizeof(Pixel) == 4, "Pixel phải khớp ảnh 32 bit của Window
 struct WindowDisplay::Impl {
   HWND window = nullptr;
   bool open = true;
+  int frameWidth = 0, frameHeight = 0;
   bool lostFocus = false;
   bool autoCapture = true; // chỉ tự giữ chuột một lần lúc mới vào game
   Input *input = nullptr; // chỉ có trong lúc poll()
@@ -82,6 +83,15 @@ struct WindowDisplay::Impl {
   }
 };
 
+// cửa sổ vừa khít khung hình phóng to số nguyên lần, chiếm khoảng 3/4 màn hình
+static RECT windowFor(int width, int height) {
+  const int scale = std::max(1, std::min(GetSystemMetrics(SM_CXSCREEN) * 3 / 4 / width,
+                                         GetSystemMetrics(SM_CYSCREEN) * 3 / 4 / height));
+  RECT area{0, 0, width * scale, height * scale};
+  AdjustWindowRectExForDpi(&area, WS_OVERLAPPEDWINDOW, FALSE, 0, GetDpiForSystem());
+  return area;
+}
+
 WindowDisplay::WindowDisplay(const std::wstring &title, int width, int height)
   : impl(std::make_unique<Impl>()) {
   // không để Windows tự kéo giãn cửa sổ, điểm ảnh sẽ bị nhòe
@@ -94,11 +104,9 @@ WindowDisplay::WindowDisplay(const std::wstring &title, int width, int height)
   windowClass.lpszClassName = L"EngineGame3D";
   RegisterClassW(&windowClass);
 
-  // phóng to số nguyên lần, chiếm khoảng 3/4 màn hình
-  const int scale = std::max(1, std::min(GetSystemMetrics(SM_CXSCREEN) * 3 / 4 / width,
-                                         GetSystemMetrics(SM_CYSCREEN) * 3 / 4 / height));
-  RECT area{0, 0, width * scale, height * scale};
-  AdjustWindowRectExForDpi(&area, WS_OVERLAPPEDWINDOW, FALSE, 0, GetDpiForSystem());
+  impl->frameWidth = width;
+  impl->frameHeight = height;
+  const RECT area = windowFor(width, height);
   impl->window = CreateWindowExW(0, windowClass.lpszClassName, title.c_str(),
                                  WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT,
                                  area.right - area.left, area.bottom - area.top,
@@ -112,6 +120,15 @@ WindowDisplay::WindowDisplay(const std::wstring &title, int width, int height)
 WindowDisplay::~WindowDisplay() { DestroyWindow(impl->window); }
 
 void WindowDisplay::show(const FrameBuffer &frame) {
+  if (frame.getWidth() != impl->frameWidth || frame.getHeight() != impl->frameHeight) {
+    impl->frameWidth = frame.getWidth();
+    impl->frameHeight = frame.getHeight();
+    if (!IsZoomed(impl->window)) {
+      const RECT area = windowFor(impl->frameWidth, impl->frameHeight);
+      SetWindowPos(impl->window, nullptr, 0, 0, area.right - area.left, area.bottom - area.top,
+                   SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+  }
   RECT client;
   GetClientRect(impl->window, &client);
   if (client.right == 0 || client.bottom == 0)

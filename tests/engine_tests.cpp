@@ -1139,6 +1139,25 @@ static void testWorldModels() {
   check("chia mảnh: đập và đặt 400 khối vẫn giống hệt", picture(scene) == whole());
 }
 
+static void testResize() {
+  Model cube(Vec3(0, 0, 0), cubeMesh());
+  Render render(SIZE, SIZE);
+  render.getScene().set_camera(&camera);
+  render.getScene().addModel(&cube);
+  render.drawFrame();
+  const Image before = render.getFrameBuffer().getPixels();
+  for (int size : {160, 24, 97}) {
+    render.resize(size, size);
+    render.drawFrame();
+  }
+  const bool scaled = render.getFrameBuffer().getPixels().size() == 97 * 97 &&
+                      render.getFrameBuffer().at(48, 48).light > 0;
+  render.resize(SIZE, SIZE);
+  render.drawFrame();
+  check("đổi độ phân giải qua lại, hình vẫn đúng",
+        scaled && render.getFrameBuffer().getPixels() == before);
+}
+
 static void testBigFloor() {
   // đứng giữa một tấm sàn lớn, nhìn chếch xuống: quay hướng nào cũng phải thấy sàn
   Model floor(Vec3(0, 0, 0), std::make_shared<Mesh>(Mesh::createBox(Vec3(60, 1, 60))));
@@ -1248,6 +1267,7 @@ int main() {
   testBounce();
   testCulling();
   testWorldModels();
+  testResize();
   testBigFloor();
   testBody();
   testPhysics();

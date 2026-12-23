@@ -45,6 +45,7 @@ public:
 class TerminalDisplay : public Display {
 private:
   std::atomic<TerminalMode> mode;
+  int shrink;
 
   // Terminal vẽ chậm, nên việc gửi hình chạy ở luồng riêng để game không phải chờ.
   // Game chỉ để lại khung mới nhất, khung cũ chưa kịp gửi thì bỏ.
@@ -65,9 +66,9 @@ private:
   void captureMouse();
 
 public:
-  // width, height: kích thước khung hình. Trong terminal do openOwnTerminal mở thì chỉnh
-  // cỡ chữ để mỗi điểm ảnh có đúng một chỗ, hình nét như cửa sổ.
-  TerminalDisplay(TerminalMode mode, int width, int height);
+  // shrink: 2 là chỉ hiện một nửa số điểm mỗi chiều. Trong terminal do openOwnTerminal mở thì
+  // cỡ chữ tự chỉnh theo khung hình để mỗi điểm có đúng một chỗ.
+  explicit TerminalDisplay(TerminalMode mode, int shrink = 1);
 
   ~TerminalDisplay() override;
 
