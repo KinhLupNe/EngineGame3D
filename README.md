@@ -3,12 +3,18 @@
 ![C++20](https://img.shields.io/badge/C%2B%2B-20-blue.svg) ![Platform](https://img.shields.io/badge/Platform-Windows-lightgrey)
 ![Dependencies](https://img.shields.io/badge/Dependencies-None-critical)
 
-EngineGame3D là một trình kết xuất 3D chạy trong terminal . Dự án mang tính học thuật: tái hiện pipeline đồ hoạ từ đầu mà không sử dụng OpenGL, SDL hay các thư viện bên ngoài. Engine hiển thị kết quả bằng ký tự ASCII ngay trong cửa sổ console.
+EngineGame3D là một engine 3D tự vẽ từng điểm ảnh bằng CPU. Dự án mang tính học thuật: tái hiện pipeline đồ hoạ từ đầu mà không sử dụng OpenGL, SDL hay các thư viện bên ngoài. Cùng một khung hình hiện được trong cửa sổ, trong terminal bằng ô màu, hoặc bằng ký tự ASCII.
 
 Lời nhắn : Dự án code chay lớn nhất mà tôi từng code, từ lượng kiến thức toán học, kiến thức về lập trình, thời gian code, nó ngốn của tôi hơn 3 tháng.
 
 
 ## Demo
+
+![Hiện trong cửa sổ](./assets/demo-cua-so.png)
+
+![Hiện bằng ký tự trong terminal](./assets/demo-ky-tu.png)
+
+Phiên bản đầu tiên, chỉ có ký tự:
 
 ![demo cube](./assets/demo.jpg)
 
@@ -40,9 +46,9 @@ https://github.com/user-attachments/assets/3aa335b5-0aa1-4bc7-b1d4-7adcd95303ec
         │   Model    │────────┐
         └────┬───────┘        │
              ▼                ▼
-        ┌────────┐      ┌────────┐
-        │ Mesh   │─────▶│ Buffer │
-        └────────┘      └────────┘
+        ┌─────────────────────────┐
+        │ Mesh (đỉnh, chỉ số, màu)│
+        └─────────────────────────┘
                                │
               ┌────────────────────────────────────┐
               ▼                                    ▼
@@ -54,7 +60,11 @@ https://github.com/user-attachments/assets/3aa335b5-0aa1-4bc7-b1d4-7adcd95303ec
                                                                    │
                                                                    │
                                                                    ▼
-                                                         ASCII Rendering
+                                                         FrameBuffer (màu + độ sâu)
+                                                                   │
+                                                      ┌────────────┴────────────┐
+                                                      ▼                         ▼
+                                                WindowDisplay            TerminalDisplay
 ```
 
 ## Trước pipline
@@ -64,8 +74,9 @@ https://github.com/user-attachments/assets/3aa335b5-0aa1-4bc7-b1d4-7adcd95303ec
 2. **Cắt xén** – thuật toán Sutherland–Hodgman với sáu mặt phẳng frustum.
 3. **Loại bỏ mặt sau** – loại bỏ tam giác quay lưng với camera.
 4. **Lắp ráp primitive** – chuyển bộ chỉ số thành các tam giác.
-5. **NDC → Viewport** – ánh xạ toạ độ lên không gian terminal.
-6. **Rasterization** – vẽ cạnh tam giác bằng thuật toán nội suy tuyến tính đơn giản.
+5. **NDC → Viewport** – ánh xạ toạ độ lên khung hình.
+6. **Rasterization** – tô tam giác bằng số nguyên, các mặt khít nhau không hở.
+7. **Hiện hình** – cửa sổ và terminal cùng đọc một `FrameBuffer`.
 
 ## Cấu trúc thư mục
 
@@ -75,7 +86,7 @@ engine/       Phần dùng chung cho mọi game, không gọi tới games/
   render/     Pipeline, cắt xén, tô tam giác, ánh sáng, khung hình
   scene/      Camera, mesh, model, cảnh
   voxel/      Thế giới khối
-  platform/   Phần dính tới Windows, tìm file assets
+  platform/   Cửa sổ, terminal, nhịp thời gian, tìm file assets
 games/        Mỗi game một thư mục, có assets riêng
   hust/       Chữ HUST bằng khối và khối lập phương bay quanh
 tests/        Bài thử cho engine, chạy bằng build.cmd test
@@ -89,9 +100,6 @@ tests/        Bài thử cho engine, chạy bằng build.cmd test
 - Trình biên dịch hỗ trợ C++20 MSVC: cl
 
 ### Cấu hình và build
-``` terminal
-Chỉnh chiều ngang terminal lên trên 300, chiều dọc trên 105 , cũng như chỉnh kí tự nhỏ xuống khoảng 6.
-
 ```bash
 .\build.cmd
 ```
@@ -99,6 +107,18 @@ Chỉnh chiều ngang terminal lên trên 300, chiều dọc trên 105 , cũng n
 ## Chạy
 
 Sau khi build, chạy `out\build\x64-release\games\hust\hust.exe`.
+
+| Lệnh | Hiện ở đâu |
+|---|---|
+| `hust.exe` | cả cửa sổ lẫn terminal |
+| `hust.exe --window` | chỉ cửa sổ |
+| `hust.exe --terminal` | chỉ terminal, bằng ô màu |
+| `hust.exe --terminal --ascii` | chỉ terminal, bằng ký tự |
+
+Hình trong terminal tự co cho vừa. Muốn nét hơn thì phóng to terminal hoặc thu nhỏ chữ.
+
+Phím: `w a s d` để nhìn, `t f g h` để đi, `dấu cách` và `e` để lên xuống, `c` đổi ô màu/ký tự, `Esc` để thoát.
+
 Có rất nhiều game mà tôi sẽ phát triển dựa vào engine này, bạn vào thư mục game, chỉ cần gọi ra là trải nghiệm game đó
 
 ## Giấy phép

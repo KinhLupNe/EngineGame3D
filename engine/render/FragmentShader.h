@@ -6,8 +6,6 @@
 #include "engine/math/Math.h"
 
 
-#include <string>
-
 struct FragmentPayLoad {
   Vec3 normal; // vector pháp tuyến tại điểm ảnh
   float depth; // độ sâu của điểm ảnh
@@ -29,19 +27,18 @@ private:
   FragmentPayLoad fragmentPayLoad; // thông tin về điểm ảnh
   AmbientLight ambientLight;
   DistantLight distantLight;
-  std::string ramp;
 
 public:
   // FragmentShader() = default;
   FragmentShader(const AmbientLight &ambientLight = AmbientLight(),
                  const DistantLight &distantLight =
                      DistantLight(Mat4::getRotationMatrix(Vec3(0, 0, 0)), 1.0f,
-                                  Vec3(1.0f, 1.0f, 1.0f)),
-                 const std::string &ramp = ".,:;+*omM@");
+                                  Vec3(1.0f, 1.0f, 1.0f)));
 
   ~FragmentShader() = default;
 
-  char shade() const;
+  // ánh sáng đỏ, lục, lam rơi vào điểm này, mỗi kênh từ 0 tới 1
+  Vec3 shade() const;
 
   //------getter, setter-----------------------------
   FragmentPayLoad &getFragmentPayLoad() {
@@ -66,14 +63,6 @@ public:
 
   void setDistantLight(const DistantLight &distant_light) {
     distantLight = distant_light;
-  }
-
-  std::string &getRamp() {
-    return ramp;
-  }
-
-  void setRamp(const std::string &ramp) {
-    this->ramp = ramp;
   }
 };
 #endif

@@ -1,8 +1,6 @@
 #ifndef MESH_H
 #define MESH_H
-#include <algorithm>
-
-#include "engine/voxel/VoxelGrid.h"
+#include "engine/render/Color.h"
 #include "engine/scene/Vertex.h"
 #include <unordered_map>
 #include <vector>
@@ -11,6 +9,8 @@ class Mesh {
 public:
   std::vector<Vertex> vertices;
   std::vector<uint32_t> indices;
+  // màu từng tam giác, bỏ trống thì cả vật dùng Model::color
+  std::vector<Color> triangleColors;
 
   static Mesh createTriangle(Vec3 a, Vec3 b, Vec3 c);
 
@@ -39,7 +39,8 @@ public:
   }
 
   // Thêm một quad với 4 đỉnh không lặp
-  void addQuad(const Vec3 &pos, const Vec3 &normal) {
+  void addQuad(const Vec3 &pos, const Vec3 &normal, const Color &color) {
+    triangleColors.insert(triangleColors.end(), 2, color);
     Vec3 du, dv;
     // Xác định hai cạnh vuông góc
     if (normal.x != 0) {
@@ -76,36 +77,6 @@ public:
                        i0, i3, i2
                      });
     }
-  }
-
-  static void buildMesh(const VoxelGrid &grid, Mesh &mb) {
-    int W = grid.get_w(), H = grid.get_h(), D = grid.get_d();
-    for (int z = 0; z < D; ++z)
-      for (int y = 0; y < H; ++y)
-        for (int x = 0; x < W; ++x) {
-          if (!grid.get(x, y, z))
-            continue;
-          // +X
-          if (!grid.get(x + 1, y, z))
-            mb.addQuad(Vec3{static_cast<float>(x + 1), static_cast<float>(y), static_cast<float>(z)}, Vec3{1, 0, 0});
-          // -X
-          if (!grid.get(x - 1, y, z))
-            mb.addQuad(Vec3{static_cast<float>(x), static_cast<float>(y), static_cast<float>(z)}, Vec3{-1, 0, 0});
-          // +Y
-          if (!grid.get(x, y + 1, z))
-            mb.addQuad(Vec3{static_cast<float>(x), static_cast<float>(y + 1), static_cast<float>(z)}, Vec3{0, 1, 0});
-          // -Y
-          if (!grid.get(x, y - 1, z))
-            mb.addQuad(Vec3{static_cast<float>(x), static_cast<float>(y), static_cast<float>(z)}, Vec3{0, -1, 0});
-          // +Z
-          if (!grid.get(x, y, z + 1))
-            mb.addQuad(Vec3{static_cast<float>(x), static_cast<float>(y), static_cast<float>(z + 1)}, Vec3{0, 0, 1});
-          // -Z
-          if (!grid.get(x, y, z - 1))
-            mb.addQuad(Vec3{static_cast<float>(x), static_cast<float>(y), static_cast<float>(z)}, Vec3{0, 0, -1});
-        }
-    // bảng tra chỉ cần lúc dựng, giữ lại tốn bộ nhớ hơn cả chính cái lưới
-    std::unordered_map<Vec3, uint32_t>().swap(mb.vertexMap);
   }
 };
 #endif

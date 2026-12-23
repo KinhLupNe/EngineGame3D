@@ -8,8 +8,15 @@
 
 #include "engine/scene/Vertex.h"
 #include <algorithm>
+#include <cmath>
+#include <cstdint>
 
 // Gọi draw(x, y, z) cho từng điểm nằm trong tam giác và trong màn hình.
+//
+// Tọa độ được làm tròn về lưới 1/16 điểm ảnh rồi tính hoàn toàn bằng số nguyên.
+// Số nguyên không có sai số, nên điểm nằm đúng trên cạnh chung chia được rạch ròi:
+// tam giác nào có cạnh đó là cạnh trái hoặc cạnh trên thì được tô. Nhờ vậy các mặt
+// khít nhau, không thủng lỗ li ti mà cũng không tranh nhau một điểm.
 //
 // Ba giá trị w0, w1, w2 (tọa độ trọng tâm) thay đổi một lượng cố định khi x tăng 1,
 // nên chỉ tính đầy đủ ở đầu dòng rồi cộng dồn. z cũng vậy: sau khi chia phối cảnh,
@@ -17,30 +24,54 @@
 template <typename Draw>
 void rasterizeTriangle(const ScreenPoint &a, const ScreenPoint &b,
                        const ScreenPoint &c, int width, int height, Draw draw) {
-  const float area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+  const int64_t SUB = 16;
+  const auto snap = [](float v) {
+    return static_cast<int64_t>(std::floor(v * 16.0f + 0.5f));
+  };
+  const int64_t ax = snap(a.x), ay = snap(a.y);
+  const int64_t bx = snap(b.x), by = snap(b.y);
+  const int64_t cx = snap(c.x), cy = snap(c.y);
+
+  const int64_t area = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
   if (area <= 0)
     return;
 
   // hộp bao quanh tam giác, đã cắt theo màn hình
   // (ngoặc quanh std::min, std::max để không dính macro cùng tên của windows.h)
-  const int xMin = (std::max)(0, static_cast<int>((std::min)({a.x, b.x, c.x})));
-  const int xMax = (std::min)(width - 1, static_cast<int>((std::max)({a.x, b.x, c.x})));
-  const int yMin = (std::max)(0, static_cast<int>((std::min)({a.y, b.y, c.y})));
-  const int yMax = (std::min)(height - 1, static_cast<int>((std::max)({a.y, b.y, c.y})));
+  const auto lowest = [&](int64_t p, int64_t q, int64_t r) {
+    return static_cast<int>((std::max)(int64_t{0}, (std::min)({p, q, r}) / SUB));
+  };
+  const auto highest = [&](int64_t p, int64_t q, int64_t r, int limit) {
+    return static_cast<int>((std::min)(int64_t{limit - 1}, (std::max)({p, q, r}) / SUB));
+  };
+  const int xMin = lowest(ax, bx, cx), xMax = highest(ax, bx, cx, width);
+  const int yMin = lowest(ay, by, cy), yMax = highest(ay, by, cy, height);
 
   // lượng thay đổi khi x tăng 1
-  const float stepW0 = b.y - c.y;
-  const float stepW1 = c.y - a.y;
-  const float stepW2 = a.y - b.y;
-  const float stepZ = (stepW0 * a.z + stepW1 * b.z + stepW2 * c.z) / area;
+  const int64_t stepW0 = (by - cy) * SUB;
+  const int64_t stepW1 = (cy - ay) * SUB;
+  const int64_t stepW2 = (ay - by) * SUB;
+  // cạnh không phải trái/trên thì trừ 1, để điểm nằm đúng trên cạnh (w = 0) bị loại
+  const auto edgeBias = [](int64_t dx, int64_t dy) {
+    return dy < 0 || (dy == 0 && dx < 0) ? int64_t{0} : int64_t{1};
+  };
+  const int64_t bias0 = edgeBias(cx - bx, cy - by);
+  const int64_t bias1 = edgeBias(ax - cx, ay - cy);
+  const int64_t bias2 = edgeBias(bx - ax, by - ay);
+  const float inverseArea = 1.0f / static_cast<float>(area);
+  const float stepZ = (stepW0 * a.z + stepW1 * b.z + stepW2 * c.z) * inverseArea;
 
   for (int y = yMin; y <= yMax; y++) {
-    float w0 = (c.x - b.x) * (y - b.y) + stepW0 * (xMin - b.x);
-    float w1 = (a.x - c.x) * (y - c.y) + stepW1 * (xMin - c.x);
-    float w2 = (b.x - a.x) * (y - a.y) + stepW2 * (xMin - a.x);
-    float z = (w0 * a.z + w1 * b.z + w2 * c.z) / area;
+    const int64_t px = xMin * SUB, py = y * SUB;
+    int64_t w0 = (cx - bx) * (py - by) - (cy - by) * (px - bx);
+    int64_t w1 = (ax - cx) * (py - cy) - (ay - cy) * (px - cx);
+    int64_t w2 = (bx - ax) * (py - ay) - (by - ay) * (px - ax);
+    float z = (w0 * a.z + w1 * b.z + w2 * c.z) * inverseArea;
+    w0 -= bias0;
+    w1 -= bias1;
+    w2 -= bias2;
     for (int x = xMin; x <= xMax; x++) {
-      if (w0 > 0 && w1 > 0 && w2 > 0)
+      if ((w0 | w1 | w2) >= 0) // cả ba đều không âm
         draw(x, y, z);
       w0 += stepW0;
       w1 += stepW1;

@@ -10,6 +10,7 @@ public:
     Vec3 position;
     Vec3 rotation{0,0,0};
     Vec3 scale{1, 1, 1};
+    Color color; // dùng cho tam giác nào lưới không ghi màu riêng
 
     Model();
     ~Model();

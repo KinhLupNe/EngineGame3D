@@ -1,80 +1,63 @@
+/**
+ * @file FrameBuffer.h
+ * @brief Khung ảnh màu mà engine vẽ vào. Cửa sổ và terminal chỉ việc đọc ra rồi hiện.
+ * @detail dòng y = 0 nằm dưới cùng
+ */
 #ifndef FRAMEBUFFER_H
 #define FRAMEBUFFER_H
-#include <sstream>
-#include <string>
+#include "engine/render/Color.h"
 #include <vector>
-using namespace std;
+
+// Thứ tự b, g, r đúng kiểu ảnh của Windows nên cửa sổ dùng thẳng, khỏi đổi.
+struct Pixel {
+  uint8_t b = 0;
+  uint8_t g = 0;
+  uint8_t r = 0;
+  uint8_t light = 0; // 0: nền, 1-255: độ sáng, dùng cho chế độ ký tự
+
+  Pixel() = default;
+
+  Pixel(const Color &color, uint8_t light)
+    : b(color.b), g(color.g), r(color.r), light(light) {
+  }
+
+  Color color() const { return {r, g, b}; }
+
+  bool operator==(const Pixel &) const = default;
+};
 
 class FrameBuffer {
 private:
-  int width;
-  int height;
-  vector<vector<float> > zBuffer;
-  vector<vector<char> > tBuffer;
+  int width = 0;
+  int height = 0;
+  std::vector<float> depths;
+  std::vector<Pixel> pixels;
 
 public:
   FrameBuffer() = default;
 
-  FrameBuffer(const int &width, const int &height);
+  FrameBuffer(int width, int height);
 
-  ~FrameBuffer() = default;
+  // xóa cả khung về màu nền
+  void clear(const Color &background);
 
-  // reset buffer;
-  void clear();
-
-  // set data z-buffer, t-buffer
-  void set(int x, int y, float z, char t);
-
-  // convert z-buffer to t-buffer
-  static char tBufferFromZBuffer(float z);
-
-  // put text to t-Buffer
-  void putText(int x, int y, const std::string &text);
-
-  // put data to t-Buffer
-  template<typename... Args>
-  void put(int x, int y, Args &&... args) {
-    std::ostringstream oss;
-    (oss << ... << args); // C++17 fold expression
-    putText(x, y, oss.str());
+  // tô một điểm nếu nó gần hơn điểm đang có, z từ 0 (gần) tới 1 (xa)
+  void plot(int x, int y, float z, const Pixel &pixel) {
+    const size_t i = static_cast<size_t>(y) * width + x;
+    if (z < depths[i]) {
+      depths[i] = z;
+      pixels[i] = pixel;
+    }
   }
 
-  // display buffer
-  void display() const;
-
-  // -----setter, getter-----------------
-
-
-  int getWidth() const {
-    return width;
+  const Pixel &at(int x, int y) const {
+    return pixels[static_cast<size_t>(y) * width + x];
   }
 
-  void setWidth(int width) {
-    this->width = width;
-  }
+  const std::vector<Pixel> &getPixels() const { return pixels; }
 
-  int getWeight() const {
-    return height;
-  }
+  int getWidth() const { return width; }
 
-  void setHeight(int height) {
-    this->height = height;
-  }
-
-  vector<vector<float> > &getZBuffer() {
-    return zBuffer;
-  }
-
-  void setZBuffer(const vector<vector<float> > &z_buffer) {
-    zBuffer = z_buffer;
-  }
-
-  vector<vector<char> > &t_buffer() {
-    return tBuffer;
-  }
-
-  void set_t_buffer(const vector<vector<char> > &t_buffer) {
-    tBuffer = t_buffer;
-  }
+  int getHeight() const { return height; }
 };
 #endif

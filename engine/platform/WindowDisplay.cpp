@@ -1,0 +1,113 @@
+#include "engine/platform/WindowDisplay.h"
+#include <algorithm>
+#include <deque>
+#include <stdexcept>
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+
+static_assert(sizeof(Pixel) == 4, "Pixel phải khớp ảnh 32 bit của Windows");
+
+struct WindowDisplay::Impl {
+  HWND window = nullptr;
+  bool open = true;
+  std::deque<char> keys;
+
+  static LRESULT CALLBACK handle(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
+    auto *self = reinterpret_cast<Impl *>(GetWindowLongPtrW(window, GWLP_USERDATA));
+    switch (message) {
+    case WM_CLOSE:
+      if (self)
+        self->open = false; // vòng lặp game tự thoát rồi mới hủy cửa sổ
+      return 0;
+    case WM_CHAR:
+      if (self && wParam < 128)
+        self->keys.push_back(static_cast<char>(wParam));
+      return 0;
+    case WM_ERASEBKGND:
+      return 1; // khung hình phủ kín cửa sổ, xóa nền chỉ gây nháy
+    default:
+      return DefWindowProcW(window, message, wParam, lParam);
+    }
+  }
+};
+
+WindowDisplay::WindowDisplay(const std::wstring &title, int width, int height)
+  : impl(std::make_unique<Impl>()) {
+  // không để Windows tự kéo giãn cửa sổ, điểm ảnh sẽ bị nhòe
+  SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+
+  WNDCLASSW windowClass{};
+  windowClass.lpfnWndProc = Impl::handle;
+  windowClass.hInstance = GetModuleHandleW(nullptr);
+  windowClass.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512)) /* mũi tên */;
+  windowClass.lpszClassName = L"EngineGame3D";
+  RegisterClassW(&windowClass);
+
+  // phóng to số nguyên lần, chiếm khoảng 3/4 màn hình
+  const int scale = std::max(1, std::min(GetSystemMetrics(SM_CXSCREEN) * 3 / 4 / width,
+                                         GetSystemMetrics(SM_CYSCREEN) * 3 / 4 / height));
+  RECT area{0, 0, width * scale, height * scale};
+  AdjustWindowRectExForDpi(&area, WS_OVERLAPPEDWINDOW, FALSE, 0, GetDpiForSystem());
+  impl->window = CreateWindowExW(0, windowClass.lpszClassName, title.c_str(),
+                                 WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT,
+                                 area.right - area.left, area.bottom - area.top,
+                                 nullptr, nullptr, windowClass.hInstance, nullptr);
+  if (!impl->window)
+    throw std::runtime_error("Could not create window");
+  SetWindowLongPtrW(impl->window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(impl.get()));
+  ShowWindow(impl->window, SW_SHOW);
+}
+
+WindowDisplay::~WindowDisplay() { DestroyWindow(impl->window); }
+
+void WindowDisplay::show(const FrameBuffer &frame) {
+  MSG message;
+  while (PeekMessageW(&message, impl->window, 0, 0, PM_REMOVE)) {
+    TranslateMessage(&message);
+    DispatchMessageW(&message);
+  }
+
+  RECT client;
+  GetClientRect(impl->window, &client);
+  if (client.right == 0 || client.bottom == 0)
+    return; // đang thu nhỏ xuống thanh tác vụ
+
+  // phóng to số nguyên lần để điểm ảnh nào cũng vuông và bằng nhau, thừa thì viền đen
+  const int width = frame.getWidth(), height = frame.getHeight();
+  const int scale = std::max(1, std::min<int>(client.right / width, client.bottom / height));
+  const int w = width * scale, h = height * scale;
+  const int left = (client.right - w) / 2, top = (client.bottom - h) / 2;
+
+  BITMAPINFO info{};
+  info.bmiHeader.biSize = sizeof(info.bmiHeader);
+  info.bmiHeader.biWidth = width;
+  info.bmiHeader.biHeight = height; // số dương: dòng đầu tiên nằm dưới cùng, giống FrameBuffer
+  info.bmiHeader.biPlanes = 1;
+  info.bmiHeader.biBitCount = 32;
+  info.bmiHeader.biCompression = BI_RGB;
+
+  HDC dc = GetDC(impl->window);
+  SetStretchBltMode(dc, COLORONCOLOR);
+  StretchDIBits(dc, left, top, w, h, 0, 0, width, height, frame.getPixels().data(),
+                &info, DIB_RGB_COLORS, SRCCOPY);
+  PatBlt(dc, 0, 0, client.right, top, BLACKNESS);
+  PatBlt(dc, 0, top + h, client.right, client.bottom - top - h, BLACKNESS);
+  PatBlt(dc, 0, top, left, h, BLACKNESS);
+  PatBlt(dc, left + w, top, client.right - left - w, h, BLACKNESS);
+  ReleaseDC(impl->window, dc);
+}
+
+bool WindowDisplay::readKey(char &key) {
+  if (impl->keys.empty())
+    return false;
+  key = impl->keys.front();
+  impl->keys.pop_front();
+  return true;
+}
+
+bool WindowDisplay::isOpen() const { return impl->open; }
+
+void WindowDisplay::setTitle(const std::wstring &title) {
+  SetWindowTextW(impl->window, title.c_str());
+}

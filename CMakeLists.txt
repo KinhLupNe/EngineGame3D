@@ -22,6 +22,8 @@ include_directories(${CMAKE_SOURCE_DIR})
 add_library(engine STATIC
         engine/math/Math.cpp
         engine/platform/AssetPath.cpp
+        engine/platform/TerminalDisplay.cpp
+        engine/platform/WindowDisplay.cpp
         engine/render/AmbientLight.cpp
         engine/render/Culling.cpp
         engine/render/DistantLight.cpp
@@ -33,8 +35,8 @@ add_library(engine STATIC
         engine/scene/Mesh.cpp
         engine/scene/Model.cpp
         engine/scene/Scene.cpp
-        engine/voxel/VoxelGrid.cpp
         engine/voxel/World.cpp
+        engine/voxel/WorldMesh.cpp
 )
 
 # ---------------- games: mỗi game một thư mục, một file chạy ----------------

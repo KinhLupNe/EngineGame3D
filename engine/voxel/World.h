@@ -34,9 +34,6 @@ public:
   // trả về loại block tại vị trí  x,y,z
   BlockType getDataBlock(int x, int y, int z) const;
 
-  // trả về  vị tri các block không phải là AIR trong world
-  std::vector<Vec3> getVisualBlockPos();
-
   // gán dữ liệu cho world bằng file text.txt
   void loadWorldFromFile(const std::filesystem::path &fileName) {
     std::ifstream file(fileName);

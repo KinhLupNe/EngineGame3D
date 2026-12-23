@@ -12,8 +12,6 @@
 class GameRender {
 private:
   Render renderer;
-  Mesh mBlock = Mesh::createCube(1.0f, 1.0f, 1.0f);
-  Mesh nWorld;
 
 public:
   GameRender() = default;
@@ -30,13 +28,5 @@ public:
   Render &getRenderer() { return renderer; }
 
   void setRenderer(const Render &renderer) { this->renderer = renderer; }
-
-  Mesh getMBlock() { return mBlock; }
-
-  void setMBlock(const Mesh &m_block) { mBlock = m_block; }
-
-  Mesh &getNWorld() { return nWorld; }
-
-  void setNWorld(const Mesh &n_world) { nWorld = n_world; }
 };
 #endif

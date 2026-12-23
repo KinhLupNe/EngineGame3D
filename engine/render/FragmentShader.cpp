@@ -12,35 +12,22 @@ FragmentPayLoad::FragmentPayLoad(const Vec3 &normal,
 
 // FragmentShader() = default;
 FragmentShader::FragmentShader(const AmbientLight &ambientLight,
-                               const DistantLight &distantLight,
-                               const std::string &ramp)
-  : ambientLight(ambientLight), distantLight(distantLight), ramp(ramp) {
+                               const DistantLight &distantLight)
+  : ambientLight(ambientLight), distantLight(distantLight) {
 }
 
 
-char FragmentShader::shade() const {
-  Vec3 L = distantLight.getDirection(Vec3(0, 0, 0));
+Vec3 FragmentShader::shade() const {
+  const Vec3 L = distantLight.getDirection(fragmentPayLoad.posW);
   Vec3 N = fragmentPayLoad.normal;
   N = N.normalize(); // chuẩn hóa vector pháp tuyến
-  // diffuse lighting
-  float lambertian = Vec3::multi(L, N);
-  Vec3 radianceD = distantLight.getRadiance(fragmentPayLoad.posW);
-  Vec3 diffuse = radianceD * lambertian; // cường độ sáng diffuse
-  //ambient lighttinh
-  Vec3 ambient = ambientLight.getRadiance(fragmentPayLoad.posW); // cường độ sáng ambient
+  // diffuse: quay lưng với đèn thì không nhận được gì, chứ không bị trừ bớt
+  const float lambertian = (std::max)(0.0f, Vec3::multi(L, N));
+  const Vec3 diffuse = distantLight.getRadiance(fragmentPayLoad.posW) * lambertian;
+  // ambient: chiếu mọi hướng như nhau
+  const Vec3 ambient = ambientLight.getRadiance(fragmentPayLoad.posW);
 
-  // final lighting
-  Vec3 finalColor = diffuse + ambient; // cường dộ sáng tổng hợp
-
-  float I = (finalColor.x + finalColor.y + finalColor.z) / 3.0f;
-  if (I < 0.0f) {
-    I = 0.0f; // đảm bảo không có giá trị âm
-  } else if (I > 1.0f) {
-    I = 1.0f; // đảm bảo không có giá trị vượt quá 1
-  }
-  // I = 1 rơi đúng vào cuối bảng, phải kéo về ký tự sáng nhất
-  const size_t level = static_cast<size_t>(I * static_cast<float>(ramp.size()));
-  return ramp[(std::min)(level, ramp.size() - 1)];
+  const Vec3 light = diffuse + ambient;
+  return Vec3(std::clamp(light.x, 0.0f, 1.0f), std::clamp(light.y, 0.0f, 1.0f),
+              std::clamp(light.z, 0.0f, 1.0f));
 }
-
-

@@ -1,79 +1,46 @@
 /**
  * @file Render.h
- * @brief  khởi tạp mọi thông số của engine. pipeline đồ họa hoàn chỉnh
+ * @brief Vẽ cả cảnh vào FrameBuffer. Hiện lên đâu là việc của Display.
  */
 #ifndef RENDER_H
 #define RENDER_H
 #include "engine/render/FragmentShader.h"
+#include "engine/render/FrameBuffer.h"
 #include "engine/render/Pipeline.h"
 #include "engine/scene/Scene.h"
-#include "engine/render/FrameBuffer.h"
 #include <vector>
-using namespace std;
 
-// inout :scene
 class Render {
 private:
   Scene scene;
-  int width;
-  int height;
   FrameBuffer frameBuffer;
   FragmentShader shader;
-  vector<Vec4> clipPositions; // dùng lại giữa các khung, khỏi xin bộ nhớ mới
+  Color background{0, 0, 0};
+  std::vector<Vec4> clipPositions; // dùng lại giữa các khung, khỏi xin bộ nhớ mới
 
-public:
-  //singleton
-  Pipeline p;
-
-  Render() = default;
-
-  Render(const int &width, const int &height)
-    : width(width), height(height), frameBuffer(width, height) {
-  }
-
-  ~Render() = default;
-
-  // ánh sáng chung của cả tam giác
-  char shadeTriangle(const Vec3 &a, const Vec3 &b, const Vec3 &c,
-                     const Mat4 &normalMatrix);
+  // màu của cả tam giác sau khi chiếu sáng
+  Pixel shadeTriangle(const Vec3 &a, const Vec3 &b, const Vec3 &c,
+                      const Mat4 &normalMatrix, const Color &color);
 
   // vẽ đa giác đã cắt theo frustum
-  void drawPolygon(const ClipPolygon &polygon, const Mat4 &viewport, char shade);
+  void drawPolygon(const ClipPolygon &polygon, const Mat4 &viewport,
+                   const Pixel &pixel);
 
-  // render
-  void present();
+public:
+  Render() = default;
 
-  // ---------setter, gettter----------------
-  Scene &getScene() {
-    return scene;
-  }
+  Render(int width, int height) : frameBuffer(width, height) {}
 
-  void setScene(const Scene &scene) {
-    this->scene = scene;
-  }
+  // vẽ cảnh hiện tại vào khung hình
+  void drawFrame();
 
-  int &getWidth() {
-    return width;
-  }
+  // ---------setter, getter----------------
+  Scene &getScene() { return scene; }
 
-  void setWidth(int width) {
-    this->width = width;
-  }
+  FragmentShader &getShader() { return shader; }
 
-  int &getHeight() {
-    return height;
-  }
+  const FrameBuffer &getFrameBuffer() const { return frameBuffer; }
 
-  void setHeight(int height) {
-    this->height = height;
-  }
-
-  FrameBuffer &getFrameBuffer() {
-    return frameBuffer;
-  }
-
-  void setFrameBuffer(const FrameBuffer &frame_buffer) {
-    frameBuffer = frame_buffer;
-  }
+  void setBackground(const Color &color) { background = color; }
 };
 #endif
