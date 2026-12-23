@@ -18,19 +18,22 @@ std::optional<std::string> Engine::option(const std::string &name) const {
 }
 
 static void play(const GameConfig &config, Engine &engine, Game &game) {
-  engine.render = Render(config.width, config.height);
+  const bool hasWindow = !engine.option("--terminal");
+  const int shrink = engine.option("--sharp") ? 1 : 2;
+  const int columns = config.width / shrink, lines = config.height / shrink;
+  // chỉ có terminal thì vẽ đúng cỡ nó hiện luôn, vừa nhanh vừa đẹp hơn vẽ to rồi thu nhỏ
+  engine.render = hasWindow ? Render(config.width, config.height) : Render(columns, lines);
   engine.step = 1 / config.stepsPerSecond;
   game.start(engine);
   const FrameBuffer &frame = engine.render.getFrameBuffer();
 
   std::unique_ptr<WindowDisplay> window;
   std::unique_ptr<TerminalDisplay> terminal;
-  if (!engine.option("--terminal"))
+  if (hasWindow)
     window = std::make_unique<WindowDisplay>(config.title, frame.getWidth(), frame.getHeight());
   if (!engine.option("--window"))
     terminal = std::make_unique<TerminalDisplay>(
-        engine.option("--ascii") ? TerminalMode::ASCII : TerminalMode::COLOR, frame.getWidth(),
-        frame.getHeight());
+        engine.option("--ascii") ? TerminalMode::ASCII : TerminalMode::COLOR, columns, lines);
   std::vector<Display *> displays;
   if (window)
     displays.push_back(window.get());
