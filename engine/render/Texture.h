@@ -36,6 +36,9 @@ public:
 
   int getSize() const { return size; }
 
+  // ảnh gốc, dòng đầu là dòng trên cùng
+  const std::vector<Texel> &getTexels() const { return levels[0]; }
+
   int getLevelCount() const { return static_cast<int>(levels.size()); }
 
   Kind getKind() const { return kind; }

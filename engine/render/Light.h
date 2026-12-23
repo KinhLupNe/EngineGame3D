@@ -29,6 +29,8 @@ public:
     return intensity;
   }
 
+  float getIntensity() const { return intensity; }
+
   void setIntensity(float intensity) {
     this->intensity = intensity;
   }
@@ -36,6 +38,8 @@ public:
   Vec3 &getColor() {
     return color;
   }
+
+  const Vec3 &getColor() const { return color; }
 
   void setColor(const Vec3 &color) {
     this->color = color;

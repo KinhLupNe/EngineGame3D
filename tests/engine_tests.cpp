@@ -1845,7 +1845,7 @@ static void testPathTracer() {
       scene.addModel(&model);
     }
     const FragmentShader shader;
-    PathTracer tracer;
+    PathTracer tracer(false);
     tracer.setScene(scene, shader, Sky(), 0, 0);
     int hits = 0, wrong = 0;
     for (int i = 0; i < 6000; i++) {
@@ -1890,7 +1890,7 @@ static void testPathTracer() {
       }
     return sum / (SIZE * SIZE);
   };
-  render.startPhoto();
+  render.startPhoto(false);
   PathTracer &tracer = *render.getPhoto();
   tracer.trace(view, SIZE, SIZE, 60);
   // xám 128 là 0.216, nền 0.5 là 0.214, nhân 1.7 và 0.95 ra 0.0746, đổi về màn hình là 77
@@ -1910,7 +1910,7 @@ static void testPathTracer() {
   scene.addModel(&red);
   floor.color = {255, 255, 255};
   floor.gloss = 1;
-  render.startPhoto();
+  render.startPhoto(false);
   render.getPhoto()->trace(view, SIZE, SIZE, 60);
   check("gương soi thấy vật sau lưng", average(*render.getPhoto(), 0) > 200 && average(*render.getPhoto(), 1) < 60);
   scene.removeModel(&red);
@@ -1921,11 +1921,11 @@ static void testPathTracer() {
   floor.glow = 0.5f;
   Model glass(Vec3(0, 1.5f, 0), std::make_shared<Mesh>(Mesh::createBox(Vec3(10, 0.4f, 10))));
   glass.refraction = 1.5f;
-  render.startPhoto();
+  render.startPhoto(false);
   render.getPhoto()->trace(view, SIZE, SIZE, 60);
   const float bare = average(*render.getPhoto(), 1);
   scene.addModel(&glass);
-  render.startPhoto();
+  render.startPhoto(false);
   render.getPhoto()->trace(view, SIZE, SIZE, 60);
   const float through = average(*render.getPhoto(), 1);
   check("nhìn xuyên thủy tinh, sáng chỉ hao một ít", through < bare && through > bare * 0.9f);
@@ -1934,7 +1934,7 @@ static void testPathTracer() {
   scene.removeModel(&glass);
   render.drawFrame();
   const Pixels before = render.getFrameBuffer().getPixels();
-  render.startPhoto();
+  render.startPhoto(false);
   render.drawFrame();
   render.stopPhoto();
   render.drawFrame();
@@ -1949,6 +1949,103 @@ static void testPathTracer() {
   check("lưu ảnh rồi mở lại đúng màu, đúng chiều",
         saved.getWidth() == 12 && saved.getHeight() == 8 && saved.at(3, 3).color == Color{255, 0, 0} &&
             saved.at(4, 0).color == Color{0, 0, 0} && saved.at(8, 4).color == Color{0, 0, 255});
+}
+
+static void testGpuTracer() {
+  if (!PathTracer(true).isOnGpu()) {
+    std::printf("[bỏ qua] máy này không có card màn hình phù hợp, không thử được bộ dò tia trên card\n");
+    return;
+  }
+  // đủ mọi thứ một lúc: ảnh dán, lá thủng lỗ, kính mờ, thủy tinh, gương, vật phát sáng, đèn, sương, sao
+  const auto picture = [](int kind) {
+    std::vector<Texel> texels;
+    for (int y = 0; y < 8; y++)
+      for (int x = 0; x < 8; x++)
+        texels.push_back({{static_cast<uint8_t>(90 + x * 20), static_cast<uint8_t>(200 - y * 20), 90},
+                          static_cast<uint8_t>(kind == 0 || (x + y) % 3 ? 255 : kind == 1 ? 0 : 90)});
+    return std::make_shared<std::vector<Texture>>(1, Texture(8, texels));
+  };
+  Render render(SIZE, SIZE);
+  Scene &scene = render.getScene();
+  setTimeOfDay(render, 20);
+  std::deque<Model> all;
+  const auto add = [&](Mesh mesh, const Vec3 &position, const Color &color) -> Model & {
+    Model &model = all.emplace_back(position, std::make_shared<Mesh>(std::move(mesh)));
+    model.color = color;
+    scene.addModel(&model);
+    return model;
+  };
+  add(Mesh::createBox(Vec3(20, 1, 20), 2), Vec3(0, -0.5f, 0), {220, 220, 220}).mesh->textures = picture(0);
+  add(Mesh::createQuad(2, 2), Vec3(-2, 1, 0), {255, 255, 255}).mesh->textures = picture(1);
+  add(Mesh::createQuad(2, 2), Vec3(2, 1, 0.5f), {255, 255, 255}).mesh->textures = picture(2);
+  add(Mesh::createSphere(0.7f, 16), Vec3(-0.8f, 0.7f, 1.5f), {240, 250, 255}).refraction = 1.5f;
+  add(Mesh::createSphere(0.7f, 16), Vec3(0.9f, 0.7f, 1.8f), {255, 210, 120}).gloss = 1;
+  add(Mesh::createSphere(0.4f, 12), Vec3(0, 0.4f, 2.8f), {90, 120, 230}).gloss = 0.5f;
+  add(Mesh::createBox(Vec3(0.3f, 0.3f, 0.3f)), Vec3(0, 2.5f, -1), {255, 200, 120}).glow = 1;
+  PointLight lamp(Vec3(0, 2.5f, -1), 9, Vec3(1, 0.7f, 0.4f), 1.4f);
+  SpotLight spot(Vec3(-3, 3, 3), Vec3(0.7f, -0.7f, -0.6f), 0.4f, 12, Vec3(0.6f, 0.8f, 1), 1.8f);
+  scene.addLight(&lamp);
+  scene.addLight(&spot);
+  Camera view(Vec3(0, 1.8f, 6), 0, -0.15f, 0.1f, 100, 1, 1);
+
+  const auto shoot = [&](bool gpu, bool smooth, int passes) {
+    PathTracer tracer(gpu);
+    tracer.settings.smooth = smooth;
+    tracer.settings.aperture = 0.05f;
+    tracer.settings.focus = 5;
+    tracer.setScene(scene, render.getShader(), render.getSky(), 4, 30);
+    tracer.traceExactly(view, SIZE, SIZE, passes);
+    std::vector<Color> colors;
+    for (int y = 0; y < SIZE; y++)
+      for (int x = 0; x < SIZE; x++)
+        colors.push_back(tracer.colorAt(x, y));
+    return colors;
+  };
+  const auto difference = [](const std::vector<Color> &a, const std::vector<Color> &b) {
+    double sum = 0;
+    for (size_t i = 0; i < a.size(); i++)
+      sum += std::abs(a[i].r - b[i].r) + std::abs(a[i].g - b[i].g) + std::abs(a[i].b - b[i].b);
+    return sum / (a.size() * 3);
+  };
+  const auto cpu = shoot(false, false, 48), gpu = shoot(true, false, 48), clean = shoot(true, false, 3000);
+  check("card màn hình và CPU ra cùng một hình", difference(cpu, gpu) < 1);
+  check("cảnh toàn kính, lá, gương: khử nhiễu không được làm hình tệ đi",
+        difference(shoot(true, true, 64), clean) < difference(shoot(true, false, 64), clean) * 1.25);
+  check("dồn nhiều lượt thì khử nhiễu không còn làm sai hình", difference(shoot(true, true, 3000), clean) < 0.5);
+
+  // cảnh bình thường: sàn, tường, quả cầu dưới nắng
+  Render plain(SIZE, SIZE);
+  setTimeOfDay(plain, 9);
+  std::deque<Model> things;
+  const auto put = [&](Mesh mesh, const Vec3 &position, const Color &color) {
+    things.emplace_back(position, std::make_shared<Mesh>(std::move(mesh))).color = color;
+    plain.getScene().addModel(&things.back());
+  };
+  put(Mesh::createBox(Vec3(20, 1, 20)), Vec3(0, -0.5f, 0), {200, 200, 200});
+  put(Mesh::createBox(Vec3(0.4f, 4, 8)), Vec3(2.4f, 2, 0), {220, 60, 50});
+  put(Mesh::createSphere(1, 24), Vec3(-0.5f, 1, 1), {90, 140, 220});
+  // camera bay tới dần rồi dừng đúng chỗ cũ. frames = 0 là đứng yên từ đầu.
+  const auto fly = [&](bool smooth, int frames, int passes) {
+    PathTracer tracer(true);
+    tracer.settings.smooth = smooth;
+    tracer.setScene(plain.getScene(), plain.getShader(), plain.getSky(), 0, 0);
+    for (int i = frames; i >= 0; i--) {
+      Camera eye = view;
+      eye.pos = view.pos + Vec3(i * 0.03f, 0, 0);
+      tracer.traceExactly(eye, SIZE, SIZE, passes);
+    }
+    std::vector<Color> colors;
+    for (int y = 0; y < SIZE; y++)
+      for (int x = 0; x < SIZE; x++)
+        colors.push_back(tracer.colorAt(x, y));
+    return colors;
+  };
+  const auto truth = fly(false, 0, 3000);
+  const double raw = difference(fly(false, 0, 2), truth), soft = difference(fly(true, 0, 2), truth),
+               flying = difference(fly(true, 30, 2), truth);
+  std::printf("        sai số: thô %.2f, khử nhiễu %.2f, đang bay %.2f\n", raw, soft, flying);
+  check("khử nhiễu bớt được nhiều sai số", soft < raw * 0.6);
+  check("camera đang bay thì dùng lại được khung trước", flying < raw * 0.4);
 }
 
 static std::string readAll(const std::filesystem::path &path) {
@@ -2172,6 +2269,7 @@ static void runAll() {
   testMaterials();
   testStage();
   testPathTracer();
+  testGpuTracer();
   testCanvas();
   testFont();
   testAudio();

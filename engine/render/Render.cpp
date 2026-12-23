@@ -62,15 +62,16 @@ void Render::drawFrame() {
   drawLines(debugLines, view);
 }
 
-void Render::startPhoto() {
-  photo.emplace();
+void Render::startPhoto(bool useGpu) {
+  photo.emplace(useGpu);
   photo->setScene(scene, shader, sky, fogStart, fogEnd);
 }
 
 void Render::drawPhoto(const View &view) {
   {
     ProfileScope scope("dò tia");
-    photo->trace(*scene.get_camera(), view.width, view.height, 25);
+    // card làm việc trong lúc CPU lo chuyện khác, nên chỉ xin vừa đủ để còn kịp 60 hình/giây
+    photo->trace(*scene.get_camera(), view.width, view.height, photo->isOnGpu() ? 10.0f : 25.0f);
   }
   for (int y = 0; y < view.height; y++)
     for (int x = 0; x < view.width; x++) {

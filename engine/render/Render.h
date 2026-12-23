@@ -227,7 +227,7 @@ public:
 
   // Từ giờ vẽ bằng cách dò tia, camera đứng yên càng lâu thì hình càng sạch. Trong lúc đó vật và
   // đèn phải đứng yên và không được hủy, đổi gì thì gọi lại startPhoto.
-  void startPhoto();
+  void startPhoto(bool useGpu = true);
 
   void stopPhoto() { photo.reset(); }
 
@@ -263,6 +263,8 @@ public:
   }
 
   void setSky(const Sky &sky) { this->sky = sky; }
+
+  const Sky &getSky() const { return sky; }
 
   // vật mờ dần vào màu trời, từ khoảng cách start tới end thì mất hẳn
   void setFog(float start, float end) {

@@ -86,6 +86,7 @@ add_library(engine STATIC
         engine/render/DistantLight.cpp
         engine/render/FragmentShader.cpp
         engine/render/FrameBuffer.cpp
+        engine/render/GpuTracer.cpp
         engine/render/LampShadow.cpp
         engine/render/PathTracer.cpp
         engine/render/Pipeline.cpp
@@ -105,6 +106,19 @@ add_library(engine STATIC
 )
 
 target_link_libraries(engine PRIVATE imgui)
+
+# Mã chạy trên card màn hình: fxc (có sẵn trong Windows SDK) biên dịch thành file .h rồi gộp vào engine
+find_program(FXC fxc HINTS "$ENV{WindowsSdkVerBinPath}/x64" "$ENV{WindowsSdkDir}/bin/$ENV{WindowsSDKVersion}/x64" REQUIRED)
+set(TRACER_SHADER ${CMAKE_SOURCE_DIR}/engine/render/shaders/PathTracer.hlsl)
+file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/generated/shaders)
+foreach (STAGE Trace Gather Prepare Smooth Finish)
+    set(SHADER_HEADER ${CMAKE_BINARY_DIR}/generated/shaders/${STAGE}.h)
+    add_custom_command(OUTPUT ${SHADER_HEADER}
+            COMMAND ${FXC} /nologo /T cs_5_0 /O3 /E ${STAGE} /Vn ${STAGE}Code /Fh ${SHADER_HEADER} ${TRACER_SHADER}
+            DEPENDS ${TRACER_SHADER} COMMENT "Shader ${STAGE}" VERBATIM)
+    target_sources(engine PRIVATE ${SHADER_HEADER})
+endforeach ()
+target_include_directories(engine PRIVATE ${CMAKE_BINARY_DIR}/generated)
 
 # vật lý để riêng, vì chỉ file này được biết tới Jolt
 add_library(physics STATIC engine/physics/Physics.cpp engine/physics/StageBodies.cpp)

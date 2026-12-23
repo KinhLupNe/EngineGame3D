@@ -59,3 +59,4 @@ Lấy từ https://github.com/KayKit-Game-Assets/KayKit-Character-Pack-Adventure
 - Bắn thẳng về phía đèn: https://pbr-book.org/4ed/Light_Transport_I_Surface_Reflection/A_Better_Path_Tracer
 - Bố cục cửa sổ biên tập theo Godot: https://docs.godotengine.org/en/stable/getting_started/introduction/first_look_at_the_editor.html
 - Ghi lại lúc sập: https://learn.microsoft.com/en-us/windows/win32/dxtecharts/crash-dump-analysis
+- Khử nhiễu dùng lại khung trước và làm mịn theo bề mặt (SVGF): https://cg.ivd.kit.edu/publications/2017/svgf/svgf_preprint.pdf

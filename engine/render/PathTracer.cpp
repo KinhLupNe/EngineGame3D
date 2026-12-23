@@ -1,9 +1,12 @@
 #include "engine/render/PathTracer.h"
+#include "engine/platform/Log.h"
 #include "engine/platform/Parallel.h"
+#include "engine/render/GpuTracer.h"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <unordered_map>
 
 namespace {
 // Vec3 của engine nằm ở file .cpp khác. Ở đây mỗi giây tính hàng tỉ phép nên cần loại gọn hẳn.
@@ -159,6 +162,13 @@ struct PathTracer::Impl {
   int passes = 0, width = 0, height = 0;
   Camera camera;
   Settings used;
+  std::unique_ptr<GpuTracer> gpu; // trống là tính bằng CPU
+
+  GpuScene packed() const;
+
+  // false nếu card gặp sự cố, khi đó đã chuyển sang CPU
+  bool traceOnGpu(const Settings &settings, const Camera &camera, int width, int height, float milliseconds,
+                  int exactly);
 
   void addModel(const Model &model);
 
@@ -176,7 +186,10 @@ struct PathTracer::Impl {
   V follow(Ray ray, Random &random) const;
 };
 
-PathTracer::PathTracer() : impl(std::make_unique<Impl>()) {}
+PathTracer::PathTracer(bool useGpu) : impl(std::make_unique<Impl>()) {
+  if (useGpu)
+    impl->gpu = GpuTracer::create();
+}
 PathTracer::~PathTracer() = default;
 PathTracer::PathTracer(PathTracer &&) noexcept = default;
 PathTracer &PathTracer::operator=(PathTracer &&) noexcept = default;
@@ -329,6 +342,114 @@ void PathTracer::setScene(const Scene &scene, const FragmentShader &shader, cons
   impl->fogStart = fogStart;
   impl->fogEnd = fogEnd;
   impl->passes = 0;
+  if (impl->gpu)
+    impl->gpu->setScene(impl->packed());
+}
+
+// ---------------------------- gửi cho card màn hình ----------------------------
+
+GpuScene PathTracer::Impl::packed() const {
+  const auto f = [](V v) { return GpuScene::Float3{v.x, v.y, v.z}; };
+  const auto g = [](const Vec3 &v) { return GpuScene::Float3{v.x, v.y, v.z}; };
+  const auto h = [](const Color &c) { return GpuScene::Float3{float(c.r), float(c.g), float(c.b)}; };
+  GpuScene out;
+  for (const Node &n : nodes)
+    out.nodes.push_back({f(n.min), n.first, f(n.max), n.count});
+  for (const Facet &t : triangles)
+    out.facets.push_back({f(t.a), t.surface, f(t.ab), 0, f(t.ac), 0});
+  std::unordered_map<const Texture *, int> images;
+  for (const Surface &s : surfaces) {
+    int image = -1;
+    if (s.texture) {
+      const auto [found, added] = images.try_emplace(s.texture, static_cast<int>(images.size()));
+      image = found->second;
+      if (added) {
+        out.images.push_back({static_cast<uint32_t>(out.texels.size()), static_cast<uint32_t>(s.texture->getSize())});
+        for (const Texel &texel : s.texture->getTexels())
+          out.texels.push_back(texel.color.r | texel.color.g << 8 | texel.color.b << 16 |
+                               static_cast<uint32_t>(texel.alpha) << 24);
+      }
+    }
+    GpuScene::Surface p{};
+    p.normal = f(s.normal);
+    p.flags = (s.smooth ? 1 : 0) | (s.hidden ? 2 : 0) | (s.cutout ? 4 : 0) | (s.translucent ? 8 : 0);
+    p.n0 = f(s.corner[0]), p.n1 = f(s.corner[1]), p.n2 = f(s.corner[2]);
+    p.image = image;
+    p.gloss = s.gloss, p.glow = s.glow, p.refraction = s.refraction;
+    if (s.texture)
+      for (int i = 0; i < 3; i++)
+        p.uv[i * 2] = s.uv[i].x, p.uv[i * 2 + 1] = s.uv[i].y;
+    p.color = f(linear(s.color));
+    out.surfaces.push_back(p);
+  }
+  for (const PointLight *light : lamps) {
+    GpuScene::Lamp p{};
+    p.position = g(light->getPosition());
+    p.radius = light->getRadius();
+    p.color = g(light->getColor() * light->getIntensity());
+    if (const auto *spot = dynamic_cast<const SpotLight *>(light)) {
+      p.spot = 1;
+      p.aim = g(spot->getAim());
+      p.edge = std::cos(spot->getConeAngle());
+      p.full = std::cos(spot->getConeAngle() * (1 - spot->getSoftness()));
+    }
+    out.lamps.push_back(p);
+  }
+  out.toSun = f(toSun);
+  out.sun = f(sun);
+  out.ambientUp = g(shader->ambient(Vec3(0, 1, 0)));
+  out.ambientDown = g(shader->ambient(Vec3(0, -1, 0)));
+  out.horizon = h(sky.horizon);
+  out.zenith = h(sky.zenith);
+  out.skySun = g(sky.toSun);
+  out.sunColor = h(sky.sunColor);
+  out.stars = sky.stars;
+  out.skyHasSun = sky.hasSun;
+  out.fogStart = fogStart;
+  out.fogEnd = fogEnd;
+  return out;
+}
+
+bool PathTracer::Impl::traceOnGpu(const Settings &settings, const Camera &camera, int width, int height,
+                                  float milliseconds, int exactly) {
+  const auto g = [](const Vec3 &v) { return GpuScene::Float3{v.x, v.y, v.z}; };
+  GpuView view{};
+  view.eye = g(camera.pos);
+  view.forward = g(camera.getForward());
+  view.right = g(camera.getRight());
+  view.up = g(camera.getUp());
+  view.halfHeight = std::tan(camera.fovY * 0.5f);
+  view.halfWidth = view.halfHeight * camera.aspect;
+  view.width = width;
+  view.height = height;
+  view.bounces = settings.bounces;
+  view.aperture = settings.aperture;
+  view.focus = (std::max)(0.05f, settings.focus);
+  view.vignette = settings.vignette;
+  view.smooth = settings.smooth;
+  bool good = true;
+  if (exactly > 0) // chia nhỏ, một lần gửi quá nặng thì Windows tưởng card bị treo
+    for (int done = 0; done < exactly && good; done += 8)
+      good = gpu->trace(view, milliseconds, done + 8 >= exactly, (std::min)(8, exactly - done));
+  else
+    good = gpu->trace(view, milliseconds);
+  if (good)
+    return true;
+  Log::warn("Card màn hình gặp sự cố, chuyển sang tính bằng CPU");
+  gpu.reset();
+  passes = 0;
+  return false;
+}
+
+bool PathTracer::isOnGpu() const { return impl->gpu != nullptr; }
+
+float PathTracer::getGpuMilliseconds() const { return impl->gpu ? impl->gpu->getMilliseconds() : 0; }
+
+void PathTracer::traceExactly(const Camera &camera, int width, int height, int passes) {
+  if (impl->shader && impl->gpu && impl->traceOnGpu(settings, camera, width, height, 10, passes))
+    return;
+  for (int i = 0; i < passes; i++)
+    trace(camera, width, height, 0);
 }
 
 // ---------------------------- dò tia ----------------------------
@@ -614,6 +735,8 @@ void PathTracer::trace(const Camera &camera, int width, int height, float millis
   };
   if (!d.shader)
     return;
+  if (d.gpu && d.traceOnGpu(settings, camera, width, height, milliseconds, 0))
+    return;
   if (d.passes == 0 || width != d.width || height != d.height || !(settings == d.used) || !same()) {
     d.sum.assign(static_cast<size_t>(width) * height, V{});
     d.passes = 0;
@@ -661,9 +784,11 @@ void PathTracer::trace(const Camera &camera, int width, int height, float millis
   } while (std::chrono::duration<float, std::milli>(Clock::now() - start).count() < milliseconds);
 }
 
-int PathTracer::getPasses() const { return impl->passes; }
+int PathTracer::getPasses() const { return impl->gpu ? impl->gpu->getPasses() : impl->passes; }
 
 Color PathTracer::colorAt(int x, int y) const {
+  if (impl->gpu)
+    return impl->gpu->colorAt(x, y);
   const V v = impl->sum[static_cast<size_t>(y) * impl->width + x] * (1.0f / (std::max)(1, impl->passes));
   const auto channel = [](float light) {
     // chỗ quá sáng thì dịu dần về trắng chứ không cắt cụt

@@ -203,9 +203,9 @@ Code ném lỗi trong `update` hay `draw`: nếu cửa sổ biên tập đang m�
 
 ### Chế độ chụp ảnh
 
-Bấm `F4` ở bất kỳ game nào: thời gian đứng lại, camera bay tự do (`W A S D`, `dấu cách` lên, `Shift` xuống, giữ `Ctrl` để nhanh, lăn chuột để phóng to), và hình được vẽ bằng path tracing: gương, thủy tinh, bóng mềm, ánh sáng nảy qua lại. Đứng yên càng lâu hình càng sạch, vài giây là đẹp. `Z` xóa phông, lấy nét vào giữa màn hình.
+Bấm `F4` ở bất kỳ game nào: thời gian đứng lại, camera bay tự do (`W A S D`, `dấu cách` lên, `Shift` xuống, giữ `Ctrl` để nhanh, lăn chuột để phóng to), và hình được vẽ bằng path tracing: gương, thủy tinh, bóng mềm, ánh sáng nảy qua lại. Tính bằng card màn hình (Direct3D 11, không cần CUDA) kèm khử nhiễu, nên bay vẫn mượt và ít lốm đốm, đứng yên một giây là sạch. Máy không có card phù hợp thì tự chuyển sang CPU, muốn ép dùng CPU thì thêm `--cpu`. `Z` xóa phông, lấy nét vào giữa màn hình.
 
-Thuật toán vật liệu, ống kính và cách dồn lượt lấy từ [Path-tracing-Render-CUDA](https://github.com/KinhLupNe/Path-tracing-Render-CUDA), chuyển sang chạy bằng CPU nên không cần card NVIDIA, thêm phần dò tia vào tam giác. Mã nằm ở `engine/render/PathTracer` và `engine/app/PhotoMode`.
+Thuật toán vật liệu, ống kính và cách dồn lượt lấy từ [Path-tracing-Render-CUDA](https://github.com/KinhLupNe/Path-tracing-Render-CUDA), thêm phần dò tia vào tam giác. Mã nằm ở `engine/render/PathTracer` (CPU), `engine/render/GpuTracer` cùng `engine/render/shaders/PathTracer.hlsl` (card màn hình) và `engine/app/PhotoMode`. Hai bản dùng chung công thức và dãy số ngẫu nhiên, bài thử so hai hình với nhau, nên sửa một bên thì phải sửa cả bên kia.
 
 Trong code: `model.gloss = 1` là kim loại soi gương, `model.refraction = 1.5f` là thủy tinh, `model.glow = 1` là tự phát sáng.
 

@@ -12,7 +12,7 @@ void PhotoMode::enter(Engine &engine) {
   lens = false;
   wasSilent = engine.audio.isPaused();
   engine.audio.setPaused(true);
-  engine.render.startPhoto();
+  engine.render.startPhoto(!engine.option("--cpu"));
 }
 
 void PhotoMode::leave(Engine &engine) {
@@ -62,7 +62,8 @@ void PhotoMode::update(Engine &engine) {
 }
 
 void PhotoMode::drawHint(Engine &engine, Canvas &canvas, const Font &font) const {
-  const std::string text = "Chụp ảnh, lượt " + std::to_string(engine.render.getPhoto()->getPasses()) +
+  const PathTracer &tracer = *engine.render.getPhoto();
+  const std::string text = "Chụp ảnh" + std::string(tracer.isOnGpu() ? "" : " (CPU)") + ", lượt " + std::to_string(tracer.getPasses()) +
                            "\nF4 thoát   F5 lưu   Z xóa phông";
   const int height = 2 * font.getLineHeight() + 2;
   canvas.fillRect({0, canvas.getHeight() - height, font.measure(text) + 10, height}, {0, 0, 0}, 0.4f);
