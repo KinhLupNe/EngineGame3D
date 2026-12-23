@@ -7,15 +7,32 @@
 #include "engine/render/DayCycle.h"
 #include "engine/render/Rasterization.h"
 #include "engine/render/Render.h"
-#include "engine/voxel/BlockTextures.h"
-#include "engine/voxel/Raycast.h"
-#include "engine/voxel/WorldMesh.h"
+#include "modules/voxel/Raycast.h"
+#include "modules/voxel/WorldMesh.h"
 #include <algorithm>
 #include <cstdio>
 #include <fstream>
 #include <memory>
 
 static int failures = 0;
+
+// bộ khối riêng cho bài thử, không dính tới game nào
+enum : BlockId { STONE = 1, GRASS, GLASS };
+
+static std::shared_ptr<BlockSet> testBlocks() {
+  auto set = std::make_shared<BlockSet>();
+  set->kinds.resize(GLASS + 1);
+  set->kinds[STONE].side = set->kinds[STONE].top = {150, 150, 150};
+  set->kinds[GRASS].side = {130, 90, 60};
+  set->kinds[GRASS].top = {100, 170, 60};
+  set->kinds[GLASS].opaque = false;
+  set->kinds[GLASS].joinsSame = true;
+  return set;
+}
+
+struct TestWorld : World {
+  TestWorld(int width, int height, int depth) : World(width, height, depth, testBlocks()) {}
+};
 
 static void check(const char *name, bool ok) {
   std::printf("%s  %s\n", ok ? "[ok]  " : "[HỎNG]", name);
@@ -93,15 +110,15 @@ static void testLighting() {
 }
 
 static void testOcclusion() {
-  World world(5, 5, 5);
-  world.setBlock(2, 1, 2, BlockType::STONE);
+  TestWorld world(5, 5, 5);
+  world.setBlock(2, 1, 2, STONE);
   const Mesh alone = buildWorldMesh(world);
   check("khối đứng một mình không có góc khuất",
         std::all_of(alone.cornerOcclusion.begin(), alone.cornerOcclusion.end(),
                     [](float open) { return open == 1; }));
 
   // thêm một khối chéo phía trên: mặt trên của khối dưới có đúng hai góc bị chắn
-  world.setBlock(3, 2, 2, BlockType::STONE);
+  world.setBlock(3, 2, 2, STONE);
   const Mesh stairs = buildWorldMesh(world);
   bool nearDark = true, farBright = true;
   for (size_t i = 0; i < stairs.indices.size(); i++) {
@@ -167,10 +184,7 @@ static std::shared_ptr<const std::vector<Texture>> oneTexture(int size, std::vec
 
 // tấm vuông cạnh 2 đứng trước camera, ảnh phủ kín một lần
 static std::shared_ptr<Mesh> board(std::shared_ptr<const std::vector<Texture>> textures) {
-  auto mesh = std::make_shared<Mesh>();
-  mesh->addQuad(Vec3(0, 0, 0), Vec3(0, 0, 1), Color());
-  for (Vertex &v : mesh->vertices)
-    v.positon = v.positon * 2 - Vec3(1, 1, 0);
+  auto mesh = std::make_shared<Mesh>(Mesh::createQuad(2, 2));
   mesh->textures = std::move(textures);
   return mesh;
 }
@@ -215,12 +229,14 @@ static void testTexture() {
   }
   check("mặt nghiêng thì ảnh không bị méo", straight);
 
-  const auto blocks = makeBlockTextures();
+  // ảnh bên: nửa trên xanh lá, nửa dưới đỏ
+  const auto blocks = testBlocks();
+  blocks->textures = oneTexture(2, {GREEN, GREEN, RED, RED});
   bool upright = true;
   for (int side = 0; side < 4; side++) {
-    World one(1, 1, 1);
-    one.setBlock(0, 0, 0, BlockType::GRASS);
-    Model block(Vec3(-0.5f, -0.5f, -0.5f), std::make_shared<Mesh>(buildWorldMesh(one, blocks)));
+    World one(1, 1, 1, blocks);
+    one.setBlock(0, 0, 0, GRASS);
+    Model block(Vec3(-0.5f, -0.5f, -0.5f), std::make_shared<Mesh>(buildWorldMesh(one)));
     const Vec3 eyes[4] = {{0, 0, 2}, {2, 0, 0}, {0, 0, -2}, {-2, 0, 0}};
     Camera around(eyes[side], side * 3.14159265f / 2, 0, 0.1f, 100, 1, 3.14159f / 3);
     Render close(SIZE, SIZE);
@@ -234,7 +250,7 @@ static void testTexture() {
     const Pixel low = seenAt(close, around, face - Vec3(0, 0.3f, 0));
     upright = upright && high.g > high.r && low.r > low.g;
   }
-  check("khối cỏ: cả bốn mặt bên đều có cỏ ở trên, đất ở dưới", upright);
+  check("ảnh trên bốn mặt bên của khối đều đứng thẳng", upright);
 }
 
 static void testSeeThrough() {
@@ -280,10 +296,10 @@ static void testImageFile() {
 
 static void testShadow() {
   // nhìn thẳng xuống một tấm nền, mặt trời ở ngay trên đầu hơi lệch
-  World world(9, 1, 9);
+  TestWorld world(9, 1, 9);
   for (int x = 0; x < 9; x++)
     for (int z = 0; z < 9; z++)
-      world.setBlock(x, 0, z, BlockType::STONE);
+      world.setBlock(x, 0, z, STONE);
   Model floor(Vec3(-4.5f, -1, -4.5f), std::make_shared<Mesh>(buildWorldMesh(world)));
   Model cube(Vec3(0, 2, 0), cubeMesh());
   Camera view(Vec3(0, 5, 5), 0, -0.785f, 0.5f, 100.0f, 1.0f, 3.14159f / 3);
@@ -338,25 +354,25 @@ static void testColor() {
   const Pixel red = center(draw({&cube}));
   check("vật lấy màu của model", red.r > 0 && red.g == 0 && red.b == 0);
 
-  World world(3, 3, 3);
-  world.setBlock(1, 1, 1, BlockType::GRASS);
+  TestWorld world(3, 3, 3);
+  world.setBlock(1, 1, 1, GRASS);
   const Mesh grass = buildWorldMesh(world);
   int top = 0, side = 0;
   for (const Color &color : grass.triangleColors) {
-    top += color == blockColor(BlockType::GRASS, true);
-    side += color == blockColor(BlockType::GRASS, false);
+    top += color == Color{100, 170, 60};
+    side += color == Color{130, 90, 60};
   }
   check("khối cỏ: 2 tam giác trên xanh, 10 tam giác còn lại nâu", top == 2 && side == 10);
-  world.setBlock(2, 1, 1, BlockType::STONE);
+  world.setBlock(2, 1, 1, STONE);
   check("hai khối sát nhau bỏ mặt chung", buildWorldMesh(world).indices.size() == 2 * 5 * 6);
 }
 
 // Tường kín chụp từ nhiều góc: điểm nền nằm lọt giữa bốn điểm tường là lỗ thủng.
 static void testNoHoles() {
-  World world(12, 12, 1);
+  TestWorld world(12, 12, 1);
   for (int x = 0; x < 12; x++)
     for (int y = 0; y < 12; y++)
-      world.setBlock(x, y, 0, BlockType::BRICK);
+      world.setBlock(x, y, 0, STONE);
   Model wall(Vec3(-6, -6, 0), std::make_shared<Mesh>(buildWorldMesh(world)));
   const int size = 160;
   Render render(size, size);
@@ -416,15 +432,16 @@ static void testTerminal() {
 }
 
 static void testRaycast() {
-  World world(8, 8, 8);
-  world.setBlock(5, 2, 3, BlockType::STONE);
-  const auto hit = castRay(world, Vec3(0.5f, 2.5f, 3.5f), Vec3(1, 0, 0), 10, isOpaque);
+  TestWorld world(8, 8, 8);
+  world.setBlock(5, 2, 3, STONE);
+  const auto solid = [&](int x, int y, int z) { return world.isOpaque(x, y, z); };
+  const auto hit = castRay(Vec3(0.5f, 2.5f, 3.5f), Vec3(1, 0, 0), 10, solid);
   check("tia trúng đúng khối, đúng mặt, đúng khoảng cách",
         hit && hit->x == 5 && hit->y == 2 && hit->z == 3 && hit->nx == -1 && hit->ny == 0 &&
             hit->nz == 0 && std::abs(hit->distance - 4.5f) < 0.001f);
   check("tia quá ngắn hoặc sai hướng thì không trúng",
-        !castRay(world, Vec3(0.5f, 2.5f, 3.5f), Vec3(1, 0, 0), 4, isOpaque) &&
-            !castRay(world, Vec3(0.5f, 2.5f, 3.5f), Vec3(0, 1, 0), 50, isOpaque));
+        !castRay(Vec3(0.5f, 2.5f, 3.5f), Vec3(1, 0, 0), 4, solid) &&
+            !castRay(Vec3(0.5f, 2.5f, 3.5f), Vec3(0, 1, 0), 50, solid));
 
   // so với cách dò từng bước thật nhỏ, ở nhiều hướng bất kỳ
   bool same = true;
@@ -435,20 +452,20 @@ static void testRaycast() {
     for (float d = 0; d < 9 && !stepped; d += 0.002f) {
       const Vec3 p = origin + direction * d;
       stepped = p.x >= 0 && p.y >= 0 && p.z >= 0 &&
-                world.getDataBlock(int(p.x), int(p.y), int(p.z)) != BlockType::AIR;
+                world.getBlock(int(p.x), int(p.y), int(p.z)) != AIR;
     }
-    same = same && stepped == castRay(world, origin, direction, 9, isOpaque).has_value();
+    same = same && stepped == castRay(origin, direction, 9, solid).has_value();
   }
   check("tia theo 300 hướng khớp với cách dò từng chút một", same);
 }
 
 static void testLamps() {
-  World world(9, 3, 9);
+  TestWorld world(9, 3, 9);
   for (int x = 0; x < 9; x++)
     for (int z = 0; z < 9; z++)
-      world.setBlock(x, 0, z, BlockType::STONE);
+      world.setBlock(x, 0, z, STONE);
   for (int z = 0; z < 9; z++)
-    world.setBlock(6, 1, z, BlockType::STONE); // bức tường chắn ngang
+    world.setBlock(6, 1, z, STONE); // bức tường chắn ngang
   Model ground(Vec3(0, 0, 0), std::make_shared<Mesh>(buildWorldMesh(world)));
   Camera above(Vec3(4.5f, 12, 4.6f), 0, -1.5f, 0.5f, 100, 1, 3.14159f / 3);
   Render render(SIZE * 2, SIZE * 2);
@@ -494,17 +511,18 @@ static void testLamps() {
 }
 
 static void testBody() {
-  World world(12, 8, 12);
+  TestWorld world(12, 8, 12);
   for (int x = 0; x < 12; x++)
     for (int z = 0; z < 12; z++)
-      world.setBlock(x, 0, z, BlockType::STONE);
+      world.setBlock(x, 0, z, STONE);
   for (int z = 0; z < 12; z++)
     for (int y = 1; y < 4; y++)
-      world.setBlock(8, y, z, BlockType::STONE); // tường
+      world.setBlock(8, y, z, STONE); // tường
+  const auto blocks = [&](const Box &area, std::vector<Box> &out) { world.collectBoxes(area, out); };
   const auto run = [&](Body &body, int steps, float gravity) {
     for (int i = 0; i < steps; i++) {
       body.velocity.y -= gravity / 60;
-      moveBody(body, world, {}, 1.0f / 60);
+      moveBody(body, blocks, 1.0f / 60);
     }
   };
 
@@ -516,24 +534,26 @@ static void testBody() {
 
   body.position = Vec3(4.5f, 7, 4.5f);
   body.velocity = Vec3(0, -5000, 0);
-  moveBody(body, world, {}, 1.0f / 60);
+  moveBody(body, blocks, 1.0f / 60);
   check("rơi cực nhanh cũng không lọt qua sàn", body.onGround && body.position.y >= 1);
 
   body.position = Vec3(6, 1.01f, 3);
   for (int i = 0; i < 60; i++) {
     body.velocity = Vec3(4, -1, 4);
-    moveBody(body, world, {}, 1.0f / 60);
+    moveBody(body, blocks, 1.0f / 60);
   }
   check("đi chéo vào tường thì trượt dọc tường",
         std::abs(body.position.x - 7.7f) < 0.01f && body.position.z > 6.9f);
 
   body.position = Vec3(4.5f, 1.01f, 4.5f);
-  const Box pillar{Vec3(5.5f, 1, 4), Vec3(6.5f, 4, 5)};
+  const auto onlyPillar = [](const Box &, std::vector<Box> &out) {
+    out.push_back({Vec3(5.5f, 1, 4), Vec3(6.5f, 4, 5)});
+  };
   for (int i = 0; i < 60; i++) {
     body.velocity = Vec3(4, 0, 0);
-    moveBody(body, world, {pillar}, 1.0f / 60);
+    moveBody(body, onlyPillar, 1.0f / 60);
   }
-  check("vật cản không phải khối cũng chặn được", std::abs(body.position.x - 5.2f) < 0.01f);
+  check("game không có khối vẫn va chạm được", std::abs(body.position.x - 5.2f) < 0.01f);
 
   // đi lung tung trong mê cung khối ngẫu nhiên: không lúc nào được lấn vào khối
   uint32_t seed = 12345;
@@ -542,21 +562,21 @@ static void testBody() {
     return (seed >> 16 & 32767) / 32767.0f;
   };
   for (int i = 0; i < 260; i++)
-    world.setBlock(int(random() * 12), 1 + int(random() * 7), int(random() * 12), BlockType::STONE);
-  world.setBlock(4, 1, 4, BlockType::AIR), world.setBlock(4, 2, 4, BlockType::AIR);
+    world.setBlock(int(random() * 12), 1 + int(random() * 7), int(random() * 12), STONE);
+  world.setBlock(4, 1, 4, AIR), world.setBlock(4, 2, 4, AIR);
   body = Body();
   body.position = Vec3(4.5f, 1.01f, 4.5f);
   bool clean = true;
   for (int i = 0; i < 20000 && clean; i++) {
     if (i % 25 == 0)
       body.velocity = Vec3(random() * 24 - 12, random() * 24 - 12, random() * 24 - 12);
-    moveBody(body, world, {}, 1.0f / 60);
+    moveBody(body, blocks, 1.0f / 60);
     const Box box = body.box();
     for (int x = int(box.min.x); x <= int(box.max.x); x++)
       for (int y = int(box.min.y); y <= int(box.max.y); y++)
         for (int z = int(box.min.z); z <= int(box.max.z); z++)
           clean = clean && (box.min.x < 0 || box.min.y < 0 || box.min.z < 0 ||
-                            world.getDataBlock(x, y, z) == BlockType::AIR);
+                            world.getBlock(x, y, z) == AIR);
     if (box.min.x < 0 || box.min.z < 0 || box.max.x > 12 || box.max.z > 12 || box.min.y < 0)
       body.position = Vec3(4.5f, 1.01f, 4.5f);
   }

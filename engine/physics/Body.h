@@ -1,22 +1,12 @@
 /**
  * @file Body.h
- * @brief Vật chuyển động trong thế giới khối: rơi, va chạm, trượt dọc tường
+ * @brief Vật chuyển động: rơi, va chạm, trượt dọc tường
  */
 #ifndef BODY_H
 #define BODY_H
-#include "engine/math/Math.h"
-#include "engine/voxel/World.h"
+#include "engine/physics/Box.h"
+#include <functional>
 #include <vector>
-
-// hộp thẳng theo các trục
-struct Box {
-  Vec3 min, max;
-
-  bool overlaps(const Box &o) const {
-    return min.x < o.max.x && max.x > o.min.x && min.y < o.max.y && max.y > o.min.y &&
-           min.z < o.max.z && max.z > o.min.z;
-  }
-};
 
 struct Body {
   Vec3 position; // điểm giữa hai bàn chân
@@ -31,8 +21,11 @@ struct Body {
   }
 };
 
+// Hàm thêm vào out mọi vật cản chạm tới vùng area. Game tự quyết vật cản là gì:
+// đồ vật trong phòng, khối, sàn nhà...
+using ObstacleFinder = std::function<void(const Box &area, std::vector<Box> &out)>;
+
 // Đi tiếp seconds giây theo vận tốc hiện tại, gặp vật cản thì dừng ở trục đó và trượt
-// theo các trục còn lại. Nhanh mấy cũng không lọt qua khối.
-// obstacles: vật cản không phải khối, ví dụ cột, bàn ghế.
-void moveBody(Body &body, const World &world, const std::vector<Box> &obstacles, float seconds);
+// theo các trục còn lại. Nhanh mấy cũng không lọt qua vật cản.
+void moveBody(Body &body, const ObstacleFinder &findObstacles, float seconds);
 #endif

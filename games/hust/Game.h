@@ -6,6 +6,7 @@
 #define GAME_H
 #include "games/hust/Player.h"
 #include "games/hust/GameRender.h"
+#include "modules/voxel/World.h"
 #include <deque>
 
 class Game {
@@ -18,7 +19,6 @@ private:
   std::deque<Model> models;
   std::deque<PointLight> torches;
   std::vector<Box> obstacles; // cột trụ, thứ duy nhất phải tránh mà không phải khối
-  std::shared_ptr<const std::vector<Texture>> blockImages;
   float hour;     // giờ trong game, từ 0 tới 24
   float time = 0; // giây, dùng cho lửa bập bùng
 
@@ -56,10 +56,6 @@ public:
   Camera &getCam() { return cam; }
 
   void setCam(const Camera &cam) { this->cam = cam; }
-
-  World &getWorld() { return world; }
-
-  void setWorld(const World &world) { this->world = world; }
 
   Player &getPlayer() { return player; }
 

@@ -18,7 +18,7 @@ endif ()
 # Mọi #include đều viết từ thư mục gốc: "engine/...", "games/..."
 include_directories(${CMAKE_SOURCE_DIR})
 
-# ---------------- engine: dùng chung, không được gọi tới games ----------------
+# ---------------- engine: dùng chung, không được gọi tới modules hay games ----------------
 add_library(engine STATIC
         engine/math/Math.cpp
         engine/physics/Body.cpp
@@ -43,10 +43,15 @@ add_library(engine STATIC
         engine/scene/Mesh.cpp
         engine/scene/Model.cpp
         engine/scene/Scene.cpp
-        engine/voxel/BlockTextures.cpp
-        engine/voxel/World.cpp
-        engine/voxel/WorldMesh.cpp
 )
+
+# ---------------- modules: phần phụ, chỉ một số thể loại game cần ----------------
+# thế giới ghép từ khối vuông
+add_library(voxel STATIC
+        modules/voxel/World.cpp
+        modules/voxel/WorldMesh.cpp
+)
+target_link_libraries(voxel PUBLIC engine)
 
 # ---------------- games: mỗi game một thư mục, một file chạy ----------------
 # add_game(tên file.cpp...): biên dịch games/<tên> và chép assets ra cạnh file chạy
@@ -61,11 +66,13 @@ endfunction()
 
 add_game(hust
         games/hust/main.cpp
+        games/hust/Blocks.cpp
         games/hust/Game.cpp
         games/hust/GameRender.cpp
         games/hust/Player.cpp
 )
+target_link_libraries(hust PRIVATE voxel)
 
 # ---------------- bài thử cho engine: build.cmd test ----------------
 add_executable(engine_tests tests/engine_tests.cpp)
-target_link_libraries(engine_tests PRIVATE engine)
+target_link_libraries(engine_tests PRIVATE engine voxel)

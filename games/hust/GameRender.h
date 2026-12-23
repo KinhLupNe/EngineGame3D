@@ -6,7 +6,6 @@
 #define GAMERENDER_H
 
 #include "engine/render/Render.h"
-#include "engine/voxel/World.h"
 #include <vector>
 
 class GameRender {

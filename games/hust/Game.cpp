@@ -1,10 +1,10 @@
 #include "games/hust/Game.h"
 #include "engine/platform/AssetPath.h"
 #include "engine/render/DayCycle.h"
-#include "engine/voxel/BlockTextures.h"
-#include "engine/voxel/Raycast.h"
-#include "engine/voxel/WorldMesh.h"
+#include "games/hust/Blocks.h"
 #include "games/hust/Cube.h"
+#include "modules/voxel/Raycast.h"
+#include "modules/voxel/WorldMesh.h"
 // khung hình 16:9, điểm ảnh vuông
 #define WIDTH 320
 #define HEIGHT 180
@@ -35,11 +35,10 @@ void Game::init() {
   player.init(&cam, Vec3(8.5f, 1, 19.5f));
 
   // khổi tạo world , load vào game render
-  world = World(17, 12, 21);
-  // world.init();
+  // muốn thay ảnh khối thì bỏ file vào assets/textures, xem tên trong Blocks.h
+  const auto blocks = makeBlocks(assetPath("textures"));
+  world = World(17, 12, 21, blocks);
   world.loadWorldFromFile(assetPath("worldMap.txt"));
-  // muốn thay ảnh khối thì bỏ file vào assets/textures, xem tên trong BlockTextures.h
-  blockImages = makeBlockTextures(assetPath("textures"));
 
   // sinh model từ mesh của world
   models.emplace_back(Vec3(0, 0, 0));
@@ -54,7 +53,7 @@ void Game::init() {
 
   // hai cột trụ đội quả cầu ở hai góc trước
   auto pillarMesh = std::make_shared<Mesh>(Mesh::createCylinder(0.5f, 2.0f));
-  pillarMesh->textures = blockImages; // ảnh số 0 là đá
+  pillarMesh->textures = blocks->textures; // ảnh số 0 là đá
   pillarMesh->repeatTexture(3, 2);
   auto ballMesh = std::make_shared<Mesh>(Mesh::createSphere(0.9f));
   for (float x : {1.5f, 15.5f}) {
@@ -76,13 +75,14 @@ void Game::init() {
 }
 
 void Game::rebuildWorld() {
-  models[0].mesh = std::make_shared<Mesh>(buildWorldMesh(world, blockImages));
+  models[0].mesh = std::make_shared<Mesh>(buildWorldMesh(world));
 }
 
 void Game::updateAim(const Input &input) {
   Render &renderer = gameRender.getRenderer();
-  const auto hit = castRay(world, cam.pos, cam.getForward(), 6,
-                           [](BlockType type) { return type != BlockType::AIR; });
+  const auto hit = castRay(cam.pos, cam.getForward(), 6, [&](int x, int y, int z) {
+    return world.getBlock(x, y, z) != AIR;
+  });
   if (!hit) {
     renderer.setLines({});
     return;
@@ -94,14 +94,14 @@ void Game::updateAim(const Input &input) {
   renderer.setLines(boxLines(block, block + Vec3(1, 1, 1), {255, 255, 255}));
 
   if (input.wasPressed(Key::MouseLeft)) {
-    world.setBlock(hit->x, hit->y, hit->z, BlockType::AIR);
+    world.setBlock(hit->x, hit->y, hit->z, AIR);
     rebuildWorld();
   } else if (input.wasPressed(Key::MouseRight)) {
     const int x = hit->x + hit->nx, y = hit->y + hit->ny, z = hit->z + hit->nz;
     const Vec3 place = corner(x, y, z);
     if (Box{place, place + Vec3(1, 1, 1)}.overlaps(player.getBody().box()))
       return; // không xây gạch vào người mình
-    world.setBlock(x, y, z, BlockType::BRICK);
+    world.setBlock(x, y, z, BRICK);
     rebuildWorld();
   }
 }
@@ -118,7 +118,12 @@ void Game::addTorch(const Vec3 &ground, std::shared_ptr<Mesh> stick,
 }
 
 void Game::updateLogic(const Input &input) {
-  player.update(input, world, obstacles);
+  player.update(input, [&](const Box &area, std::vector<Box> &out) {
+    world.collectBoxes(area, out);
+    for (const Box &box : obstacles)
+      if (box.overlaps(area))
+        out.push_back(box);
+  });
   updateAim(input);
 
   // một ngày trong game dài hai phút, giữ T cho trôi nhanh

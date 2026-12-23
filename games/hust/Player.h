@@ -20,7 +20,7 @@ public:
   void init(Camera *cam, const Vec3 &spawn);
 
   // chạy một bước logic
-  void update(const Input &input, const World &world, const std::vector<Box> &obstacles);
+  void update(const Input &input, const ObstacleFinder &findObstacles);
 
   const Body &getBody() const { return body; }
 };

@@ -91,15 +91,16 @@ https://github.com/user-attachments/assets/3aa335b5-0aa1-4bc7-b1d4-7adcd95303ec
 ## Cấu trúc thư mục
 
 ```
-engine/       Phần dùng chung cho mọi game, không gọi tới games/
+engine/       Phần dùng chung cho mọi thể loại game, không gọi tới modules/ hay games/
   math/       Toán vector và ma trận
-  render/     Pipeline, cắt xén, tô tam giác, ánh sáng, khung hình
+  render/     Pipeline, cắt xén, tô tam giác, ánh sáng, texture, trời, khung hình
   scene/      Camera, mesh, model, cảnh
-  voxel/      Thế giới khối
-  physics/    Va chạm, rơi, trượt dọc tường
-  platform/   Cửa sổ, terminal, phím và chuột, nhịp thời gian, tìm file assets
+  physics/    Va chạm hộp, rơi, trượt dọc vật cản
+  platform/   Cửa sổ, terminal, phím và chuột, nhịp thời gian, đọc ảnh, tìm file assets
+modules/      Phần phụ, game nào cần thì bật trong CMakeLists.txt
+  voxel/      Thế giới ghép từ khối vuông, bắn tia; loại khối do game tự khai báo
 games/        Mỗi game một thư mục, có assets riêng
-  hust/       Chữ HUST bằng khối và khối lập phương bay quanh
+  hust/       Chữ HUST bằng khối, đi lại, đập và đặt khối
 tests/        Bài thử cho engine, chạy bằng build.cmd test
 ```
 

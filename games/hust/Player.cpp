@@ -19,7 +19,7 @@ void Player::init(Camera *cam, const Vec3 &spawn) {
   cam->pos = spawn + Vec3(0, EYE_HEIGHT, 0);
 }
 
-void Player::update(const Input &input, const World &world, const std::vector<Box> &obstacles) {
+void Player::update(const Input &input, const ObstacleFinder &findObstacles) {
   // 1 nếu giữ phím dương, -1 nếu giữ phím âm, 0 nếu không giữ hoặc giữ cả hai
   const auto axis = [&](Key positive, Key negative) {
     return static_cast<float>(input.isDown(positive) - input.isDown(negative));
@@ -53,7 +53,7 @@ void Player::update(const Input &input, const World &world, const std::vector<Bo
     velocity.y -= GRAVITY * STEP;
   }
 
-  moveBody(body, world, obstacles, STEP);
+  moveBody(body, findObstacles, STEP);
   if (body.position.y < -25) {
     body.position = spawn;
     body.velocity = Vec3();

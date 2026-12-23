@@ -4,7 +4,7 @@
  */
 #ifndef RAYCAST_H
 #define RAYCAST_H
-#include "engine/voxel/World.h"
+#include "modules/voxel/World.h"
 #include <cmath>
 #include <limits>
 #include <optional>
@@ -16,10 +16,10 @@ struct RayHit {
 };
 
 // Đi từng ô một theo tia (Amanatides & Woo), nên không sót ô nào mà cũng không dò thừa.
-// direction phải dài 1. stops(BlockType) cho biết khối nào chặn được tia.
+// direction phải dài 1. stops(x, y, z) cho biết ô nào chặn được tia.
 template <typename Stops>
-std::optional<RayHit> castRay(const World &world, const Vec3 &origin, const Vec3 &direction,
-                              float maxDistance, Stops stops) {
+std::optional<RayHit> castRay(const Vec3 &origin, const Vec3 &direction, float maxDistance,
+                              Stops stops) {
   const float from[3] = {origin.x, origin.y, origin.z};
   const float along[3] = {direction.x, direction.y, direction.z};
   int cell[3], step[3];
@@ -35,7 +35,7 @@ std::optional<RayHit> castRay(const World &world, const Vec3 &origin, const Vec3
   int normal[3] = {0, 0, 0};
   float distance = 0;
   while (distance <= maxDistance) {
-    if (stops(world.getDataBlock(cell[0], cell[1], cell[2])))
+    if (stops(cell[0], cell[1], cell[2]))
       return RayHit{cell[0], cell[1], cell[2], normal[0], normal[1], normal[2], distance};
     // bước qua vách gần nhất
     const int axis = next[0] < next[1] ? (next[0] < next[2] ? 0 : 2) : (next[1] < next[2] ? 1 : 2);
@@ -52,6 +52,7 @@ std::optional<RayHit> castRay(const World &world, const Vec3 &origin, const Vec3
 inline bool isBlocked(const World &world, const Vec3 &from, const Vec3 &to) {
   const Vec3 path = to - from;
   const float length = std::sqrt(Vec3::multi(path, path));
-  return length > 0 && castRay(world, from, path * (1 / length), length, isOpaque).has_value();
+  const auto stops = [&](int x, int y, int z) { return world.isOpaque(x, y, z); };
+  return length > 0 && castRay(from, path * (1 / length), length, stops).has_value();
 }
 #endif

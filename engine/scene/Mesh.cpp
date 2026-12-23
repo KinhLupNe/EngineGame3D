@@ -28,6 +28,16 @@ Mesh Mesh::createCube(float const &w, float const &h, float const &l) {
   return m;
 }
 
+Mesh Mesh::createQuad(float width, float height) {
+  Mesh m;
+  const float w = width / 2, h = height / 2;
+  for (const Vec3 &p : {Vec3(-w, -h, 0), Vec3(w, -h, 0), Vec3(w, h, 0), Vec3(-w, h, 0)})
+    m.vertices.emplace_back(p, Vec3(0, 0, 1));
+  m.indices = {0, 1, 2, 0, 2, 3};
+  m.cornerUVs = {{0, 0}, {1, 0}, {1, 1}, {0, 0}, {1, 1}, {0, 1}};
+  return m;
+}
+
 static const float PI = 3.14159265f;
 
 Mesh Mesh::createSphere(float radius, int segments) {
