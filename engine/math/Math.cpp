@@ -1,10 +1,10 @@
 #include "engine/math/Math.h"
 #include <cmath>
 using namespace std;
-Vec3::Vec3() {};
+Vec3::Vec3() : x(0), y(0), z(0) {}
 Vec3::~Vec3() {};
 
-Vec4::Vec4() {};
+Vec4::Vec4() : x(0), y(0), z(0), w(0) {}
 Vec4::~Vec4() {};
 
 Vec2::Vec2(float x, float y) {

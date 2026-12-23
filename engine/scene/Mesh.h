@@ -2,6 +2,7 @@
 #define MESH_H
 #include "engine/render/Color.h"
 #include "engine/scene/Vertex.h"
+#include <array>
 #include <unordered_map>
 #include <vector>
 
@@ -11,6 +12,8 @@ public:
   std::vector<uint32_t> indices;
   // màu từng tam giác, bỏ trống thì cả vật dùng Model::color
   std::vector<Color> triangleColors;
+  // độ thoáng ở từng góc tam giác, khớp thứ tự với indices, bỏ trống thì coi như thoáng hết
+  std::vector<float> cornerOcclusion;
 
   static Mesh createTriangle(Vec3 a, Vec3 b, Vec3 c);
 
@@ -38,8 +41,10 @@ public:
     }
   }
 
-  // Thêm một quad với 4 đỉnh không lặp
-  void addQuad(const Vec3 &pos, const Vec3 &normal, const Color &color) {
+  // Thêm một quad với 4 đỉnh không lặp.
+  // open: độ thoáng ở 4 góc, theo thứ tự pos, pos + du, pos + du + dv, pos + dv
+  void addQuad(const Vec3 &pos, const Vec3 &normal, const Color &color,
+               const std::array<float, 4> &open = {1, 1, 1, 1}) {
     triangleColors.insert(triangleColors.end(), 2, color);
     Vec3 du, dv;
     // Xác định hai cạnh vuông góc
@@ -55,27 +60,20 @@ public:
     }
 
     // Lấy index (tự động thêm mới nếu cần) từ 4 đỉnh của quad
-    uint32_t i0 = getVertexIndex(pos);
-    uint32_t i1 = getVertexIndex(pos + du);
-    uint32_t i2 = getVertexIndex(pos + du + dv);
-    uint32_t i3 = getVertexIndex(pos + dv);
+    const uint32_t corner[4] = {getVertexIndex(pos), getVertexIndex(pos + du),
+                                getVertexIndex(pos + du + dv), getVertexIndex(pos + dv)};
 
-    // Tạo hai tam giác
-    // Tính hướng mặt sinh ra bởi du × dv
-    Vec3 faceDir = du * dv;
-    // Nếu faceDir cùng hướng với normal thì dùng winding (i0,i1,i2), ngược lại đảo ngược
-    if (Vec3::multi(faceDir, normal) > 0.0f) {
-      // Tam giác (p0,p1,p2) và (p0,p2,p3)
-      indices.insert(indices.end(), {
-                       i0, i1, i2,
-                       i0, i2, i3
-                     });
-    } else {
-      // Đảo winding: (p0,p2,p1) và (p0,p3,p2)
-      indices.insert(indices.end(), {
-                       i0, i2, i1,
-                       i0, i3, i2
-                     });
+    // Chia đôi theo đường chéo nối hai góc thoáng hơn, để vệt tối tròn đều ở mọi góc
+    const int first = open[0] + open[2] >= open[1] + open[3] ? 0 : 1;
+    int order[6] = {first, first + 1, first + 2, first, first + 2, (first + 3) % 4};
+    // du x dv ngược hướng normal thì đảo chiều, để mặt trước quay ra ngoài
+    if (Vec3::multi(du * dv, normal) < 0.0f) {
+      std::swap(order[1], order[2]);
+      std::swap(order[4], order[5]);
+    }
+    for (int i : order) {
+      indices.push_back(corner[i]);
+      cornerOcclusion.push_back(open[i]);
     }
   }
 };

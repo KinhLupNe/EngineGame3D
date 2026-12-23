@@ -2,87 +2,170 @@
 #include "engine/math/Math.h"
 #include "engine/render/Rasterization.h"
 #include <algorithm>
+#include <cmath>
 
-/**
- * @brief ánh sáng của cả tam giác
- * @detail mặt phẳng và đèn chiếu từ một hướng cố định nên mọi điểm sáng như nhau,
- * chỉ cần tính một lần
- */
-Pixel Render::shadeTriangle(const Vec3 &a, const Vec3 &b, const Vec3 &c,
-                            const Mat4 &normalMatrix, const Color &color) {
-  // đèn nằm trong thế giới nên pháp tuyến cũng phải xoay theo vật
-  const Vec3 local = (b - a) * (c - b);
-  const Vec4 world = normalMatrix * Vec4(local.x, local.y, local.z, 0.0f);
-  const Vec3 normal = Vec3(world.x, world.y, world.z).normalize();
-  shader.getFragmentPayLoad() =
-      FragmentPayLoad(normal, 0, a, Vec3(1.0f, 1.0f, 1.0f));
-  const Vec3 light = shader.shade();
-  const auto mix = [](uint8_t channel, float amount) {
-    return static_cast<uint8_t>(channel * amount + 0.5f);
-  };
-  // giữ tối thiểu 1 vì 0 nghĩa là điểm nền
-  const float level = (light.x + light.y + light.z) / 3.0f * 255.0f;
-  return Pixel({mix(color.r, light.x), mix(color.g, light.y), mix(color.b, light.z)},
-               static_cast<uint8_t>((std::max)(1.0f, level)));
+static const uint32_t NO_FACE = 0xFFFFFFFF;
+
+void Render::drawFrame() {
+  if (shadow)
+    drawShadows();
+  drawSurfaces();
+  light();
 }
 
-/**
- * @brief vẽ tam giác đã cắt xong (có thể thành đa giác tới 9 đỉnh)
- */
-void Render::drawPolygon(const ClipPolygon &polygon, const Mat4 &viewport,
-                         const Pixel &pixel) {
-  ScreenPoint points[ClipPolygon::MAX_VERTICES];
-  for (int i = 0; i < polygon.count; i++)
-    points[i] = Pipeline::toScreen(viewport, polygon.vertices[i]);
+// Lượt 1: vẽ từ phía mặt trời để biết chỗ nào bị che nắng
+void Render::drawShadows() {
+  const Camera &camera = *scene.get_camera();
+  const Vec3 center = camera.pos + camera.getForward() * (shadow->getRadius() * 0.7f);
+  shadow->begin(shader.getDistantLight().getDir().normalize(), center);
 
-  for (int i = 1; i + 1 < polygon.count; i++) {
-    rasterizeTriangle(points[0], points[i], points[i + 1],
-                      frameBuffer.getWidth(), frameBuffer.getHeight(),
-                      [&](int x, int y, float z) { frameBuffer.plot(x, y, z, pixel); });
+  for (const Model *model : scene.get_models()) {
+    if (!model->mesh)
+      continue;
+    const Mat4 world = model->getWorldMatrix();
+    shadowPoints.clear();
+    for (const Vertex &vertex : model->mesh->vertices) {
+      const Vec3 &p = vertex.positon;
+      const Vec4 moved = world * Vec4(p.x, p.y, p.z, 1);
+      shadowPoints.push_back(shadow->project(Vec3(moved.x, moved.y, moved.z)));
+    }
+    const auto &indices = model->mesh->indices;
+    for (size_t k = 0; k + 2 < indices.size(); k += 3)
+      shadow->addTriangle(shadowPoints[indices[k]], shadowPoints[indices[k + 1]],
+                          shadowPoints[indices[k + 2]]);
   }
 }
 
-void Render::drawFrame() {
-  frameBuffer.clear(background);
+// Lượt 2: tìm xem mỗi điểm ảnh nhìn thấy mặt nào
+void Render::drawSurfaces() {
+  std::fill(surfaces.begin(), surfaces.end(), Surface{100.0f, NO_FACE, 1.0f});
+  faces.clear();
   // Những thứ không đổi trong cả khung hình: tính một lần ở đây
   const Mat4 viewProjection = scene.get_camera()->getProjectionMatrix() *
                               scene.get_camera()->getViewMatrix();
   // lùi nửa điểm để tọa độ nguyên rơi vào đúng tâm điểm ảnh
   const Mat4 viewport = Mat4::viewport(-0.5f, -0.5f, frameBuffer.getWidth(),
                                        frameBuffer.getHeight(), 0, 1);
+  for (const Model *model : scene.get_models())
+    if (model->mesh) // model chưa có lưới thì không có gì để vẽ
+      drawModel(*model, viewProjection, viewport);
+}
 
-  for (Model *model : scene.get_models()) {
-    if (!model->mesh)
-      continue; // model chưa có lưới thì không có gì để vẽ
-    // vertex shader: mỗi đỉnh một lần, các tam giác dùng chung
-    const Mat4 mvp = viewProjection * model->getWorldMatrix();
-    const Mat4 normalMatrix = model->getNormalMatrix();
-    const auto &vertices = model->mesh->vertices;
-    clipPositions.clear(); // giữ lại vùng nhớ của khung trước
-    for (const auto &vertex : vertices)
-      clipPositions.push_back(Pipeline::vertexShader(vertex.positon, mvp));
+void Render::drawModel(const Model &model, const Mat4 &viewProjection, const Mat4 &viewport) {
+  // vertex shader: mỗi đỉnh một lần, các tam giác dùng chung
+  const Mat4 mvp = viewProjection * model.getWorldMatrix();
+  const Mat4 normalMatrix = model.getNormalMatrix();
+  const Mesh &mesh = *model.mesh;
+  clipPositions.clear();
+  for (const Vertex &vertex : mesh.vertices)
+    clipPositions.push_back(Pipeline::vertexShader(vertex.positon, mvp));
 
-    const auto &indices = model->mesh->indices;
-    const auto &colors = model->mesh->triangleColors;
-    for (size_t k = 0; k + 2 < indices.size(); k += 3) {
-      const uint32_t i0 = indices[k], i1 = indices[k + 1], i2 = indices[k + 2];
-      ClipPolygon polygon;
-      polygon.vertices[0] = clipPositions[i0];
-      polygon.vertices[1] = clipPositions[i1];
-      polygon.vertices[2] = clipPositions[i2];
-      polygon.count = 3;
+  const int width = frameBuffer.getWidth(), height = frameBuffer.getHeight();
+  for (size_t k = 0; k + 2 < mesh.indices.size(); k += 3) {
+    const uint32_t i0 = mesh.indices[k], i1 = mesh.indices[k + 1], i2 = mesh.indices[k + 2];
+    if (!Pipeline::backFaceCull(clipPositions[i0], clipPositions[i1], clipPositions[i2]))
+      continue;
+    ClipPolygon polygon(clipPositions[i0], clipPositions[i1], clipPositions[i2]);
+    if (!Pipeline::primitiveClipping(polygon))
+      continue;
 
-      if (!Pipeline::backFaceCull(polygon.vertices[0], polygon.vertices[1],
-                                  polygon.vertices[2]))
+    // Mặt phẳng và mặt trời ở xa vô tận nên cả tam giác nhận nắng như nhau.
+    // Đèn nằm trong thế giới nên pháp tuyến cũng phải xoay theo vật.
+    const Vec3 &a = mesh.vertices[i0].positon, &b = mesh.vertices[i1].positon,
+               &c = mesh.vertices[i2].positon;
+    const Vec3 local = (b - a) * (c - b);
+    const Vec4 world = normalMatrix * Vec4(local.x, local.y, local.z, 0.0f);
+    const Vec3 normal = Vec3(world.x, world.y, world.z).normalize();
+    const size_t triangle = k / 3;
+    const uint32_t face = static_cast<uint32_t>(faces.size());
+    faces.push_back({normal, shader.direct(normal),
+                     triangle < mesh.triangleColors.size() ? mesh.triangleColors[triangle]
+                                                           : model.color});
+
+    float open0 = 1, open1 = 1, open2 = 1;
+    if (!mesh.cornerOcclusion.empty()) {
+      open0 = mesh.cornerOcclusion[k];
+      open1 = mesh.cornerOcclusion[k + 1];
+      open2 = mesh.cornerOcclusion[k + 2];
+    }
+    const bool sameOcclusion = open0 == open1 && open1 == open2;
+
+    ScreenPoint points[ClipPolygon::MAX_VERTICES];
+    for (int i = 0; i < polygon.count; i++)
+      points[i] = Pipeline::toScreen(viewport, polygon.vertices[i].position);
+
+    for (int i = 1; i + 1 < polygon.count; i++) {
+      // Trên màn hình chỉ có 1/w và (giá trị/w) là thay đổi đều, nên nội suy hai thứ đó
+      // rồi chia lại, không thì mặt nghiêng sẽ bị méo.
+      const ClipVertex &p = polygon.vertices[0], &q = polygon.vertices[i],
+                       &r = polygon.vertices[i + 1];
+      const auto openAt = [&](const ClipVertex &v) {
+        return (open0 + v.b * (open1 - open0) + v.c * (open2 - open0)) / v.position.w;
+      };
+      const float invP = 1 / p.position.w, invQ = 1 / q.position.w, invR = 1 / r.position.w;
+      const float openP = openAt(p), openQ = openAt(q), openR = openAt(r);
+
+      rasterizeTriangle(points[0], points[i], points[i + 1], width, height,
+                        [&](int x, int y, float z, float wq, float wr) {
+                          Surface &surface = surfaces[static_cast<size_t>(y) * width + x];
+                          if (z >= surface.depth)
+                            return;
+                          surface.depth = z;
+                          surface.face = face;
+                          surface.occlusion =
+                              sameOcclusion
+                                  ? open0
+                                  : (openP + wq * (openQ - openP) + wr * (openR - openP)) /
+                                        (invP + wq * (invQ - invP) + wr * (invR - invP));
+                        });
+    }
+  }
+}
+
+// Lượt 3: tính màu cuối cùng cho từng điểm ảnh
+void Render::light() {
+  const Camera &camera = *scene.get_camera();
+  const Vec3 forward = camera.getForward();
+  const Vec3 right = (forward * Vec3(0, 1, 0)).normalize();
+  const Vec3 up = right * forward;
+  const float halfHeight = std::tan(camera.fovY * 0.5f);
+  const float halfWidth = halfHeight * camera.aspect;
+  const float zNear = camera.zNear, zFar = camera.zFar;
+
+  const Vec3 ambient = shader.ambient();
+  const int width = frameBuffer.getWidth(), height = frameBuffer.getHeight();
+  for (int y = 0; y < height; y++) {
+    const Vec3 rowDirection = forward + up * (((y + 0.5f) * 2 / height - 1) * halfHeight);
+    for (int x = 0; x < width; x++) {
+      const Surface &surface = surfaces[static_cast<size_t>(y) * width + x];
+      if (surface.face == NO_FACE) {
+        frameBuffer.set(x, y, Pixel(background, 0));
         continue;
-      if (!Pipeline::primitiveClipping(polygon))
-        continue;
-      const size_t triangle = k / 3;
-      const Color &color =
-          triangle < colors.size() ? colors[triangle] : model->color;
-      drawPolygon(polygon, viewport,
-                  shadeTriangle(vertices[i0].positon, vertices[i1].positon,
-                                vertices[i2].positon, normalMatrix, color));
+      }
+      const Face &face = faces[surface.face];
+
+      float sun = 1;
+      if (shadow && (face.direct.x > 0 || face.direct.y > 0 || face.direct.z > 0)) {
+        // đi ngược từ độ sâu ra vị trí thật trong thế giới
+        const float distance =
+            2 * zFar * zNear / (zFar + zNear - (surface.depth * 2 - 1) * (zFar - zNear));
+        const Vec3 direction = rowDirection + right * (((x + 0.5f) * 2 / width - 1) * halfWidth);
+        sun = shadow->lightAt(camera.pos + direction * distance, face.normal);
+      }
+
+      const auto total = [&](float direct, float ambient) {
+        return (std::min)(1.0f, (direct * sun + ambient) * surface.occlusion);
+      };
+      const float r = total(face.direct.x, ambient.x);
+      const float g = total(face.direct.y, ambient.y);
+      const float b = total(face.direct.z, ambient.z);
+      const auto mix = [](uint8_t channel, float amount) {
+        return static_cast<uint8_t>(channel * amount + 0.5f);
+      };
+      // giữ tối thiểu 1 vì 0 nghĩa là điểm nền
+      const float level = (std::max)(1.0f, (r + g + b) / 3.0f * 255.0f);
+      frameBuffer.set(x, y, Pixel({mix(face.color.r, r), mix(face.color.g, g),
+                                   mix(face.color.b, b)}, static_cast<uint8_t>(level)));
     }
   }
 }

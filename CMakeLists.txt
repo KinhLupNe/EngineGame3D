@@ -22,6 +22,7 @@ include_directories(${CMAKE_SOURCE_DIR})
 add_library(engine STATIC
         engine/math/Math.cpp
         engine/platform/AssetPath.cpp
+        engine/platform/CursorCover.cpp
         engine/platform/MouseCapture.cpp
         engine/platform/TerminalDisplay.cpp
         engine/platform/WindowDisplay.cpp
@@ -32,6 +33,7 @@ add_library(engine STATIC
         engine/render/FrameBuffer.cpp
         engine/render/Pipeline.cpp
         engine/render/Render.cpp
+        engine/render/ShadowMap.cpp
         engine/scene/Camera.cpp
         engine/scene/Mesh.cpp
         engine/scene/Model.cpp

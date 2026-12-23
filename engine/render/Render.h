@@ -1,38 +1,69 @@
 /**
  * @file Render.h
  * @brief Vẽ cả cảnh vào FrameBuffer. Hiện lên đâu là việc của Display.
+ * @detail Ba lượt: bóng đổ (nhìn từ mặt trời) -> bề mặt (điểm nào thấy mặt nào) ->
+ * chiếu sáng. Chiếu sáng để sau cùng nên không tốn công cho chỗ bị che.
  */
 #ifndef RENDER_H
 #define RENDER_H
 #include "engine/render/FragmentShader.h"
 #include "engine/render/FrameBuffer.h"
 #include "engine/render/Pipeline.h"
+#include "engine/render/ShadowMap.h"
 #include "engine/scene/Scene.h"
+#include <optional>
 #include <vector>
 
 class Render {
 private:
+  // một tam giác nhìn thấy được trong khung này
+  struct Face {
+    Vec3 normal;
+    Vec3 direct; // nắng rơi lên mặt, chưa tính bóng đổ
+    Color color;
+  };
+
+  // thứ nằm gần camera nhất tại một điểm ảnh
+  struct Surface {
+    float depth;
+    uint32_t face;   // số thứ tự trong faces
+    float occlusion; // 1 là thoáng, càng nhỏ càng khuất
+  };
+
   Scene scene;
   FrameBuffer frameBuffer;
   FragmentShader shader;
+  std::optional<ShadowMap> shadow = ShadowMap(1024, 24.0f);
   Color background{0, 0, 0};
-  std::vector<Vec4> clipPositions; // dùng lại giữa các khung, khỏi xin bộ nhớ mới
 
-  // màu của cả tam giác sau khi chiếu sáng
-  Pixel shadeTriangle(const Vec3 &a, const Vec3 &b, const Vec3 &c,
-                      const Mat4 &normalMatrix, const Color &color);
+  // dùng lại giữa các khung, khỏi xin bộ nhớ mới
+  std::vector<Surface> surfaces;
+  std::vector<Face> faces;
+  std::vector<Vec4> clipPositions;
+  std::vector<ScreenPoint> shadowPoints;
 
-  // vẽ đa giác đã cắt theo frustum
-  void drawPolygon(const ClipPolygon &polygon, const Mat4 &viewport,
-                   const Pixel &pixel);
+  void drawShadows();
+
+  void drawSurfaces();
+
+  void drawModel(const Model &model, const Mat4 &viewProjection, const Mat4 &viewport);
+
+  void light();
 
 public:
   Render() = default;
 
-  Render(int width, int height) : frameBuffer(width, height) {}
+  Render(int width, int height)
+    : frameBuffer(width, height), surfaces(static_cast<size_t>(width) * height) {
+  }
 
   // vẽ cảnh hiện tại vào khung hình
   void drawFrame();
+
+  // size: độ mịn của bóng, radius: bóng có trong bán kính bao nhiêu quanh camera
+  void setShadows(int size, float radius) { shadow.emplace(size, radius); }
+
+  void disableShadows() { shadow.reset(); }
 
   // ---------setter, getter----------------
   Scene &getScene() { return scene; }

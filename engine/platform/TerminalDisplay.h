@@ -4,6 +4,7 @@
  */
 #ifndef TERMINAL_DISPLAY_H
 #define TERMINAL_DISPLAY_H
+#include "engine/platform/CursorCover.h"
 #include "engine/platform/Display.h"
 #include "engine/platform/MouseCapture.h"
 #include <string>
@@ -43,6 +44,7 @@ private:
   TerminalEncoder encoder;
   TerminalMode mode;
   MouseCapture mouse;
+  CursorCover cover; // giấu con trỏ trong lúc giữ chuột
   bool autoCapture = true; // chỉ tự giữ chuột một lần lúc mới vào game
   void *host = nullptr;    // cửa sổ đang chứa terminal
 

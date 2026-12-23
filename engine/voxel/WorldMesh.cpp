@@ -1,32 +1,54 @@
 #include "engine/voxel/WorldMesh.h"
 
 Mesh buildWorldMesh(const World &world) {
+  // góc có 0, 1, 2 hay 3 khối kề bên chắn thì tối dần
+  static const float OPENNESS[4] = {1.0f, 0.8f, 0.62f, 0.45f};
+
   Mesh mesh;
-  const auto isSolid = [&](int x, int y, int z) {
-    return world.getDataBlock(x, y, z) != BlockType::AIR;
+  struct Cell {
+    int x, y, z;
+    Cell operator+(const Cell &o) const { return {x + o.x, y + o.y, z + o.z}; }
+    Cell operator-() const { return {-x, -y, -z}; }
   };
+  const auto isSolid = [&](const Cell &c) {
+    return world.getDataBlock(c.x, c.y, c.z) != BlockType::AIR;
+  };
+
+  const auto addFace = [&](const Cell &cell, const Cell &normal, const Color &color) {
+    const Cell front = cell + normal;
+    if (isSolid(front))
+      return; // mặt bị khối bên cạnh che
+    // hai trục của mặt, phải khớp với du, dv trong Mesh::addQuad
+    const Cell du = normal.x ? Cell{0, 1, 0} : Cell{1, 0, 0};
+    const Cell dv = normal.z ? Cell{0, 1, 0} : Cell{0, 0, 1};
+    const auto openness = [&](const Cell &u, const Cell &v) {
+      const bool sideU = isSolid(front + u), sideV = isSolid(front + v);
+      // hai bên cùng chắn thì góc kín hẳn, khối ở chéo có hay không cũng vậy
+      return OPENNESS[sideU && sideV ? 3 : sideU + sideV + isSolid(front + u + v)];
+    };
+    // mặt hướng dương nằm ở phía xa của khối
+    const Cell corner = normal.x + normal.y + normal.z > 0 ? front : cell;
+    mesh.addQuad(Vec3(static_cast<float>(corner.x), static_cast<float>(corner.y),
+                      static_cast<float>(corner.z)),
+                 Vec3(static_cast<float>(normal.x), static_cast<float>(normal.y),
+                      static_cast<float>(normal.z)),
+                 color, {openness(-du, -dv), openness(du, -dv), openness(du, dv), openness(-du, dv)});
+  };
+
   for (int z = 0; z < world.getDepth(); ++z)
     for (int y = 0; y < world.getHeight(); ++y)
       for (int x = 0; x < world.getWidth(); ++x) {
-        if (!isSolid(x, y, z))
+        const Cell cell{x, y, z};
+        if (!isSolid(cell))
           continue;
         const BlockType type = world.getDataBlock(x, y, z);
         const Color side = blockColor(type, false);
-        const float fx = static_cast<float>(x);
-        const float fy = static_cast<float>(y);
-        const float fz = static_cast<float>(z);
-        if (!isSolid(x + 1, y, z))
-          mesh.addQuad({fx + 1, fy, fz}, {1, 0, 0}, side);
-        if (!isSolid(x - 1, y, z))
-          mesh.addQuad({fx, fy, fz}, {-1, 0, 0}, side);
-        if (!isSolid(x, y + 1, z))
-          mesh.addQuad({fx, fy + 1, fz}, {0, 1, 0}, blockColor(type, true));
-        if (!isSolid(x, y - 1, z))
-          mesh.addQuad({fx, fy, fz}, {0, -1, 0}, side);
-        if (!isSolid(x, y, z + 1))
-          mesh.addQuad({fx, fy, fz + 1}, {0, 0, 1}, side);
-        if (!isSolid(x, y, z - 1))
-          mesh.addQuad({fx, fy, fz}, {0, 0, -1}, side);
+        addFace(cell, {1, 0, 0}, side);
+        addFace(cell, {-1, 0, 0}, side);
+        addFace(cell, {0, 1, 0}, blockColor(type, true));
+        addFace(cell, {0, -1, 0}, side);
+        addFace(cell, {0, 0, 1}, side);
+        addFace(cell, {0, 0, -1}, side);
       }
   // bảng tra chỉ cần lúc dựng, giữ lại tốn bộ nhớ hơn cả chính cái lưới
   std::unordered_map<Vec3, uint32_t>().swap(mesh.vertexMap);

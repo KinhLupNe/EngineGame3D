@@ -248,6 +248,15 @@ void TerminalDisplay::poll(Input &input) {
     mouse.stop();
     input.releaseAll();
   }
+  if (mouse.isActive()) {
+    cover.show();
+    cover.poll(input);
+  } else if (cover.isShown()) {
+    cover.hide();
+    // ô che mất rồi thì không còn nhận được lúc nhả nút
+    input.setKey(Key::MouseLeft, false);
+    input.setKey(Key::MouseRight, false);
+  }
   mouse.poll(input);
 }
 

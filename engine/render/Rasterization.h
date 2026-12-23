@@ -11,7 +11,8 @@
 #include <cmath>
 #include <cstdint>
 
-// Gọi draw(x, y, z) cho từng điểm nằm trong tam giác và trong màn hình.
+// Gọi draw(x, y, z, wb, wc) cho từng điểm nằm trong tam giác và trong màn hình.
+// wb, wc là tỉ lệ của đỉnh b và c tại điểm đó, dùng để nội suy thứ khác ngoài z.
 //
 // Tọa độ được làm tròn về lưới 1/16 điểm ảnh rồi tính hoàn toàn bằng số nguyên.
 // Số nguyên không có sai số, nên điểm nằm đúng trên cạnh chung chia được rạch ròi:
@@ -59,24 +60,30 @@ void rasterizeTriangle(const ScreenPoint &a, const ScreenPoint &b,
   const int64_t bias1 = edgeBias(ax - cx, ay - cy);
   const int64_t bias2 = edgeBias(bx - ax, by - ay);
   const float inverseArea = 1.0f / static_cast<float>(area);
-  const float stepZ = (stepW0 * a.z + stepW1 * b.z + stepW2 * c.z) * inverseArea;
+  const float stepB = stepW1 * inverseArea;
+  const float stepC = stepW2 * inverseArea;
+  const float stepZ = stepB * (b.z - a.z) + stepC * (c.z - a.z);
 
   for (int y = yMin; y <= yMax; y++) {
     const int64_t px = xMin * SUB, py = y * SUB;
     int64_t w0 = (cx - bx) * (py - by) - (cy - by) * (px - bx);
     int64_t w1 = (ax - cx) * (py - cy) - (ay - cy) * (px - cx);
     int64_t w2 = (bx - ax) * (py - ay) - (by - ay) * (px - ax);
-    float z = (w0 * a.z + w1 * b.z + w2 * c.z) * inverseArea;
+    float wb = w1 * inverseArea;
+    float wc = w2 * inverseArea;
+    float z = a.z + wb * (b.z - a.z) + wc * (c.z - a.z);
     w0 -= bias0;
     w1 -= bias1;
     w2 -= bias2;
     for (int x = xMin; x <= xMax; x++) {
       if ((w0 | w1 | w2) >= 0) // cả ba đều không âm
-        draw(x, y, z);
+        draw(x, y, z, wb, wc);
       w0 += stepW0;
       w1 += stepW1;
       w2 += stepW2;
       z += stepZ;
+      wb += stepB;
+      wc += stepC;
     }
   }
 }

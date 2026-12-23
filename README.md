@@ -60,7 +60,10 @@ https://github.com/user-attachments/assets/3aa335b5-0aa1-4bc7-b1d4-7adcd95303ec
                                                                    │
                                                                    │
                                                                    ▼
-                                                         FrameBuffer (màu + độ sâu)
+                                                         Chiếu sáng (nắng, bóng đổ, góc khuất)
+                                                                   │
+                                                                   ▼
+                                                          FrameBuffer (màu)
                                                                    │
                                                       ┌────────────┴────────────┐
                                                       ▼                         ▼
@@ -76,7 +79,9 @@ https://github.com/user-attachments/assets/3aa335b5-0aa1-4bc7-b1d4-7adcd95303ec
 4. **Lắp ráp primitive** – chuyển bộ chỉ số thành các tam giác.
 5. **NDC → Viewport** – ánh xạ toạ độ lên khung hình.
 6. **Rasterization** – tô tam giác bằng số nguyên, các mặt khít nhau không hở.
-7. **Hiện hình** – cửa sổ và terminal cùng đọc một `FrameBuffer`.
+7. **Bóng đổ** – vẽ cảnh thêm một lần từ phía mặt trời để biết chỗ nào bị che nắng.
+8. **Chiếu sáng** – chỉ tính cho điểm ảnh nhìn thấy được: nắng, ánh sáng nền, bóng đổ, góc khuất giữa các khối.
+9. **Hiện hình** – cửa sổ và terminal cùng đọc một `FrameBuffer`.
 
 ## Cấu trúc thư mục
 

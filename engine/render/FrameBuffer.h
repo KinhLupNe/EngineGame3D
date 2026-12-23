@@ -30,7 +30,6 @@ class FrameBuffer {
 private:
   int width = 0;
   int height = 0;
-  std::vector<float> depths;
   std::vector<Pixel> pixels;
 
 public:
@@ -41,13 +40,8 @@ public:
   // xóa cả khung về màu nền
   void clear(const Color &background);
 
-  // tô một điểm nếu nó gần hơn điểm đang có, z từ 0 (gần) tới 1 (xa)
-  void plot(int x, int y, float z, const Pixel &pixel) {
-    const size_t i = static_cast<size_t>(y) * width + x;
-    if (z < depths[i]) {
-      depths[i] = z;
-      pixels[i] = pixel;
-    }
+  void set(int x, int y, const Pixel &pixel) {
+    pixels[static_cast<size_t>(y) * width + x] = pixel;
   }
 
   const Pixel &at(int x, int y) const {

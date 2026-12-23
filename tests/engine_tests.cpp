@@ -5,6 +5,7 @@
 #include "engine/render/Rasterization.h"
 #include "engine/render/Render.h"
 #include "engine/voxel/WorldMesh.h"
+#include <algorithm>
 #include <cstdio>
 #include <memory>
 
@@ -80,11 +81,69 @@ static void testLighting() {
 
   FragmentShader shader;
   shader.getDistantLight().setDir(Vec3(0, 0, 1));
-  shader.getFragmentPayLoad() = FragmentPayLoad(Vec3(0, 0, 1), 0, Vec3(), Vec3());
-  check("mặt đối diện đèn sáng tối đa", shader.shade() == Vec3(1, 1, 1));
-  shader.getFragmentPayLoad().normal = Vec3(0, 0, -1);
-  shader.setAmbientLight(AmbientLight(1, Vec3(1, 1, 1), Vec3(0.5f, 0.5f, 0.5f)));
-  check("mặt khuất vẫn đủ ánh sáng nền", shader.shade() == Vec3(0.5f, 0.5f, 0.5f));
+  check("mặt đối diện đèn sáng tối đa, quay lưng thì không có nắng",
+        shader.direct(Vec3(0, 0, 1)) == Vec3(1, 1, 1) &&
+            shader.direct(Vec3(0, 0, -1)) == Vec3(0, 0, 0));
+}
+
+static void testOcclusion() {
+  World world(5, 5, 5);
+  world.setBlock(2, 1, 2, BlockType::STONE);
+  const Mesh alone = buildWorldMesh(world);
+  check("khối đứng một mình không có góc khuất",
+        std::all_of(alone.cornerOcclusion.begin(), alone.cornerOcclusion.end(),
+                    [](float open) { return open == 1; }));
+
+  // thêm một khối chéo phía trên: mặt trên của khối dưới có đúng hai góc bị chắn
+  world.setBlock(3, 2, 2, BlockType::STONE);
+  const Mesh stairs = buildWorldMesh(world);
+  bool nearDark = true, farBright = true;
+  for (size_t i = 0; i < stairs.indices.size(); i++) {
+    const size_t k = i / 3 * 3;
+    const auto at = [&](size_t n) { return stairs.vertices[stairs.indices[n]].positon; };
+    if (at(k).y != 2 || at(k + 1).y != 2 || at(k + 2).y != 2 || (at(k) + at(k + 1) + at(k + 2)).x > 9)
+      continue;
+    if (at(i).x == 3)
+      nearDark = nearDark && stairs.cornerOcclusion[i] < 1;
+    else
+      farBright = farBright && stairs.cornerOcclusion[i] == 1;
+  }
+  check("chỉ góc sát khối bên cạnh mới tối", nearDark && farBright);
+}
+
+static void testShadow() {
+  // nhìn thẳng xuống một tấm nền, mặt trời ở ngay trên đầu hơi lệch
+  World world(9, 1, 9);
+  for (int x = 0; x < 9; x++)
+    for (int z = 0; z < 9; z++)
+      world.setBlock(x, 0, z, BlockType::STONE);
+  Model floor(Vec3(-4.5f, -1, -4.5f), std::make_shared<Mesh>(buildWorldMesh(world)));
+  Model cube(Vec3(0, 2, 0), cubeMesh());
+  Camera view(Vec3(0, 5, 5), 0, -0.785f, 0.5f, 100.0f, 1.0f, 3.14159f / 3);
+  Render render(SIZE, SIZE);
+  render.getScene().set_camera(&view);
+  render.getScene().addModel(&floor);
+  render.getShader().getDistantLight().setDir(Vec3(0.5f, 1, 0));
+  render.getShader().setAmbientLight(AmbientLight(1, Vec3(1, 1, 1), Vec3(0.1f, 0.1f, 0.1f)));
+
+  render.drawFrame();
+  const Image empty = render.getFrameBuffer().getPixels();
+  render.disableShadows();
+  render.drawFrame();
+  check("nền trống không tự đổ bóng lốm đốm", empty == render.getFrameBuffer().getPixels());
+
+  render.setShadows(1024, 24.0f);
+  render.getScene().addModel(&cube);
+  render.drawFrame();
+  // khối ở độ cao 2, nắng chếch 0.5 nên bóng rơi về x = -1 trên mặt nền y = 0
+  const auto lightAt = [&](const Vec3 &p) {
+    const Vec4 clip = view.getProjectionMatrix() * view.getViewMatrix() * Vec4(p.x, p.y, p.z, 1);
+    const int x = static_cast<int>((clip.x / clip.w + 1) / 2 * SIZE);
+    const int y = static_cast<int>((clip.y / clip.w + 1) / 2 * SIZE);
+    return render.getFrameBuffer().at(x, y).light;
+  };
+  const int inside = lightAt(Vec3(-1, 0, 0)), outside = lightAt(Vec3(1.5f, 0, 0.5f));
+  check("bóng đổ đúng chỗ", inside > 0 && inside < outside / 2);
 }
 
 static void testFixedStep() {
@@ -156,7 +215,7 @@ static void testNoHoles() {
 static void testSharedEdge() {
   const ScreenPoint corners[4] = {{2, 2, 0.5f}, {12, 2, 0.5f}, {12, 12, 0.5f}, {2, 12, 0.5f}};
   std::vector<int> count(16 * 16);
-  const auto draw = [&](int x, int y, float) { count[y * 16 + x]++; };
+  const auto draw = [&](int x, int y, float, float, float) { count[y * 16 + x]++; };
   rasterizeTriangle(corners[0], corners[1], corners[2], 16, 16, draw);
   rasterizeTriangle(corners[0], corners[2], corners[3], 16, 16, draw);
   int once = 0, more = 0;
@@ -176,7 +235,7 @@ static void testTerminal() {
   check("terminal: hình không đổi thì không gửi gì",
         encoder.encode(frame, 4, 2, TerminalMode::COLOR).empty());
 
-  frame.plot(0, 3, 0.5f, Pixel({255, 0, 0}, 255)); // góc trên bên trái
+  frame.set(0, 3, Pixel({255, 0, 0}, 255)); // góc trên bên trái
   const std::string changed = encoder.encode(frame, 4, 2, TerminalMode::COLOR);
   check("terminal: chỉ gửi ô vừa đổi",
         changed == "\x1b[1;1H\x1b[48;2;10;20;30m\x1b[38;2;255;0;0m\xe2\x96\x80\x1b[0m");
@@ -184,7 +243,7 @@ static void testTerminal() {
   FrameBuffer bright(2, 2);
   bright.clear({0, 0, 0});
   for (int i = 0; i < 4; i++)
-    bright.plot(i % 2, i / 2, 0.5f, Pixel({255, 255, 255}, 255));
+    bright.set(i % 2, i / 2, Pixel({255, 255, 255}, 255));
   const std::string ascii = TerminalEncoder().encode(bright, 2, 1, TerminalMode::ASCII);
   check("terminal: sáng nhất là ký tự @", ascii.find("@@") != std::string::npos);
 }
@@ -219,6 +278,8 @@ static void testInput() {
 int main() {
   testScene();
   testLighting();
+  testOcclusion();
+  testShadow();
   testFixedStep();
   testColor();
   testNoHoles();

@@ -1,33 +1,31 @@
 /**
  * @file Culling.h
- * @brief các hàm culling: cắt tam giác -> cắt đa diện -> cắt mesh
+ * @brief Cắt tam giác theo khung nhìn của camera
  */
 #ifndef CULLING_H
 #define CULLING_H
-#include "engine/scene/Vertex.h"
 #include "engine/math/Math.h"
 
-// tính bitmark của vector
-int computeClipCode(const Vec4 &a);
-
-// is culling ?
-bool linePrimitiveCulling(Vec4 a, Vec4 b);
-
-// clip line with one plane
-bool clipLineOnePlane(Vec4 &a, Vec4 &b, int plane);
-
-// clip line with all 6 planes
-bool ClipLine(Vec4 &a, Vec4 &b);
-
-// point in or out the frustum ?
-bool isInFrustum(const Vec4 &a, int plane);
+// Đỉnh sau khi cắt. b, c cho biết nó nằm ở đâu trong tam giác gốc:
+// giá trị bất kỳ tại đây = giá trị ở đỉnh 0 + b * (đỉnh 1 - đỉnh 0) + c * (đỉnh 2 - đỉnh 0).
+struct ClipVertex {
+  Vec4 position;
+  float b = 0;
+  float c = 0;
+};
 
 // Đa giác trong không gian clip. Tam giác cắt qua 6 mặt phẳng, mỗi mặt thêm nhiều
 // nhất một đỉnh, nên 9 chỗ là đủ, khỏi cần vector.
 struct ClipPolygon {
   static const int MAX_VERTICES = 9;
-  Vec4 vertices[MAX_VERTICES];
+  ClipVertex vertices[MAX_VERTICES];
   int count = 0;
+
+  ClipPolygon() = default;
+
+  ClipPolygon(const Vec4 &p0, const Vec4 &p1, const Vec4 &p2)
+    : vertices{{p0, 0, 0}, {p1, 1, 0}, {p2, 0, 1}}, count(3) {
+  }
 };
 
 // cắt đa giác theo 6 mặt frustum (Sutherland-Hodgman), trả về false nếu nằm ngoài
