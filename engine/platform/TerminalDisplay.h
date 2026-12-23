@@ -5,6 +5,7 @@
 #ifndef TERMINAL_DISPLAY_H
 #define TERMINAL_DISPLAY_H
 #include "engine/platform/Display.h"
+#include "engine/platform/MouseCapture.h"
 #include <string>
 #include <vector>
 
@@ -41,6 +42,7 @@ class TerminalDisplay : public Display {
 private:
   TerminalEncoder encoder;
   TerminalMode mode;
+  MouseCapture mouse;
 
 public:
   explicit TerminalDisplay(TerminalMode mode = TerminalMode::COLOR);
@@ -52,7 +54,11 @@ public:
 
   void show(const FrameBuffer &frame) override;
 
-  bool readKey(char &key) override;
+  void poll(Input &input) override;
+
+  bool hasMouse() const override { return mouse.isActive(); }
+
+  void releaseMouse() override { mouse.stop(); }
 
   void toggleMode();
 };

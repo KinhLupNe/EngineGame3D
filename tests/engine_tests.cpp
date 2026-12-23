@@ -1,5 +1,6 @@
 // Bài thử cho engine, chạy bằng: build.cmd test
 #include "engine/platform/FixedStep.h"
+#include "engine/platform/Input.h"
 #include "engine/platform/TerminalDisplay.h"
 #include "engine/render/Rasterization.h"
 #include "engine/render/Render.h"
@@ -188,6 +189,33 @@ static void testTerminal() {
   check("terminal: sáng nhất là ký tự @", ascii.find("@@") != std::string::npos);
 }
 
+static void testInput() {
+  Input input;
+  input.setKey(Key::W, true);
+  input.setKey(Key::D, true);
+  check("giữ được nhiều phím cùng lúc", input.isDown(Key::W) && input.isDown(Key::D));
+
+  const bool first = input.wasPressed(Key::W);
+  input.endStep();
+  input.setKey(Key::W, true); // Windows gửi lặp lại khi giữ
+  check("giữ phím chỉ tính một lần bấm",
+        first && !input.wasPressed(Key::W) && input.isDown(Key::W));
+
+  input.setKey(Key::Space, true);
+  input.setKey(Key::Space, false);
+  check("bấm-nhả thật nhanh vẫn không bị sót",
+        input.wasPressed(Key::Space) && !input.isDown(Key::Space));
+
+  input.moveMouse(3, -2);
+  input.moveMouse(4, 1);
+  const bool summed = input.getMouseX() == 7 && input.getMouseY() == -1;
+  input.endStep();
+  check("chuột cộng dồn rồi về 0 sau mỗi bước", summed && input.getMouseX() == 0);
+
+  input.releaseAll();
+  check("mất cửa sổ thì nhả hết phím", !input.isDown(Key::W) && !input.isDown(Key::D));
+}
+
 int main() {
   testScene();
   testLighting();
@@ -196,6 +224,7 @@ int main() {
   testNoHoles();
   testSharedEdge();
   testTerminal();
+  testInput();
   std::printf(failures ? "\n%d bài hỏng\n" : "\nTất cả đều đạt\n", failures);
   return failures != 0;
 }

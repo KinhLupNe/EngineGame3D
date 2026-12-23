@@ -22,6 +22,7 @@ include_directories(${CMAKE_SOURCE_DIR})
 add_library(engine STATIC
         engine/math/Math.cpp
         engine/platform/AssetPath.cpp
+        engine/platform/MouseCapture.cpp
         engine/platform/TerminalDisplay.cpp
         engine/platform/WindowDisplay.cpp
         engine/render/AmbientLight.cpp

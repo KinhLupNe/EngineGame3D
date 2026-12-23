@@ -52,41 +52,9 @@ void Game::init() {
   }
 }
 
-// TODO cần module input riêng biệt, bấm được nhiều phím cùng lúc
-void Game::handleKey(char ch) {
-  if (ch == 's') {
-    player.rotatePlayerView(LOOK_DOWN);
-  }
-  if (ch == 'w') {
-    player.rotatePlayerView(LOOK_UP);
-  }
-  if (ch == 'd') {
-    player.rotatePlayerView(LOOK_RIGHT);
-  }
-  if (ch == 'a') {
-    player.rotatePlayerView(LOOK_LEFT);
-  }
-  if (ch == 'h') {
-    player.move(RIGHT);
-  }
-  if (ch == 'f') {
-    player.move(LEFT);
-  }
-  if (ch == 't') {
-    player.move(AHEAD);
-  }
-  if (ch == 'g') {
-    player.move(BACKWARD);
-  }
-  if (ch == ' ') {
-    player.move(UP);
-  }
-  if (ch == 'e') {
-    player.move(DOWN);
-  }
-}
+void Game::updateLogic(const Input &input) {
+  player.update(input);
 
-void Game::updateLogic() {
   static float a = 0;
   a += 0.02f;
   if (a >= 6.28f) {

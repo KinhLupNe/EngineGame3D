@@ -1,6 +1,5 @@
 #include "engine/platform/TerminalDisplay.h"
 #include <algorithm>
-#include <conio.h>
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
@@ -109,6 +108,7 @@ std::string TerminalEncoder::encode(const FrameBuffer &frame, int columns, int r
 // ---------------------------- TerminalDisplay ----------------------------
 
 static DWORD originalMode = 0;
+static DWORD originalInputMode = 0;
 static UINT originalCodePage = 0;
 
 static void send(const std::string &text) {
@@ -122,6 +122,8 @@ static void restoreTerminal() {
   send("\x1b[0m\x1b[?25h\x1b[?1049l");
   if (originalMode)
     SetConsoleMode(GetStdHandle(STD_OUTPUT_HANDLE), originalMode);
+  if (originalInputMode)
+    SetConsoleMode(GetStdHandle(STD_INPUT_HANDLE), originalInputMode);
   if (originalCodePage)
     SetConsoleOutputCP(originalCodePage);
 }
@@ -136,6 +138,12 @@ TerminalDisplay::TerminalDisplay(TerminalMode mode) : mode(mode) {
   if (GetConsoleMode(output, &originalMode))
     SetConsoleMode(output, originalMode | ENABLE_PROCESSED_OUTPUT |
                                ENABLE_VIRTUAL_TERMINAL_PROCESSING);
+  // nhận cả lúc nhấn lẫn lúc nhả phím, và chuột. Tắt chế độ bôi đen chữ bằng chuột
+  // vì nó làm game đứng hình. Giữ PROCESSED_INPUT để Ctrl+C vẫn thoát được.
+  HANDLE keyboard = GetStdHandle(STD_INPUT_HANDLE);
+  if (GetConsoleMode(keyboard, &originalInputMode))
+    SetConsoleMode(keyboard, ENABLE_EXTENDED_FLAGS | ENABLE_PROCESSED_INPUT |
+                                 ENABLE_MOUSE_INPUT | ENABLE_WINDOW_INPUT);
   originalCodePage = GetConsoleOutputCP();
   SetConsoleOutputCP(CP_UTF8);
   SetConsoleCtrlHandler(onConsoleClose, TRUE);
@@ -157,11 +165,37 @@ void TerminalDisplay::show(const FrameBuffer &frame) {
   send(encoder.encode(frame, columns, rows, mode));
 }
 
-bool TerminalDisplay::readKey(char &key) {
-  if (!_kbhit())
-    return false;
-  key = static_cast<char>(_getch());
-  return true;
+void TerminalDisplay::poll(Input &input) {
+  HANDLE keyboard = GetStdHandle(STD_INPUT_HANDLE);
+  DWORD waiting = 0;
+  while (GetNumberOfConsoleInputEvents(keyboard, &waiting) && waiting > 0) {
+    INPUT_RECORD records[64];
+    DWORD count = 0;
+    if (!ReadConsoleInputW(keyboard, records, 64, &count))
+      break;
+    for (DWORD i = 0; i < count; i++) {
+      const INPUT_RECORD &record = records[i];
+      if (record.EventType == KEY_EVENT) {
+        const KEY_EVENT_RECORD &key = record.Event.KeyEvent;
+        input.setKey(static_cast<uint8_t>(key.wVirtualKeyCode), key.bKeyDown);
+      } else if (record.EventType == FOCUS_EVENT && !record.Event.FocusEvent.bSetFocus) {
+        mouse.stop();
+        input.releaseAll();
+      } else if (record.EventType == MOUSE_EVENT) {
+        const MOUSE_EVENT_RECORD &event = record.Event.MouseEvent;
+        if (event.dwEventFlags == MOUSE_WHEELED) {
+          input.turnWheel(static_cast<short>(HIWORD(event.dwButtonState)) / WHEEL_DELTA);
+        } else if (mouse.isActive()) {
+          input.setKey(Key::MouseLeft, event.dwButtonState & FROM_LEFT_1ST_BUTTON_PRESSED);
+          input.setKey(Key::MouseRight, event.dwButtonState & RIGHTMOST_BUTTON_PRESSED);
+        } else if (event.dwEventFlags == 0 && event.dwButtonState == 0) {
+          // giữ chuột từ lúc nhả nút, để cú bấm này không lọt vào game
+          mouse.startHere();
+        }
+      }
+    }
+  }
+  mouse.poll(input);
 }
 
 void TerminalDisplay::toggleMode() {

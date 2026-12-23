@@ -1,6 +1,6 @@
 #include "engine/platform/WindowDisplay.h"
+#include "engine/platform/MouseCapture.h"
 #include <algorithm>
-#include <deque>
 #include <stdexcept>
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -11,7 +11,23 @@ static_assert(sizeof(Pixel) == 4, "Pixel phải khớp ảnh 32 bit của Window
 struct WindowDisplay::Impl {
   HWND window = nullptr;
   bool open = true;
-  std::deque<char> keys;
+  bool lostFocus = false;
+  Input *input = nullptr; // chỉ có trong lúc poll()
+  MouseCapture mouse;
+
+  // cú bấm đầu tiên chỉ để giữ chuột, từ cú sau mới tính cho game
+  void onMouseButton(Key key, bool isDown) {
+    if (mouse.isActive() || !isDown) {
+      input->setKey(key, isDown);
+    } else if (GetFocus() == window) {
+      RECT client;
+      GetClientRect(window, &client);
+      POINT center{client.right / 2, client.bottom / 2};
+      ClientToScreen(window, &center);
+      mouse.start(center.x, center.y);
+      SetCursor(nullptr);
+    }
+  }
 
   static LRESULT CALLBACK handle(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
     auto *self = reinterpret_cast<Impl *>(GetWindowLongPtrW(window, GWLP_USERDATA));
@@ -20,15 +36,43 @@ struct WindowDisplay::Impl {
       if (self)
         self->open = false; // vòng lặp game tự thoát rồi mới hủy cửa sổ
       return 0;
-    case WM_CHAR:
-      if (self && wParam < 128)
-        self->keys.push_back(static_cast<char>(wParam));
+    case WM_KILLFOCUS:
+      if (self)
+        self->lostFocus = true;
       return 0;
+    case WM_SETCURSOR:
+      if (self && self->mouse.isActive() && LOWORD(lParam) == HTCLIENT) {
+        SetCursor(nullptr); // đang nhìn quanh thì giấu con trỏ
+        return TRUE;
+      }
+      return DefWindowProcW(window, message, wParam, lParam);
     case WM_ERASEBKGND:
       return 1; // khung hình phủ kín cửa sổ, xóa nền chỉ gây nháy
     default:
-      return DefWindowProcW(window, message, wParam, lParam);
+      break;
     }
+    if (self && self->input) {
+      switch (message) {
+      case WM_KEYDOWN:
+      case WM_KEYUP:
+        self->input->setKey(static_cast<uint8_t>(wParam), message == WM_KEYDOWN);
+        return 0;
+      case WM_LBUTTONDOWN:
+      case WM_LBUTTONUP:
+        self->onMouseButton(Key::MouseLeft, message == WM_LBUTTONDOWN);
+        return 0;
+      case WM_RBUTTONDOWN:
+      case WM_RBUTTONUP:
+        self->onMouseButton(Key::MouseRight, message == WM_RBUTTONDOWN);
+        return 0;
+      case WM_MOUSEWHEEL:
+        self->input->turnWheel(GET_WHEEL_DELTA_WPARAM(wParam) / WHEEL_DELTA);
+        return 0;
+      default:
+        break;
+      }
+    }
+    return DefWindowProcW(window, message, wParam, lParam);
   }
 };
 
@@ -62,12 +106,6 @@ WindowDisplay::WindowDisplay(const std::wstring &title, int width, int height)
 WindowDisplay::~WindowDisplay() { DestroyWindow(impl->window); }
 
 void WindowDisplay::show(const FrameBuffer &frame) {
-  MSG message;
-  while (PeekMessageW(&message, impl->window, 0, 0, PM_REMOVE)) {
-    TranslateMessage(&message);
-    DispatchMessageW(&message);
-  }
-
   RECT client;
   GetClientRect(impl->window, &client);
   if (client.right == 0 || client.bottom == 0)
@@ -98,13 +136,24 @@ void WindowDisplay::show(const FrameBuffer &frame) {
   ReleaseDC(impl->window, dc);
 }
 
-bool WindowDisplay::readKey(char &key) {
-  if (impl->keys.empty())
-    return false;
-  key = impl->keys.front();
-  impl->keys.pop_front();
-  return true;
+void WindowDisplay::poll(Input &input) {
+  impl->input = &input;
+  MSG message;
+  while (PeekMessageW(&message, impl->window, 0, 0, PM_REMOVE))
+    DispatchMessageW(&message);
+  impl->input = nullptr;
+
+  if (impl->lostFocus) {
+    impl->lostFocus = false;
+    impl->mouse.stop();
+    input.releaseAll();
+  }
+  impl->mouse.poll(input);
 }
+
+bool WindowDisplay::hasMouse() const { return impl->mouse.isActive(); }
+
+void WindowDisplay::releaseMouse() { impl->mouse.stop(); }
 
 bool WindowDisplay::isOpen() const { return impl->open; }
 

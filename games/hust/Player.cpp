@@ -1,66 +1,30 @@
 #include "games/hust/Player.h"
-#include "engine/math/Math.h"
-#include <cmath>
-#include <cstdlib>
+#include <algorithm>
 
-Player::Player() { cam = nullptr; }
+// tính cho mỗi bước logic, một giây có 60 bước
+static const float MOVE_SPEED = 0.12f;
+static const float TURN_SPEED = 0.03f;       // phím mũi tên, radian
+static const float MOUSE_SENSITIVITY = 0.003f; // radian mỗi điểm ảnh chuột đi qua
+static const float MAX_PITCH = 1.5f;         // gần thẳng đứng, quá nữa là lộn ngược
 
-Player::~Player() = default;
+void Player::init(Camera *cam) { this->cam = cam; }
 
-void Player::init(Camera *cam) {
-  this->cam = cam;
-  rotation = Vec3(cam->pitch, cam->yaw, 0);
-  position = cam->pos;
-  dir = cam->getForward();
-  spdMove = 0.4f;
-  spdRotate = 3.14 / 100;
-}
+void Player::update(const Input &input) {
+  // 1 nếu giữ phím dương, -1 nếu giữ phím âm, 0 nếu không giữ hoặc giữ cả hai
+  const auto axis = [&](Key positive, Key negative) {
+    return static_cast<float>(input.isDown(positive) - input.isDown(negative));
+  };
 
-/**
- *
- * @param rotationDir hướng xoay
- */
-void Player::rotatePlayerView(const int &rotationDir) {
-  Vec3 rotationAngle;
-  if (rotationDir == LOOK_UP) {
-    rotationAngle = Vec3(spdRotate, 0, 0);
-  } else if (rotationDir == LOOK_DOWN) {
-    rotationAngle = Vec3(-spdRotate, 0, 0);
-  } else if (rotationDir == LOOK_LEFT) {
-    rotationAngle = Vec3(0, spdRotate, 0);
-  } else if (rotationDir == LOOK_RIGHT) {
-    rotationAngle = Vec3(0, -spdRotate, 0);
-  }
-  cam->pitch += rotationAngle.x;
-  cam->yaw += rotationAngle.y;
-  if (std::abs(cam->pitch) >= 3.14f / 2.0f)
-    cam->pitch -= rotationAngle.x;
-  rotation = rotation + rotationAngle;
-  dir = cam->getForward();
-}
+  cam->yaw -= axis(Key::Right, Key::Left) * TURN_SPEED + input.getMouseX() * MOUSE_SENSITIVITY;
+  cam->pitch += axis(Key::Up, Key::Down) * TURN_SPEED - input.getMouseY() * MOUSE_SENSITIVITY;
+  cam->pitch = std::clamp(cam->pitch, -MAX_PITCH, MAX_PITCH);
 
-/**
- *
- * @param direction
- */
-void Player::move(const int &direction) {
-  Vec3 dir = cam->getForward();
-  Vec3 up = Vec3(0, 1, 0);
-  Vec3 dirZ = Vec3(dir.x, 0, dir.z).normalize();
-  Vec3 dirX = (dirZ * up).normalize();
-  if (direction == LEFT) {
-    cam->pos = cam->pos - dirX * spdMove;
-  } else if (direction == RIGHT) {
-    cam->pos = cam->pos + dirX * spdMove;
-  } else if (direction == AHEAD) {
-    cam->pos = cam->pos + dirZ * spdMove;
-  } else if (direction == BACKWARD) {
-    cam->pos = cam->pos - dirZ * spdMove;
-  } else if (direction == UP) {
-    cam->pos = cam->pos + Vec3(0, 1, 0) * spdMove;
-  } else if (direction == DOWN) {
-    cam->pos = cam->pos - Vec3(0, 1, 0) * spdMove;
-  }
-
-  position = cam->pos;
+  // đi theo hướng nhìn nhưng luôn nằm ngang, ngước lên trời vẫn đi bình thường
+  const Vec3 forward(-std::sin(cam->yaw), 0, -std::cos(cam->yaw));
+  const Vec3 right(std::cos(cam->yaw), 0, -std::sin(cam->yaw));
+  const Vec3 direction = forward * axis(Key::W, Key::S) + right * axis(Key::D, Key::A) +
+                         Vec3(0, 1, 0) * axis(Key::Space, Key::Shift);
+  const float length = std::sqrt(Vec3::multi(direction, direction));
+  if (length > 0) // chia độ dài để đi chéo không nhanh hơn đi thẳng
+    cam->pos = cam->pos + direction * (MOVE_SPEED / length);
 }

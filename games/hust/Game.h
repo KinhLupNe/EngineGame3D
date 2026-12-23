@@ -29,9 +29,7 @@ public:
   Game(const Game &) = delete;
   Game &operator=(const Game &) = delete;
 
-  void handleKey(char ch);
-
-  void updateLogic();
+  void updateLogic(const Input &input);
 
   void updateRender();
 

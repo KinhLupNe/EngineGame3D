@@ -86,7 +86,7 @@ engine/       Phần dùng chung cho mọi game, không gọi tới games/
   render/     Pipeline, cắt xén, tô tam giác, ánh sáng, khung hình
   scene/      Camera, mesh, model, cảnh
   voxel/      Thế giới khối
-  platform/   Cửa sổ, terminal, nhịp thời gian, tìm file assets
+  platform/   Cửa sổ, terminal, phím và chuột, nhịp thời gian, tìm file assets
 games/        Mỗi game một thư mục, có assets riêng
   hust/       Chữ HUST bằng khối và khối lập phương bay quanh
 tests/        Bài thử cho engine, chạy bằng build.cmd test
@@ -117,7 +117,13 @@ Sau khi build, chạy `out\build\x64-release\games\hust\hust.exe`.
 
 Hình trong terminal tự co cho vừa. Muốn nét hơn thì phóng to terminal hoặc thu nhỏ chữ.
 
-Phím: `w a s d` để nhìn, `t f g h` để đi, `dấu cách` và `e` để lên xuống, `c` đổi ô màu/ký tự, `Esc` để thoát.
+| Phím | Việc |
+|---|---|
+| `W A S D` | đi, giữ nhiều phím cùng lúc được |
+| chuột hoặc phím mũi tên | nhìn quanh, bấm chuột vào màn hình để bắt đầu |
+| `dấu cách`, `Shift` | lên, xuống |
+| `C` | terminal đổi giữa ô màu và ký tự |
+| `Esc` | thả chuột, bấm lần nữa để thoát |
 
 Có rất nhiều game mà tôi sẽ phát triển dựa vào engine này, bạn vào thư mục game, chỉ cần gọi ra là trải nghiệm game đó
 

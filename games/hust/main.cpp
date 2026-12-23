@@ -35,6 +35,14 @@ int main(int argc, char **argv) {
   if (terminal)
     displays.push_back(terminal.get());
 
+  const auto hasMouse = [&] {
+    for (const Display *display : displays)
+      if (display->hasMouse())
+        return true;
+    return false;
+  };
+
+  Input input;
   using Clock = std::chrono::steady_clock;
   FixedStep clock(60.0);
   auto previousTime = Clock::now();
@@ -50,20 +58,23 @@ int main(int argc, char **argv) {
     previousTime = currentTime;
 
     for (Display *display : displays) {
-      char key;
-      while (display->readKey(key)) {
-        if (key == 27) // Esc
-          running = false;
-        else if (key == 'c' && terminal)
-          terminal->toggleMode();
-        else
-          game.handleKey(key);
-      }
+      display->poll(input);
       running = running && display->isOpen();
     }
+    // Esc: đang giữ chuột thì thả chuột ra, bấm lần nữa mới thoát
+    if (input.takePress(Key::Escape)) {
+      const bool mouseHeld = hasMouse();
+      for (Display *display : displays)
+        display->releaseMouse();
+      running = running && mouseHeld;
+    }
+    if (input.takePress(Key::C) && terminal)
+      terminal->toggleMode();
 
-    for (int i = 0; i < steps; i++)
-      game.updateLogic();
+    for (int i = 0; i < steps; i++) {
+      game.updateLogic(input);
+      input.endStep();
+    }
     // logic có thay đổi thì mới cần vẽ lại
     if (steps > 0) {
       game.updateRender();
@@ -73,7 +84,8 @@ int main(int argc, char **argv) {
     }
 
     if (window && currentTime - titleTime >= std::chrono::seconds(1)) {
-      window->setTitle(L"HUST - " + std::to_wstring(framesShown) + L" hình/giây");
+      window->setTitle(L"HUST - " + std::to_wstring(framesShown) + L" hình/giây" +
+                       (hasMouse() ? L"" : L" - bấm chuột vào đây để nhìn quanh"));
       framesShown = 0;
       titleTime = currentTime;
     }

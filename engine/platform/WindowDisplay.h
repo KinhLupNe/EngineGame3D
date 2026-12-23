@@ -21,7 +21,11 @@ public:
 
   void show(const FrameBuffer &frame) override;
 
-  bool readKey(char &key) override;
+  void poll(Input &input) override;
+
+  bool hasMouse() const override;
+
+  void releaseMouse() override;
 
   bool isOpen() const override;
 
