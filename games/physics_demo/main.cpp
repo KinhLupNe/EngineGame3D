@@ -604,6 +604,17 @@ public:
     moveCamera(input, engine.step);
     updateLights(engine);
     updateEffects();
+    const Vec3 velocity = player->getVelocity();
+    engine.stats.set("đứng ở", player->getPosition());
+    engine.stats.set("tốc độ đi (m/s)", std::sqrt(velocity.x * velocity.x + velocity.z * velocity.z));
+    engine.stats.set("tốc độ rơi (m/s)", velocity.y);
+    engine.stats.set("chạm đất", player->isOnGround());
+    engine.stats.set("động tác", knight->isPlayingOver() ? "đang ra đòn" : airTime > 0.12f ? "trên không" : "đi đứng");
+    engine.stats.set("vật đang chuyển động", physics->getAwakeCount());
+    engine.stats.set("cú chạm mới", static_cast<int>(physics->getContacts().size()));
+    engine.stats.set("đồ đã bắn ra", static_cast<int>(things.size() - sceneThings));
+    engine.stats.set("camera cách người", rig.getShownDistance());
+    engine.stats.set("lúc này", night ? "đêm" : "ngày");
     if (engine.debug)
       engine.render.setDebugLines(physics->debugLines(camera.pos, 25));
   }

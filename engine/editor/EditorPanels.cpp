@@ -8,15 +8,6 @@
 
 static const float DEGREE = 57.29578f;
 
-bool textBox(const char *label, std::string &text, const char *hint) {
-  char buffer[256];
-  strncpy_s(buffer, text.c_str(), _TRUNCATE);
-  if (!ImGui::InputTextWithHint(label, hint, buffer, sizeof(buffer)))
-    return false;
-  text = buffer;
-  return true;
-}
-
 bool colorBox(const char *label, Color &color) {
   float value[3] = {color.r / 255.0f, color.g / 255.0f, color.b / 255.0f};
   if (!ImGui::ColorEdit3(label, value, ImGuiColorEditFlags_DisplayHex))
@@ -57,10 +48,6 @@ static bool dragVec(const char *id, Vec3 &v, float speed) {
   return true;
 }
 
-static bool contains(const std::string &text, const std::string &part) {
-  return part.empty() || ImStristr(text.c_str(), nullptr, part.c_str(), nullptr);
-}
-
 // ---------------------------- thanh công cụ ----------------------------
 
 void Editor::Impl::drawToolbar() {
@@ -89,18 +76,18 @@ void Editor::Impl::drawToolbar() {
       engine.stage.start();
       selected = std::monostate();
       beforeRun.reset();
-      held = true;
+      hold.held = true;
       wasBusy = true;
     }
     ImGui::Separator();
     if (ImGui::MenuItem("Đóng cửa sổ biên tập", "F12"))
-      open = false;
+      frame.close();
     ImGui::EndMenu();
   }
   if (ImGui::BeginMenu("Sửa")) {
-    if (ImGui::MenuItem("Hoàn tác", "Ctrl+Z", false, held && !undo.empty()))
+    if (ImGui::MenuItem("Hoàn tác", "Ctrl+Z", false, hold.held && !undo.empty()))
       stepBack();
-    if (ImGui::MenuItem("Làm lại", "Ctrl+Y", false, held && !redo.empty()))
+    if (ImGui::MenuItem("Làm lại", "Ctrl+Y", false, hold.held && !redo.empty()))
       stepForward();
     ImGui::Separator();
     if (ImGui::MenuItem("Nhân đôi", "Ctrl+D", false, selectedObject() != nullptr))
@@ -115,7 +102,7 @@ void Editor::Impl::drawToolbar() {
     ImGui::SetWindowFocus("Cài đặt");
   ImGui::Dummy({ImGui::GetFontSize(), 0});
   const ImVec2 wide(ImGui::GetFontSize() * 5.5f, 0); // đổi chữ mà nút không nhảy chỗ
-  if (held) {
+  if (hold.held) {
     ImGui::PushStyleColor(ImGuiCol_Button, IM_COL32(44, 122, 72, 255));
     if (ImGui::Button("Chạy", wide))
       run();
@@ -123,11 +110,11 @@ void Editor::Impl::drawToolbar() {
   } else if (ImGui::Button("Tạm dừng", wide)) {
     pause();
   }
-  ImGui::BeginDisabled(!held);
+  ImGui::BeginDisabled(!hold.held);
   if (ImGui::Button("Một bước", wide)) {
     if (!beforeRun)
       beforeRun = engine.stage.toData();
-    wantStep = true;
+    hold.wantStep = true;
   }
   ImGui::EndDisabled();
   ImGui::BeginDisabled(!beforeRun);
@@ -138,20 +125,21 @@ void Editor::Impl::drawToolbar() {
   ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6);
   ImGui::SliderFloat("##speed", &engine.speed, 0.05f, 2, "nhanh x%.2f");
 
-  if (!errorText.empty()) {
+  if (!hold.error.empty()) {
     ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(255, 120, 110, 255));
-    ImGui::TextUnformatted(("Game dừng vì lỗi: " + errorText).c_str());
+    ImGui::TextUnformatted(("Game dừng vì lỗi: " + hold.error).c_str());
     ImGui::PopStyleColor();
   } else {
-    ImGui::TextDisabled(held ? beforeRun ? "đang tạm dừng" : "đang dựng cảnh" : "game đang chạy");
+    ImGui::TextDisabled(hold.held ? beforeRun ? "đang tạm dừng" : "đang dựng cảnh" : "game đang chạy");
   }
   const std::string counts = std::to_string(Log::count(LogLevel::FAIL)) + " lỗi, " +
                              std::to_string(Log::count(LogLevel::WARN)) + " nhắc";
-  ImGui::SameLine(ImGui::GetWindowWidth() - ImGui::CalcTextSize(counts.c_str()).x - 16);
-  const bool bad = Log::count(LogLevel::FAIL) > 0;
-  ImGui::PushStyleColor(ImGuiCol_Text, bad ? IM_COL32(255, 120, 110, 255) : IM_COL32(150, 160, 175, 255));
-  ImGui::TextUnformatted(counts.c_str());
+  ImGui::SameLine(ImGui::GetWindowWidth() - ImGui::CalcTextSize(counts.c_str()).x - 32);
+  ImGui::PushStyleColor(ImGuiCol_Text, Log::count(LogLevel::FAIL) > 0 ? IM_COL32(255, 120, 110, 255) : IM_COL32(150, 160, 175, 255));
+  if (ImGui::MenuItem((counts + "###sốlỗi").c_str()))
+    engine.settings.logWindow = true;
   ImGui::PopStyleColor();
+  ImGui::SetItemTooltip("mở cửa sổ Log (F3)");
   ImGui::EndMainMenuBar();
 }
 
@@ -385,6 +373,10 @@ void Editor::Impl::drawView() {
     if (const Camera *camera = engine.render.getScene().get_camera())
       eye = *camera;
   ImGui::SetItemTooltip("giữ chuột phải trên hình để bay: W A S D, Q xuống, E lên, lăn chuột đổi tốc độ");
+
+  ImGui::SameLine();
+  if (ImGui::Checkbox("khung va chạm", &engine.debug))
+    engine.render.setDebugLines({});
 
   // hình giữ đúng tỉ lệ, phóng to hết cỡ còn chỗ
   const ImVec2 room = ImGui::GetContentRegionAvail();
@@ -678,7 +670,7 @@ void Editor::Impl::drawModel(Model &model, StageObject *object) {
         ImGui::EndCombo();
       }
     } else {
-      ImGui::TextColored({1, 0.45f, 0.4f, 1}, "không đọc được file, xem Nhật ký");
+      ImGui::TextColored({1, 0.45f, 0.4f, 1}, "không đọc được file, xem cửa sổ Log (F3)");
     }
   }
 
@@ -933,7 +925,7 @@ void Editor::Impl::drawMaterials() {
       thumbnailBall.material = item;
       thumbnailRender.drawFrame();
       thumbnailBall.material = nullptr;
-      image.upload(device.Get(), context.Get(), thumbnailRender.getFrameBuffer());
+      image.upload(frame.device.Get(), frame.context.Get(), thumbnailRender.getFrameBuffer());
     }
     ImGui::PushID(item.get());
     ImGui::BeginGroup();
@@ -989,7 +981,7 @@ void Editor::Impl::drawMaterials() {
       row("lặp ảnh");
       ImGui::DragFloat("##lặp", &material->repeat, 0.05f, 0.1f, 200, "%.1f lần");
       if (!material->texture)
-        ImGui::TextColored({1, 0.45f, 0.4f, 1}, "không đọc được ảnh, xem Nhật ký");
+        ImGui::TextColored({1, 0.45f, 0.4f, 1}, "không đọc được ảnh, xem cửa sổ Log (F3)");
     }
     int users = 0;
     for (const Model *user : engine.render.getScene().get_models())
@@ -1000,115 +992,7 @@ void Editor::Impl::drawMaterials() {
   ImGui::End();
 }
 
-// ---------------------------- nhật ký, tốc độ, tài nguyên ----------------------------
-
-void Editor::Impl::drawLog() {
-  const int fails = Log::count(LogLevel::FAIL), warns = Log::count(LogLevel::WARN), infos = Log::count(LogLevel::INFO);
-  const std::string title = (fails ? "Nhật ký (" + std::to_string(fails) + " lỗi)" : std::string("Nhật ký")) + "###log";
-  if (!ImGui::Begin(title.c_str())) {
-    ImGui::End();
-    return;
-  }
-  ImGui::Checkbox(("lỗi " + std::to_string(fails) + "###lỗi").c_str(), &showFail);
-  ImGui::SameLine();
-  ImGui::Checkbox(("nhắc " + std::to_string(warns) + "###nhắc").c_str(), &showWarn);
-  ImGui::SameLine();
-  ImGui::Checkbox(("tin " + std::to_string(infos) + "###tin").c_str(), &showInfo);
-  ImGui::SameLine();
-  if (ImGui::Button("Xóa hết"))
-    Log::clear();
-  ImGui::SameLine();
-  const bool copy = ImGui::Button("Chép");
-  ImGui::SetItemTooltip("chép những dòng đang hiện, để dán cho người khác xem");
-  ImGui::SameLine();
-  ImGui::SetNextItemWidth(-1);
-  textBox("##lọc nhật ký", logFilter, "tìm trong nhật ký");
-
-  const bool fresh = logVersion != Log::getVersion();
-  if (fresh) {
-    logVersion = Log::getVersion();
-    log = Log::getEntries();
-  }
-  std::vector<const Log::Entry *> shown;
-  for (const Log::Entry &entry : log)
-    if ((entry.level == LogLevel::FAIL ? showFail : entry.level == LogLevel::WARN ? showWarn : showInfo) &&
-        (contains(entry.text, logFilter) || contains(entry.file, logFilter)))
-      shown.push_back(&entry);
-  if (copy) {
-    std::string all;
-    for (const Log::Entry *entry : shown)
-      all += entry->time + "  " + entry->text + "  (" + entry->file + ":" + std::to_string(entry->line) + ")\n";
-    ImGui::SetClipboardText(all.c_str());
-  }
-  if (ImGui::BeginTable("dòng", 4, ImGuiTableFlags_ScrollY | ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV |
-                                       ImGuiTableFlags_Resizable)) {
-    ImGui::TableSetupColumn("lúc", ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize("00:00:00").x);
-    ImGui::TableSetupColumn("chuyện gì", ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableSetupColumn("lần", ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize("x9999").x);
-    ImGui::TableSetupColumn("ở đâu", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * 10);
-    ImGuiListClipper clipper;
-    clipper.Begin(static_cast<int>(shown.size()));
-    while (clipper.Step())
-      for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; i++) {
-        const Log::Entry &entry = *shown[i];
-        const ImU32 color = entry.level == LogLevel::FAIL   ? IM_COL32(255, 120, 110, 255)
-                            : entry.level == LogLevel::WARN ? IM_COL32(255, 206, 100, 255)
-                                                            : IM_COL32(205, 212, 222, 255);
-        ImGui::TableNextRow();
-        ImGui::TableNextColumn();
-        ImGui::TextDisabled("%s", entry.time.c_str());
-        ImGui::TableNextColumn();
-        ImGui::PushStyleColor(ImGuiCol_Text, color);
-        ImGui::TextUnformatted(entry.text.substr(0, entry.text.find('\n')).c_str()); // rê chuột để xem hết
-        ImGui::PopStyleColor();
-        if (ImGui::IsItemHovered())
-          ImGui::SetTooltip("%s", entry.text.c_str());
-        ImGui::TableNextColumn();
-        if (entry.count > 1)
-          ImGui::Text("x%d", entry.count);
-        ImGui::TableNextColumn();
-        ImGui::TextDisabled("%s:%d", entry.file.c_str(), entry.line);
-      }
-    // đang xem dòng cuối thì tự cuộn theo, đang đọc dòng cũ thì để yên
-    if (fresh && ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - ImGui::GetFontSize())
-      ImGui::SetScrollHereY(1);
-    ImGui::EndTable();
-  }
-  ImGui::End();
-}
-
-void Editor::Impl::drawTiming() {
-  if (ImGui::Begin("Tốc độ")) {
-    const float slowest = *std::max_element(frameTimes.begin(), frameTimes.end());
-    float sum = 0;
-    for (float time : frameTimes)
-      sum += time;
-    const std::string caption = std::to_string(static_cast<int>(1000 * frameTimes.size() / (std::max)(1.0f, sum))) +
-                                " hình/giây, chậm nhất " + std::to_string(static_cast<int>(slowest)) + " ms";
-    ImGui::PlotLines("##khung", frameTimes.data(), static_cast<int>(frameTimes.size()), 0, caption.c_str(), 0,
-                     (std::max)(33.0f, slowest), {-1, ImGui::GetFontSize() * 4});
-    const Scene &scene = engine.render.getScene();
-    size_t triangles = 0;
-    for (const Model *model : scene.get_models())
-      triangles += model->mesh ? model->mesh->indices.size() / 3 : 0;
-    ImGui::TextDisabled("%d vật, %d tam giác, %d đèn, %d tiếng", static_cast<int>(scene.get_models().size()),
-                        static_cast<int>(triangles), static_cast<int>(scene.get_lights().size()),
-                        engine.audio.getVoiceCount());
-    if (ImGui::BeginTable("phần việc", 2, ImGuiTableFlags_RowBg)) {
-      for (const Profiler::Entry &entry : Profiler::get().getEntries()) {
-        ImGui::TableNextRow();
-        ImGui::TableNextColumn();
-        ImGui::TextUnformatted(entry.name.c_str());
-        ImGui::TableNextColumn();
-        char text[32];
-        snprintf(text, sizeof(text), "%.2f ms", entry.shown);
-        ImGui::ProgressBar(entry.shown / 16.7f, {-1, 0}, text);
-      }
-      ImGui::EndTable();
-    }
-  }
-  ImGui::End();
-}
+// ---------------------------- tài nguyên ----------------------------
 
 void Editor::Impl::refreshFiles() {
   if (ImGui::GetTime() - filesTime < 2)
@@ -1182,7 +1066,7 @@ void Editor::Impl::drawShortcuts() {
   if (ImGui::Begin("Phím tắt")) {
     static const std::vector<Shortcut> ALWAYS = {
         {"F1", "terminal: ô màu hoặc ký tự"}, {"F2", "đổi độ phân giải"},
-        {"F3", "bảng đo tốc độ, khung va chạm"}, {"F4", "vào hoặc thoát chế độ chụp ảnh"},
+        {"F3", "mở hoặc đóng cửa sổ Log: tốc độ, thông số, lỗi"}, {"F4", "vào hoặc thoát chế độ chụp ảnh"},
         {"F5", "lưu ảnh màn hình vào thư mục Ảnh"},
         {"F6", "bật tắt path tracing ngay lúc chơi"}, {"F12", "mở hoặc đóng cửa sổ này"},
         {"Esc", "thả chuột, bấm lần nữa để thoát game"}};

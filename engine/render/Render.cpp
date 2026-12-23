@@ -21,7 +21,8 @@ void Render::drawFrame(bool plain) {
     ProfileScope scope("đặt vật");
     poseModels(view);
   }
-  if (shadow && (!traced || !scene.get_particles().empty())) { // dò tia thì chỉ khói cần tới bóng này
+  shadowReady = shadow && !traced; // lúc dò tia chỉ khói cần tới bóng này, bỏ đi cho nhẹ
+  if (shadowReady) {
     ProfileScope scope("bóng nắng");
     drawSunShadow();
   }
@@ -140,7 +141,7 @@ Vec3 Render::lightAround(const Vec3 &position) const {
   Vec3 light = (shader.ambient(up) + shader.ambient(down)) * 0.5f;
   const Vec3 sun = shader.getDistantLight().getRadiance(position);
   if (sun.x > 0 || sun.y > 0 || sun.z > 0)
-    light = light + sun * (0.5f * (shadow ? shadow->lightAt(position, up) : 1.0f));
+    light = light + sun * (0.5f * (shadow && shadowReady ? shadow->lightAt(position, up) : 1.0f));
   for (const PointLight *lamp : scene.get_lights())
     light = light + lamp->getRadiance(position) * 0.5f;
   return light;

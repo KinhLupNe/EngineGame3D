@@ -166,6 +166,7 @@ private:
   };
   std::unique_ptr<Live> live;
   bool liveSmooth = true;
+  bool shadowReady = false; // khung này có vẽ bóng nắng không
 
   // tìm chỗ đứng và quả cầu bao quanh của mọi model, vật nào không cần tới thì bỏ sớm
   void poseModels(const View &view);

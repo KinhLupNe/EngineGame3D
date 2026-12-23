@@ -72,6 +72,9 @@ public:
     eyes.distance = 0;
     eyes.update(camera, player->getPosition() + Vec3(0, 1.62f, 0), engine.step,
                 [](const Vec3 &, const Vec3 &, float distance) { return distance; });
+    engine.stats.set("đứng ở", player->getPosition());
+    engine.stats.set("chạm đất", player->isOnGround());
+    engine.stats.set("vật đang chuyển động", physics->getAwakeCount());
     if (engine.debug)
       engine.render.setDebugLines(physics->debugLines(camera.pos, 25));
   }

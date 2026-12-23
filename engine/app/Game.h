@@ -7,6 +7,7 @@
 #define GAME_H
 #include "engine/app/Assets.h"
 #include "engine/app/Settings.h"
+#include "engine/app/Stats.h"
 #include "engine/app/Timers.h"
 #include "engine/audio/Audio.h"
 #include "engine/draw/Canvas.h"
@@ -39,6 +40,7 @@ struct Engine {
   // Phím riêng của game, hiện trong bảng Phím tắt của cửa sổ F12. Đặt trong start:
   //   engine.shortcuts = {{"F", "chém"}, {"Space", "nhảy"}};
   std::vector<Shortcut> shortcuts;
+  Stats stats;   // thông số của game, hiện trong cửa sổ Log (F3)
   Timers timers; // hẹn giờ, tính theo thời gian trong game
   MaterialLibrary materials{assets}; // vật liệu, tự đọc từ assets/materials.json
   Stage stage{render, assets, materials}; // màn chơi dựng bằng cửa sổ biên tập
@@ -47,7 +49,7 @@ struct Engine {
   float speed = 1;        // thời gian trong game trôi nhanh gấp mấy, 0.3 là quay chậm
   bool paused = false;    // tạm dừng: update và hẹn giờ nghỉ, chỉ updatePaused còn chạy
   bool running = true;    // đặt false để thoát
-  bool debug = false;     // đang bật bảng soi lỗi, F3 để bật tắt
+  bool debug = false;     // người dùng muốn xem khung va chạm, bật trong cửa sổ Log hay cửa sổ biên tập
   std::vector<std::string> options;
 
   explicit Engine(std::vector<std::string> options);
@@ -91,7 +93,7 @@ public:
 //   --mute      không ra tiếng
 //   --cpu       chế độ chụp ảnh tính bằng CPU thay vì card màn hình
 //   --here      dùng luôn terminal đang gõ lệnh, không mở cái mới chữ nhỏ
-// F2 đổi độ phân giải ngay trong lúc chơi. F3 bật tắt bảng soi lỗi: mỗi phần tốn mấy ms.
+// F2 đổi độ phân giải ngay trong lúc chơi. F3 mở cửa sổ Log: tốc độ, thông số, lỗi.
 // F4 chế độ chụp ảnh: thời gian đứng lại, bay tự do, vẽ bằng cách dò tia. F5 lưu ảnh màn hình.
 // F6 vừa chơi vừa dò tia (path tracing) bằng card màn hình.
 // F12 mở cửa sổ biên tập kiểu Godot, mở game với --editor thì có sẵn và game đứng yên chờ.

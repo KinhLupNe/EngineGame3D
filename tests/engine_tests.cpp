@@ -2,6 +2,7 @@
 #include "engine/anim/AnimatedModel.h"
 #include "engine/app/Assets.h"
 #include "engine/app/Settings.h"
+#include "engine/app/Stats.h"
 #include "engine/app/Timers.h"
 #include "engine/audio/Audio.h"
 #include "engine/data/Data.h"
@@ -14,6 +15,7 @@
 #include "engine/platform/FixedStep.h"
 #include "engine/platform/Input.h"
 #include "engine/platform/Parallel.h"
+#include "engine/platform/Profiler.h"
 #include "engine/platform/TerminalDisplay.h"
 #include "engine/platform/ImageFile.h"
 #include "engine/render/DayCycle.h"
@@ -367,6 +369,45 @@ static void testFixedStep() {
   const int during = stalled.advance(3.0);
   const int after = stalled.advance(1.0 / 60);
   check("khựng 3 giây không chạy đuổi theo", during == 5 && after <= 1);
+}
+
+static void testProfiler() {
+  Profiler profiler;
+  int counted = 0;
+  for (int i = 0; i < 5; i++) {
+    profiler.add("vẽ", 2);
+    profiler.add("vẽ", 1);
+    counted += profiler.endFrame();
+  }
+  check("đo tốc độ: bỏ ba khung đầu", counted == 2 && profiler.getHistory().size() == 2);
+  check("đo tốc độ: cộng dồn trong một khung", profiler.getHistory().back().parts.at(0) == 3);
+  profiler.add("vẽ", 500);
+  profiler.skipFrames();
+  check("mở cửa sổ không bị tính là game giật", !profiler.endFrame() && profiler.getHistory().size() == 2);
+  for (size_t i = 0; i < Profiler::KEPT + 10; i++)
+    profiler.endFrame();
+  check("đo tốc độ: chỉ nhớ số khung có hạn", profiler.getHistory().size() == Profiler::KEPT);
+
+  std::deque<Profiler::Frame> frames(198, {10, {}});
+  frames.push_back({40, {}});
+  frames.push_front({60, {}});
+  check("1% chậm nhất: lấy trung bình đúng mấy khung tệ nhất", std::abs(Profiler::slowestPercent(frames) - 20) < 0.01f);
+  check("1% chậm nhất: chưa có khung nào thì là 0", Profiler::slowestPercent({}) == 0);
+}
+
+static void testStats() {
+  Stats stats;
+  stats.set("tốc độ", 1.5f);
+  stats.set("số vật", 3);
+  stats.set("chạm đất", true);
+  stats.set("đứng ở", Vec3(1, -0.001f, 2));
+  for (int i = 0; i < 400; i++)
+    stats.endFrame();
+  stats.set("tốc độ", 2.0f);
+  const auto &items = stats.getItems();
+  check("thông số: cùng tên thì thay số cũ", items.size() == 4 && items[0].text == "2.00" && items[1].text == "3");
+  check("thông số: chữ và vị trí", items[2].text == "có" && items[3].text == "1.00   0.00   2.00");
+  check("thông số: chỉ số mới có đường, dài có hạn", items[0].history.size() == 300 && items[3].history.empty());
 }
 
 static void testColor() {
@@ -2428,6 +2469,8 @@ static void runAll() {
   testImageFile();
   testCurves();
   testFixedStep();
+  testProfiler();
+  testStats();
   testColor();
   testNoHoles();
   testSharedEdge();

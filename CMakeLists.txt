@@ -68,6 +68,8 @@ add_library(engine STATIC
         engine/draw/Font.cpp
         engine/editor/Editor.cpp
         engine/editor/EditorPanels.cpp
+        engine/editor/LogWindow.cpp
+        engine/editor/ToolWindow.cpp
         engine/math/Math.cpp
         engine/physics/Body.cpp
         engine/platform/AssetPath.cpp

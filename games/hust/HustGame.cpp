@@ -119,6 +119,10 @@ void HustGame::update(Engine &engine) {
     hour -= 24;
   setTimeOfDay(engine.render, hour);
 
+  engine.stats.set("đứng ở", cam.pos);
+  engine.stats.set("chạm đất", player.getBody().onGround);
+  engine.stats.set("mấy giờ", hour);
+
   // lửa bập bùng, mỗi ngọn một nhịp
   time += 1.0f / 60;
   for (size_t i = 0; i < torches.size(); i++)

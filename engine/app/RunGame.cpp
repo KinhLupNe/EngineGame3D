@@ -1,6 +1,7 @@
 #include "engine/app/Game.h"
 #include "engine/app/PhotoMode.h"
 #include "engine/editor/Editor.h"
+#include "engine/editor/LogWindow.h"
 #include "engine/platform/CrashHandler.h"
 #include "engine/platform/Log.h"
 #include "engine/platform/FixedStep.h"
@@ -45,45 +46,6 @@ std::optional<std::string> Engine::option(const std::string &name) const {
 
 void Engine::change(std::unique_ptr<Game> next) { this->next = std::move(next); }
 
-// Bảng soi lỗi ở góc trên trái
-static void drawDebug(Engine &engine, Canvas &canvas, const Font &font) {
-  const auto &entries = Profiler::get().getEntries();
-  const Scene &scene = engine.render.getScene();
-  size_t triangles = 0, particles = 0;
-  for (const Model *model : scene.get_models())
-    if (model->mesh)
-      triangles += model->mesh->indices.size() / 3;
-  for (const Particles *cloud : scene.get_particles())
-    particles += cloud->getParticles().size();
-  std::vector<std::pair<std::string, std::string>> rows;
-  for (const Profiler::Entry &entry : entries) {
-    char number[32];
-    std::snprintf(number, sizeof(number), "%.1f ms", entry.shown);
-    rows.emplace_back(entry.name, number);
-  }
-  rows.emplace_back("vật", std::to_string(scene.get_models().size()));
-  rows.emplace_back("tam giác", std::to_string(triangles));
-  rows.emplace_back("đèn đang bật", std::to_string(scene.get_lights().size()));
-  rows.emplace_back("hạt", std::to_string(particles));
-  rows.emplace_back("tiếng", std::to_string(engine.audio.getVoiceCount()));
-
-  int left = 0, right = 0;
-  for (const auto &[name, value] : rows) {
-    left = (std::max)(left, font.measure(name));
-    right = (std::max)(right, font.measure(value));
-  }
-  // khung hình thấp thì ép các dòng sát lại cho đủ
-  const int line = std::clamp((canvas.getHeight() - 5) / static_cast<int>(rows.size()), 8,
-                              font.getLineHeight() - 2);
-  const int width = left + right + 14;
-  canvas.fillRect({0, 0, width, static_cast<int>(rows.size()) * line + 5}, {0, 0, 0}, 0.6f);
-  for (size_t i = 0; i < rows.size(); i++) {
-    const int y = 1 + static_cast<int>(i) * line;
-    canvas.drawText(font, rows[i].first, 4, y, {{200, 210, 220}});
-    canvas.drawText(font, rows[i].second, width - 4, y, {{255, 230, 120}, 1, true, Align::RIGHT});
-  }
-}
-
 // Lưu khung hình vào thư mục Ảnh của người chơi, trả về dòng để báo lên màn hình
 static std::string takePicture(const FrameBuffer &frame) {
   PWSTR pictures = nullptr;
@@ -107,6 +69,26 @@ static std::string takePicture(const FrameBuffer &frame) {
     return "Không lưu được ảnh";
   }
   return "Đã lưu vào thư mục Ảnh";
+}
+
+// Khung hình nào khựng hẳn thì ghi vào nhật ký, kèm phần việc tốn nhất, để sau này còn lần ra
+static void reportSlowFrame() {
+  using Clock = std::chrono::steady_clock;
+  static auto quietUntil = Clock::now();
+  const auto now = Clock::now();
+  const Profiler::Frame &frame = Profiler::get().getHistory().back();
+  if (frame.interval < 60 || now < quietUntil)
+    return;
+  quietUntil = now + std::chrono::seconds(5);
+  const auto worst = std::max_element(frame.parts.begin(), frame.parts.end());
+  char text[256];
+  if (worst != frame.parts.end() && *worst > frame.interval * 0.3f)
+    std::snprintf(text, sizeof(text), "Khựng %.0f ms, tốn nhất là \"%s\" %.0f ms", frame.interval,
+                  Profiler::get().getEntries()[worst - frame.parts.begin()].name.c_str(), *worst);
+  else
+    std::snprintf(text, sizeof(text), "Khựng %.0f ms, game không tính nhiều, chắc máy bận",
+                  frame.interval);
+  Log::warn(text);
 }
 
 static void play(const GameConfig &config, Engine &engine, Game &first) {
@@ -153,6 +135,7 @@ static void play(const GameConfig &config, Engine &engine, Game &first) {
     engine.audio.stopAll();
     engine.stage.clear();
     engine.shortcuts.clear();
+    engine.stats.clear();
     engine.speed = 1;
     engine.paused = false;
     owned = std::move(engine.next);
@@ -206,14 +189,17 @@ static void play(const GameConfig &config, Engine &engine, Game &first) {
     return false;
   };
 
+  GameHold hold;
   std::unique_ptr<Editor> editor;
+  std::unique_ptr<LogWindow> logWindow;
   const auto openEditor = [&](bool held) {
     for (Display *display : displays) {
       display->releaseMouse();
       display->waitForClick();
     }
     try {
-      editor = std::make_unique<Editor>(engine, config.title, held);
+      editor = std::make_unique<Editor>(engine, hold, config.title, held);
+      Profiler::get().skipFrames();
     } catch (const std::exception &error) {
       Log::error(std::string("Không mở được cửa sổ biên tập: ") + error.what());
     }
@@ -221,7 +207,37 @@ static void play(const GameConfig &config, Engine &engine, Game &first) {
   if (engine.option("--editor") || (config.openEditor && !engine.option("--play")))
     openEditor(true);
 
-  // Lỗi trong code của game: đang mở cửa sổ biên tập thì đứng lại cho xem, không thì thoát như cũ
+  // đóng cửa sổ biên tập thì không còn gì giữ game lại nữa
+  const auto closeEditor = [&] {
+    editor.reset();
+    if (hold.error.empty() || !logWindow)
+      hold = {};
+  };
+  // mở hay đóng theo engine.settings.logWindow, để phím F3, nút trong cửa sổ biên tập và lần chơi
+  // sau đều dùng chung một chỗ
+  const auto followLogWindow = [&] {
+    if (engine.settings.logWindow == (logWindow != nullptr))
+      return;
+    if (logWindow) {
+      logWindow.reset();
+      if (!editor)
+        hold = {};
+      return;
+    }
+    for (Display *display : displays) {
+      display->releaseMouse();
+      display->waitForClick();
+    }
+    try {
+      logWindow = std::make_unique<LogWindow>(engine, hold, config.title);
+      Profiler::get().skipFrames();
+    } catch (const std::exception &error) {
+      Log::error(std::string("Không mở được cửa sổ Log: ") + error.what());
+      engine.settings.logWindow = false;
+    }
+  };
+
+  // Lỗi trong code của game: đang mở cửa sổ công cụ thì đứng lại cho xem, không thì thoát như cũ
   const auto guarded = [&](const char *where, auto work) {
     try {
       work();
@@ -238,9 +254,10 @@ static void play(const GameConfig &config, Engine &engine, Game &first) {
         at = end + 1;
       }
       Log::error(text);
-      if (!editor)
+      if (!editor && !logWindow)
         throw;
-      editor->stopOnError(error.what());
+      hold.held = true;
+      hold.error = error.what();
     }
   };
 
@@ -267,11 +284,19 @@ static void play(const GameConfig &config, Engine &engine, Game &first) {
     if (editor) {
       editor->poll();
       if (!editor->isOpen())
-        editor.reset();
+        closeEditor();
     }
+    if (logWindow) {
+      logWindow->poll();
+      if (!logWindow->isOpen())
+        engine.settings.logWindow = false;
+    }
+    if (engine.input.takePress(Key::F3))
+      engine.settings.logWindow = !engine.settings.logWindow;
+    followLogWindow();
     if (engine.input.takePress(Key::F12)) {
       if (editor)
-        editor.reset();
+        closeEditor();
       else
         openEditor(false);
     }
@@ -284,10 +309,6 @@ static void play(const GameConfig &config, Engine &engine, Game &first) {
     }
     if (engine.input.takePress(Key::F1) && terminal)
       terminal->toggleMode();
-    if (engine.input.takePress(Key::F3)) {
-      engine.debug = !engine.debug;
-      engine.render.setDebugLines({});
-    }
     if (engine.input.takePress(Key::F4)) {
       if (photo.isActive())
         photo.leave(engine);
@@ -329,8 +350,8 @@ static void play(const GameConfig &config, Engine &engine, Game &first) {
         engine.step = engine.speed / config.stepsPerSecond;
         if (photo.isActive()) {
           photo.update(engine);
-        } else if (editor && editor->holdsGame()) {
-          // cửa sổ biên tập đang giữ, game đứng yên
+        } else if (editor ? editor->holdsGame() : hold.held) {
+          // cửa sổ công cụ đang giữ, game đứng yên
         } else if (engine.paused) {
           guarded("updatePaused", [&] { game->updatePaused(engine); });
         } else {
@@ -360,8 +381,6 @@ static void play(const GameConfig &config, Engine &engine, Game &first) {
         noticeEnd = std::chrono::steady_clock::now() + std::chrono::seconds(2);
         wantPicture = false;
       }
-      if (engine.debug)
-        drawDebug(engine, canvas, smallFont());
       if (std::chrono::steady_clock::now() < noticeEnd)
         canvas.drawText(smallFont(), notice, canvas.getWidth() / 2, 6,
                         {{255, 226, 120}, 1, true, Align::CENTER});
@@ -375,7 +394,13 @@ static void play(const GameConfig &config, Engine &engine, Game &first) {
       ProfileScope scope("cửa sổ biên tập");
       editor->draw();
     }
-    Profiler::get().endFrame(static_cast<double>(steps) / config.stepsPerSecond);
+    if (logWindow) {
+      ProfileScope scope("cửa sổ Log");
+      logWindow->draw();
+    }
+    engine.stats.endFrame();
+    if (Profiler::get().endFrame())
+      reportSlowFrame();
 
     if (currentTime - titleTime >= std::chrono::seconds(1)) {
       keepSettings();
@@ -385,7 +410,7 @@ static void play(const GameConfig &config, Engine &engine, Game &first) {
       for (Display *display : displays)
         display->setTitle(config.title + L" " + std::to_wstring(frame.getWidth()) + L"x" +
                           std::to_wstring(frame.getHeight()) + L" - " + std::to_wstring(display->takeShownFrames()) +
-                          L" hình/giây - " + hint + L" - F12 xem phím tắt");
+                          L" hình/giây - " + hint + L" - F3 thông số, F12 biên tập");
       titleTime = currentTime;
     }
   }

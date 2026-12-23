@@ -158,7 +158,7 @@ Game tự mở một terminal riêng chữ nhỏ, đủ 320 x 180 điểm. Máy 
 | `F` | bật tắt bay, khi bay thì `dấu cách` lên, `Shift` xuống |
 | `F1` | terminal đổi giữa ô màu và ký tự |
 | `F2` | đổi độ phân giải |
-| `F3` | bảng soi lỗi: mỗi phần tốn mấy ms, bao nhiêu vật, đèn, hạt, tiếng |
+| `F3` | mở hay đóng cửa sổ Log: tốc độ, thông số của game, lỗi |
 | `F4` | chế độ chụp ảnh, bấm lần nữa để chơi tiếp |
 | `F5` | lưu ảnh màn hình vào thư mục Ảnh\EngineGame3D |
 | `T` | giữ để thời gian trôi nhanh |
@@ -168,7 +168,27 @@ Game tự mở một terminal riêng chữ nhỏ, đủ 320 x 180 điểm. Máy 
 
 Có rất nhiều game mà tôi sẽ phát triển dựa vào engine này, bạn vào thư mục game, chỉ cần gọi ra là trải nghiệm game đó
 
-Cảnh vật lý: chạy `out\build\x64-release\games\physics_demo\physics_demo.exe`. Chuột trái bắn bóng, chuột phải bắn thùng, `F` chém kiếm, `V` đổi góc nhìn thứ nhất và thứ ba, lăn chuột để lùi xa hay lại gần, giữ `C` để phóng to, `R` dựng lại. `N` đổi ngày đêm, `L` bật tắt đèn pin, giữ `G` để quay chậm, `P` tạm dừng, `K` lưu chỗ đứng, `J` về chỗ đã lưu, `F3` xem khung va chạm. Thêm `--night` để vào thẳng ban đêm.
+Cảnh vật lý: chạy `out\build\x64-release\games\physics_demo\physics_demo.exe`. Chuột trái bắn bóng, chuột phải bắn thùng, `F` chém kiếm, `V` đổi góc nhìn thứ nhất và thứ ba, lăn chuột để lùi xa hay lại gần, giữ `C` để phóng to, `R` dựng lại. `N` đổi ngày đêm, `L` bật tắt đèn pin, giữ `G` để quay chậm, `P` tạm dừng, `K` lưu chỗ đứng, `J` về chỗ đã lưu. Xem khung va chạm: bật trong cửa sổ Log hoặc cửa sổ biên tập. Thêm `--night` để vào thẳng ban đêm.
+
+### Cửa sổ Log
+
+Bấm `F3` ở bất kỳ game nào. Cửa sổ này đứng riêng, không vẽ gì lên game, nhớ chỗ đứng và tự mở lại lần sau.
+
+| Bảng | Để làm gì |
+|---|---|
+| Khung hình | hình/giây, 1% khung chậm nhất, biểu đồ từng khung. Rê chuột vào một cột để xem khung đó tốn vào đâu |
+| Phần việc | mỗi phần tốn mấy ms, trung bình và lúc nặng nhất |
+| Của game | thông số do game tự khai |
+| Cảnh và máy | số vật, tam giác, đèn, bộ nhớ, CPU, card |
+| Nhật ký | lỗi, nhắc nhở, tin, kèm file và dòng code. Khung hình nào khựng cũng được ghi lại |
+
+`Ghi ra file` lưu số đo từng khung vào `toc-do.csv`, mở bằng Excel được. Game bị lỗi lúc cửa sổ này đang mở thì đứng lại và hiện lỗi, bấm `Chạy tiếp` để thử tiếp.
+
+Muốn xem một số trong game của bạn thì gọi mỗi bước:
+
+```cpp
+engine.stats.set("tốc độ", speed);
+```
 
 ### Cửa sổ biên tập
 
@@ -182,10 +202,8 @@ Bấm `F12` ở bất kỳ game nào, hoặc mở game với `--editor`. Cửa s
 | Màn hình | bấm để chọn vật, `W` dời, `E` xoay, `R` co giãn. Giữ chuột phải để bay |
 | Thuộc tính | vị trí, vật liệu, vật lý, đèn, hạt, động tác của thứ đang chọn |
 | Vật liệu | kho vật liệu dùng chung. Sửa một cái là mọi vật dùng nó đổi theo. Kéo thả lên vật được |
-| Nhật ký | lỗi, nhắc nhở, tin, kèm file và dòng code |
 | Phím tắt | mọi phím đang dùng được, gồm cả phím riêng của game |
 | Cài đặt | độ phân giải, âm lượng, card hay CPU, khử nhiễu, ống kính. Tự lưu |
-| Tốc độ | mỗi phần của khung hình tốn mấy ms |
 
 `Chạy` cho game chạy, `Dừng` trả các vật về chỗ cũ, `Một bước` đi đúng một bước. `Ctrl+S` lưu, `Ctrl+Z` hoàn tác, `Ctrl+D` nhân đôi. Màn lưu vào `games/<tên>/assets`, kho vật liệu là `materials.json` cùng chỗ.
 
