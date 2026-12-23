@@ -12,6 +12,8 @@ Lời nhắn : Dự án code chay lớn nhất mà tôi từng code, từ lượ
 
 ![Hiện trong cửa sổ](./assets/demo-cua-so.png)
 
+![Mặt cong và bóng đổ](./assets/demo-mat-cong.png)
+
 ![Hiện bằng ký tự trong terminal](./assets/demo-ky-tu.png)
 
 Phiên bản đầu tiên, chỉ có ký tự:

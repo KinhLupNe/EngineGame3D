@@ -48,6 +48,14 @@ void Game::init() {
   cube.color = {245, 176, 40};
   models.emplace_back(cube);
 
+  // hai cột trụ đội quả cầu ở hai góc trước
+  auto pillarMesh = std::make_shared<Mesh>(Mesh::createCylinder(0.5f, 2.0f));
+  auto ballMesh = std::make_shared<Mesh>(Mesh::createSphere(0.9f));
+  for (float x : {1.5f, 15.5f}) {
+    models.emplace_back(Vec3(x, 2.0f, 11.5f), pillarMesh).color = {176, 170, 158};
+    models.emplace_back(Vec3(x, 3.8f, 11.5f), ballMesh).color = {64, 132, 214};
+  }
+
   for (auto &model : models) {
     gameRender.loadModelToGame(model);
   }

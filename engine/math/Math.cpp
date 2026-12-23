@@ -50,10 +50,9 @@ Vec3 Vec3::operator*(const float &t) const {
 float Vec3::multi(const Vec3 &a, const Vec3 &b) {
   return a.x * b.x + a.y * b.y + a.z * b.z;
 }
-Vec3 Vec3::normalize() {
-  float l = sqrt(x * x + y * y + z * z);
-  Vec3 res = Vec3(x / l, y / l, z / l);
-  return res;
+Vec3 Vec3::normalize() const {
+  const float l = sqrt(x * x + y * y + z * z);
+  return l > 0 ? Vec3(x / l, y / l, z / l) : *this;
 }
 
 float Vec3::crossPro(const Vec3 &a, const Vec3 &b, const Vec3 &c) {

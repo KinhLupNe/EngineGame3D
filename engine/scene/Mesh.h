@@ -15,10 +15,20 @@ public:
   // độ thoáng ở từng góc tam giác, khớp thứ tự với indices, bỏ trống thì coi như thoáng hết
   std::vector<float> cornerOcclusion;
 
+  // Mặt cong: sáng tối chuyển mượt theo pháp tuyến của các đỉnh.
+  // Tắt thì mỗi tam giác là một mặt phẳng, như khối vuông.
+  bool smooth = false;
+
   static Mesh createTriangle(Vec3 a, Vec3 b, Vec3 c);
 
   // static Mesh createRectangle();
   static Mesh createCube(float const &w, float const &h, float const &l);
+
+  // segments: chia vòng tròn thành mấy đoạn, càng nhiều càng tròn mà càng tốn tam giác
+  static Mesh createSphere(float radius, int segments = 24);
+
+  // hình trụ đứng, tâm ở giữa, có nắp hai đầu
+  static Mesh createCylinder(float radius, float height, int segments = 24);
 
   Mesh();
 

@@ -32,7 +32,8 @@ public:
   static float multi(const Vec3 &a, const Vec3 &b);
   void rotationVec3(float radX, float radY, float radZ);
 
-  Vec3 normalize();
+  // vectơ 0 thì trả về chính nó, vì nó không có hướng
+  Vec3 normalize() const;
   static float crossPro(const Vec3 &a, const Vec3 &b, const Vec3 &c);
 };
 

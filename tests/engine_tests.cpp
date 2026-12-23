@@ -111,6 +111,48 @@ static void testOcclusion() {
   check("chỉ góc sát khối bên cạnh mới tối", nearDark && farBright);
 }
 
+// Lưới kín quay mặt ra ngoài: cạnh nào cũng có đúng một cạnh ngược chiều đi cùng,
+// và thể tích tính theo chiều các mặt phải dương.
+static bool isClosed(const Mesh &mesh, float &volume) {
+  std::vector<std::pair<Vec3, Vec3>> edges;
+  volume = 0;
+  for (size_t k = 0; k < mesh.indices.size(); k += 3) {
+    Vec3 p[3];
+    for (int i = 0; i < 3; i++)
+      p[i] = mesh.vertices[mesh.indices[k + i]].positon;
+    volume += Vec3::multi(p[0], p[1] * p[2]) / 6;
+    for (int i = 0; i < 3; i++)
+      edges.push_back({p[i], p[(i + 1) % 3]});
+  }
+  for (const auto &edge : edges)
+    if (std::count(edges.begin(), edges.end(), std::pair(edge.second, edge.first)) != 1)
+      return false;
+  return true;
+}
+
+static void testCurves() {
+  float volume;
+  check("hình cầu kín, đúng thể tích",
+        isClosed(Mesh::createSphere(1, 48), volume) && volume > 4.10f && volume < 4.19f);
+  check("hình trụ kín, đúng thể tích",
+        isClosed(Mesh::createCylinder(1, 2, 48), volume) && volume > 6.20f && volume < 6.29f);
+
+  // cắt ngang quả cầu: mặt cong đổi sáng từng chút, mặt phẳng thì nhảy bậc
+  const auto biggestStep = [](bool smooth) {
+    auto mesh = std::make_shared<Mesh>(Mesh::createSphere(1.5f, 16));
+    mesh->smooth = smooth;
+    Model ball(Vec3(0, 0, 0), mesh);
+    const Image image = draw({&ball});
+    int step = 0;
+    for (int x = SIZE / 2 - 8; x < SIZE / 2 + 8; x++)
+      step = (std::max)(step, std::abs(image[SIZE / 2 * SIZE + x].light -
+                                       image[SIZE / 2 * SIZE + x + 1].light));
+    return step;
+  };
+  const int smooth = biggestStep(true), flat = biggestStep(false);
+  check("mặt cong sáng tối chuyển mượt", smooth * 2 < flat);
+}
+
 static void testShadow() {
   // nhìn thẳng xuống một tấm nền, mặt trời ở ngay trên đầu hơi lệch
   World world(9, 1, 9);
@@ -280,6 +322,7 @@ int main() {
   testLighting();
   testOcclusion();
   testShadow();
+  testCurves();
   testFixedStep();
   testColor();
   testNoHoles();

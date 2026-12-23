@@ -38,7 +38,7 @@ void Render::drawShadows() {
 
 // Lượt 2: tìm xem mỗi điểm ảnh nhìn thấy mặt nào
 void Render::drawSurfaces() {
-  std::fill(surfaces.begin(), surfaces.end(), Surface{100.0f, NO_FACE, 1.0f});
+  std::fill(surfaces.begin(), surfaces.end(), Surface{100.0f, NO_FACE, 0.0f, 0.0f});
   faces.clear();
   // Những thứ không đổi trong cả khung hình: tính một lần ở đây
   const Mat4 viewProjection = scene.get_camera()->getProjectionMatrix() *
@@ -59,6 +59,15 @@ void Render::drawModel(const Model &model, const Mat4 &viewProjection, const Mat
   clipPositions.clear();
   for (const Vertex &vertex : mesh.vertices)
     clipPositions.push_back(Pipeline::vertexShader(vertex.positon, mvp));
+  // đèn nằm trong thế giới nên pháp tuyến cũng phải xoay theo vật
+  const auto toWorld = [&](const Vec3 &local) {
+    const Vec4 world = normalMatrix * Vec4(local.x, local.y, local.z, 0.0f);
+    return Vec3(world.x, world.y, world.z).normalize();
+  };
+  normals.clear();
+  if (mesh.smooth)
+    for (const Vertex &vertex : mesh.vertices)
+      normals.push_back(toWorld(vertex.normalize));
 
   const int width = frameBuffer.getWidth(), height = frameBuffer.getHeight();
   for (size_t k = 0; k + 2 < mesh.indices.size(); k += 3) {
@@ -70,25 +79,22 @@ void Render::drawModel(const Model &model, const Mat4 &viewProjection, const Mat
       continue;
 
     // Mặt phẳng và mặt trời ở xa vô tận nên cả tam giác nhận nắng như nhau.
-    // Đèn nằm trong thế giới nên pháp tuyến cũng phải xoay theo vật.
     const Vec3 &a = mesh.vertices[i0].positon, &b = mesh.vertices[i1].positon,
                &c = mesh.vertices[i2].positon;
-    const Vec3 local = (b - a) * (c - b);
-    const Vec4 world = normalMatrix * Vec4(local.x, local.y, local.z, 0.0f);
-    const Vec3 normal = Vec3(world.x, world.y, world.z).normalize();
     const size_t triangle = k / 3;
-    const uint32_t face = static_cast<uint32_t>(faces.size());
-    faces.push_back({normal, shader.direct(normal),
-                     triangle < mesh.triangleColors.size() ? mesh.triangleColors[triangle]
-                                                           : model.color});
-
-    float open0 = 1, open1 = 1, open2 = 1;
-    if (!mesh.cornerOcclusion.empty()) {
-      open0 = mesh.cornerOcclusion[k];
-      open1 = mesh.cornerOcclusion[k + 1];
-      open2 = mesh.cornerOcclusion[k + 2];
+    const uint32_t faceIndex = static_cast<uint32_t>(faces.size());
+    Face &face = faces.emplace_back();
+    face.normal = toWorld((b - a) * (c - b));
+    face.direct = shader.direct(face.normal);
+    face.color = triangle < mesh.triangleColors.size() ? mesh.triangleColors[triangle]
+                                                       : model.color;
+    face.smooth = mesh.smooth;
+    const uint32_t corner[3] = {i0, i1, i2};
+    for (int i = 0; i < 3; i++) {
+      face.open[i] = mesh.cornerOcclusion.empty() ? 1.0f : mesh.cornerOcclusion[k + i];
+      if (mesh.smooth)
+        face.corners[i] = normals[corner[i]];
     }
-    const bool sameOcclusion = open0 == open1 && open1 == open2;
 
     ScreenPoint points[ClipPolygon::MAX_VERTICES];
     for (int i = 0; i < polygon.count; i++)
@@ -99,24 +105,18 @@ void Render::drawModel(const Model &model, const Mat4 &viewProjection, const Mat
       // rồi chia lại, không thì mặt nghiêng sẽ bị méo.
       const ClipVertex &p = polygon.vertices[0], &q = polygon.vertices[i],
                        &r = polygon.vertices[i + 1];
-      const auto openAt = [&](const ClipVertex &v) {
-        return (open0 + v.b * (open1 - open0) + v.c * (open2 - open0)) / v.position.w;
-      };
       const float invP = 1 / p.position.w, invQ = 1 / q.position.w, invR = 1 / r.position.w;
-      const float openP = openAt(p), openQ = openAt(q), openR = openAt(r);
+      const float bP = p.b * invP, bQ = q.b * invQ, bR = r.b * invR;
+      const float cP = p.c * invP, cQ = q.c * invQ, cR = r.c * invR;
 
       rasterizeTriangle(points[0], points[i], points[i + 1], width, height,
                         [&](int x, int y, float z, float wq, float wr) {
                           Surface &surface = surfaces[static_cast<size_t>(y) * width + x];
                           if (z >= surface.depth)
                             return;
-                          surface.depth = z;
-                          surface.face = face;
-                          surface.occlusion =
-                              sameOcclusion
-                                  ? open0
-                                  : (openP + wq * (openQ - openP) + wr * (openR - openP)) /
-                                        (invP + wq * (invQ - invP) + wr * (invR - invP));
+                          const float w = 1 / (invP + wq * (invQ - invP) + wr * (invR - invP));
+                          surface = {z, faceIndex, (bP + wq * (bQ - bP) + wr * (bR - bP)) * w,
+                                     (cP + wq * (cQ - cP) + wr * (cR - cP)) * w};
                         });
     }
   }
@@ -143,22 +143,29 @@ void Render::light() {
         continue;
       }
       const Face &face = faces[surface.face];
+      // giá trị tại điểm này, pha từ giá trị ở ba góc tam giác
+      const auto blend = [&](const auto &v) {
+        return v[0] + (v[1] - v[0]) * surface.b + (v[2] - v[0]) * surface.c;
+      };
+      const float open = blend(face.open);
+      const Vec3 normal = face.smooth ? blend(face.corners).normalize() : face.normal;
+      const Vec3 direct = face.smooth ? shader.direct(normal) : face.direct;
 
       float sun = 1;
-      if (shadow && (face.direct.x > 0 || face.direct.y > 0 || face.direct.z > 0)) {
+      if (shadow && (direct.x > 0 || direct.y > 0 || direct.z > 0)) {
         // đi ngược từ độ sâu ra vị trí thật trong thế giới
         const float distance =
             2 * zFar * zNear / (zFar + zNear - (surface.depth * 2 - 1) * (zFar - zNear));
         const Vec3 direction = rowDirection + right * (((x + 0.5f) * 2 / width - 1) * halfWidth);
-        sun = shadow->lightAt(camera.pos + direction * distance, face.normal);
+        sun = shadow->lightAt(camera.pos + direction * distance, normal);
       }
 
       const auto total = [&](float direct, float ambient) {
-        return (std::min)(1.0f, (direct * sun + ambient) * surface.occlusion);
+        return (std::min)(1.0f, (direct * sun + ambient) * open);
       };
-      const float r = total(face.direct.x, ambient.x);
-      const float g = total(face.direct.y, ambient.y);
-      const float b = total(face.direct.z, ambient.z);
+      const float r = total(direct.x, ambient.x);
+      const float g = total(direct.y, ambient.y);
+      const float b = total(direct.z, ambient.z);
       const auto mix = [](uint8_t channel, float amount) {
         return static_cast<uint8_t>(channel * amount + 0.5f);
       };

@@ -1,5 +1,6 @@
 #include "engine/scene/Mesh.h"
 #include "engine/scene/Vertex.h"
+#include <cmath>
 
 Mesh::Mesh() = default;
 Mesh Mesh::createTriangle(Vec3 a, Vec3 b, Vec3 c) {
@@ -26,4 +27,69 @@ Mesh Mesh::createCube(float const &w, float const &h, float const &l) {
                6, 4, 7, 6, 5, 4, 6, 7, 3, 6, 3, 2, 6, 2, 1, 6, 1, 5};
   return m;
 }
+
+static const float PI = 3.14159265f;
+
+Mesh Mesh::createSphere(float radius, int segments) {
+  Mesh m;
+  m.smooth = true;
+  const int rings = segments / 2; // chia theo chiều dọc, từ cực dưới lên cực trên
+  // mỗi cực chỉ có một đỉnh, các vòng ở giữa mỗi vòng có segments đỉnh
+  const auto add = [&](const Vec3 &normal) { m.vertices.emplace_back(normal * radius, normal); };
+  add(Vec3(0, -1, 0));
+  for (int ring = 1; ring < rings; ring++) {
+    const float angle = PI * ring / rings;
+    for (int i = 0; i < segments; i++) {
+      const float turn = 2 * PI * i / segments;
+      add(Vec3(std::sin(angle) * std::cos(turn), -std::cos(angle), std::sin(angle) * std::sin(turn)));
+    }
+  }
+  add(Vec3(0, 1, 0));
+
+  const uint32_t top = static_cast<uint32_t>(m.vertices.size()) - 1;
+  const auto at = [&](int ring, int i) {
+    if (ring == 0)
+      return uint32_t{0};
+    if (ring == rings)
+      return top;
+    return static_cast<uint32_t>(1 + (ring - 1) * segments + i % segments);
+  };
+  for (int ring = 0; ring < rings; ring++)
+    for (int i = 0; i < segments; i++) {
+      const uint32_t a = at(ring, i), b = at(ring, i + 1);
+      const uint32_t c = at(ring + 1, i + 1), d = at(ring + 1, i);
+      if (ring < rings - 1) // sát cực trên, hai đỉnh c và d trùng nhau
+        m.indices.insert(m.indices.end(), {a, d, c});
+      if (ring > 0) // sát cực dưới, hai đỉnh a và b trùng nhau
+        m.indices.insert(m.indices.end(), {a, c, b});
+    }
+  return m;
+}
+
+Mesh Mesh::createCylinder(float radius, float height, int segments) {
+  Mesh m;
+  m.smooth = true;
+  // Thân và nắp có đỉnh riêng dù cùng vị trí: thân thì cong, còn nắp phẳng và mép sắc.
+  // Mỗi đoạn có 4 đỉnh: thân dưới, thân trên, nắp dưới, nắp trên.
+  for (int i = 0; i < segments; i++) {
+    const float turn = 2 * PI * i / segments;
+    const Vec3 side(std::cos(turn), 0, std::sin(turn));
+    const Vec3 low = side * radius - Vec3(0, height / 2, 0), high = low + Vec3(0, height, 0);
+    m.vertices.emplace_back(low, side);
+    m.vertices.emplace_back(high, side);
+    m.vertices.emplace_back(low, Vec3(0, -1, 0));
+    m.vertices.emplace_back(high, Vec3(0, 1, 0));
+  }
+  const uint32_t bottom = static_cast<uint32_t>(m.vertices.size());
+  m.vertices.emplace_back(Vec3(0, -height / 2, 0), Vec3(0, -1, 0));
+  m.vertices.emplace_back(Vec3(0, height / 2, 0), Vec3(0, 1, 0));
+  for (int i = 0; i < segments; i++) {
+    const uint32_t a = 4 * i, b = 4 * ((i + 1) % segments);
+    m.indices.insert(m.indices.end(), {a, a + 1, b + 1, a, b + 1, b});         // thân
+    m.indices.insert(m.indices.end(), {bottom, a + 2, b + 2});                 // nắp dưới
+    m.indices.insert(m.indices.end(), {bottom + 1, b + 3, a + 3});             // nắp trên
+  }
+  return m;
+}
+
 Mesh::~Mesh() = default;
