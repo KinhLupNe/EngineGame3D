@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.15)
+cmake_minimum_required(VERSION 3.24)
 
 project(EngineGame3D LANGUAGES CXX)
 
@@ -8,6 +8,28 @@ endif ()
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+# ---------------- Jolt Physics (giấy phép MIT), CMake tự tải về khi build lần đầu ----------------
+include(FetchContent)
+set(USE_STATIC_MSVC_RUNTIME_LIBRARY OFF CACHE BOOL "" FORCE)
+set(OVERRIDE_CXX_FLAGS OFF CACHE BOOL "" FORCE)
+set(INTERPROCEDURAL_OPTIMIZATION OFF CACHE BOOL "" FORCE)
+set(ENABLE_ALL_WARNINGS OFF CACHE BOOL "" FORCE)
+set(ENABLE_INSTALL OFF CACHE BOOL "" FORCE)
+set(GENERATE_DEBUG_SYMBOLS OFF CACHE BOOL "" FORCE)
+set(FLOATING_POINT_EXCEPTIONS_ENABLED OFF CACHE BOOL "" FORCE)
+foreach (UNUSED DEBUG_RENDERER_IN_DEBUG_AND_RELEASE PROFILER_IN_DEBUG_AND_RELEASE ENABLE_OBJECT_STREAM
+        JPH_USE_DX12 JPH_USE_VK JPH_USE_CPU_COMPUTE)
+    set(${UNUSED} OFF CACHE BOOL "" FORCE)
+endforeach ()
+FetchContent_Declare(JoltPhysics
+        URL https://github.com/jrouwe/JoltPhysics/archive/refs/tags/v5.7.0.tar.gz
+        URL_HASH SHA256=9a0a405f2375dc4bd9f72486c56e1cbc7794c6a62e42fc48fadea45dfc93dacc
+        DOWNLOAD_EXTRACT_TIMESTAMP OFF
+        SOURCE_SUBDIR Build
+)
+FetchContent_MakeAvailable(JoltPhysics)
+
 # Release: cho phép gộp hàm giữa các file .cpp (Vec3, Mat4... nằm trong Math.cpp)
 set(CMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE ON)
 
@@ -20,6 +42,7 @@ include_directories(${CMAKE_SOURCE_DIR})
 
 # ---------------- engine: dùng chung, không được gọi tới modules hay games ----------------
 add_library(engine STATIC
+        engine/app/RunGame.cpp
         engine/math/Math.cpp
         engine/physics/Body.cpp
         engine/platform/AssetPath.cpp
@@ -45,6 +68,10 @@ add_library(engine STATIC
         engine/scene/Scene.cpp
 )
 
+# vật lý để riêng, vì chỉ file này được biết tới Jolt
+add_library(physics STATIC engine/physics/Physics.cpp)
+target_link_libraries(physics PUBLIC engine PRIVATE Jolt)
+
 # ---------------- modules: phần phụ, chỉ một số thể loại game cần ----------------
 # thế giới ghép từ khối vuông
 add_library(voxel STATIC
@@ -57,22 +84,26 @@ target_link_libraries(voxel PUBLIC engine)
 # add_game(tên file.cpp...): biên dịch games/<tên> và chép assets ra cạnh file chạy
 function(add_game NAME)
     add_executable(${NAME} ${ARGN})
-    target_link_libraries(${NAME} PRIVATE engine)
+    target_link_libraries(${NAME} PRIVATE engine physics)
     set_target_properties(${NAME} PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/games/${NAME})
-    add_custom_command(TARGET ${NAME} POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_directory
-            ${CMAKE_SOURCE_DIR}/games/${NAME}/assets $<TARGET_FILE_DIR:${NAME}>/assets)
+    if (EXISTS ${CMAKE_SOURCE_DIR}/games/${NAME}/assets)
+        add_custom_command(TARGET ${NAME} POST_BUILD
+                COMMAND ${CMAKE_COMMAND} -E copy_directory
+                ${CMAKE_SOURCE_DIR}/games/${NAME}/assets $<TARGET_FILE_DIR:${NAME}>/assets)
+    endif ()
 endfunction()
 
 add_game(hust
         games/hust/main.cpp
         games/hust/Blocks.cpp
-        games/hust/Game.cpp
-        games/hust/GameRender.cpp
+        games/hust/HustGame.cpp
         games/hust/Player.cpp
 )
 target_link_libraries(hust PRIVATE voxel)
 
+# cảnh thử vật lý, không dùng khối
+add_game(physics_demo games/physics_demo/main.cpp)
+
 # ---------------- bài thử cho engine: build.cmd test ----------------
 add_executable(engine_tests tests/engine_tests.cpp)
-target_link_libraries(engine_tests PRIVATE engine voxel)
+target_link_libraries(engine_tests PRIVATE engine physics voxel)

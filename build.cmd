@@ -26,7 +26,9 @@ if /i "%~1"=="test" (
   exit /b
 )
 echo.
-echo Đã build xong. Chạy: out\build\%PRESET%\games\hust\hust.exe
+echo Đã build xong. Chạy:
+echo   out\build\%PRESET%\games\hust\hust.exe
+echo   out\build\%PRESET%\games\physics_demo\physics_demo.exe
 exit /b 0
 
 :NOVS

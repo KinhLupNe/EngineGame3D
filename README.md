@@ -1,9 +1,9 @@
 # EngineGame3D
 
 ![C++20](https://img.shields.io/badge/C%2B%2B-20-blue.svg) ![Platform](https://img.shields.io/badge/Platform-Windows-lightgrey)
-![Dependencies](https://img.shields.io/badge/Dependencies-None-critical)
+![Physics](https://img.shields.io/badge/Physics-Jolt-orange)
 
-EngineGame3D là một engine 3D tự vẽ từng điểm ảnh bằng CPU. Dự án mang tính học thuật: tái hiện pipeline đồ hoạ từ đầu mà không sử dụng OpenGL, SDL hay các thư viện bên ngoài. Cùng một khung hình hiện được trong cửa sổ, trong terminal bằng ô màu, hoặc bằng ký tự ASCII.
+EngineGame3D là một engine 3D tự vẽ từng điểm ảnh bằng CPU. Dự án mang tính học thuật: tái hiện pipeline đồ hoạ từ đầu mà không sử dụng OpenGL hay SDL. Phần vẽ hoàn toàn tự viết, phần vật lý dùng [Jolt Physics](https://github.com/jrouwe/JoltPhysics). Cùng một khung hình hiện được trong cửa sổ, trong terminal bằng ô màu, hoặc bằng ký tự ASCII.
 
 Lời nhắn : Dự án code chay lớn nhất mà tôi từng code, từ lượng kiến thức toán học, kiến thức về lập trình, thời gian code, nó ngốn của tôi hơn 3 tháng.
 
@@ -13,6 +13,8 @@ Lời nhắn : Dự án code chay lớn nhất mà tôi từng code, từ lượ
 ![Hiện trong cửa sổ](./assets/demo-cua-so.png)
 
 ![Ban đêm có đuốc](./assets/demo-dem.png)
+
+![Vật lý: bắn văng một thùng khỏi kim tự tháp](./assets/demo-vat-ly.png)
 
 ![Mặt cong và bóng đổ](./assets/demo-mat-cong.png)
 
@@ -95,12 +97,14 @@ engine/       Phần dùng chung cho mọi thể loại game, không gọi tới
   math/       Toán vector và ma trận
   render/     Pipeline, cắt xén, tô tam giác, ánh sáng, texture, trời, khung hình
   scene/      Camera, mesh, model, cảnh
-  physics/    Va chạm hộp, rơi, trượt dọc vật cản
+  physics/    Vật lý: rơi, nảy, lăn, chồng, khớp nối, nhân vật đi trên dốc, bắn tia
+  app/        Vòng lặp chung: cửa sổ, terminal, phím chuột, nhịp thời gian
   platform/   Cửa sổ, terminal, phím và chuột, nhịp thời gian, đọc ảnh, tìm file assets
 modules/      Phần phụ, game nào cần thì bật trong CMakeLists.txt
   voxel/      Thế giới ghép từ khối vuông, bắn tia; loại khối do game tự khai báo
 games/        Mỗi game một thư mục, có assets riêng
   hust/       Chữ HUST bằng khối, đi lại, đập và đặt khối
+  physics_demo/  Cảnh thử vật lý: kim tự tháp thùng, domino, dốc, cửa, bắn bóng
 tests/        Bài thử cho engine, chạy bằng build.cmd test
 ```
 
@@ -108,8 +112,9 @@ tests/        Bài thử cho engine, chạy bằng build.cmd test
 
 ### Yêu cầu
 
-- CMake 3.15 trở lên và Ninja (có sẵn trong Visual Studio)
+- CMake 3.24 trở lên và Ninja (có sẵn trong Visual Studio)
 - Trình biên dịch hỗ trợ C++20 MSVC: cl
+- Có mạng ở lần build đầu, CMake tự tải Jolt Physics (19 MB)
 
 ### Cấu hình và build
 ```bash
@@ -137,17 +142,52 @@ Game tự mở một terminal riêng chữ nhỏ để đủ chỗ cho cả 320 
 | `Ctrl` | giữ để chạy |
 | chuột trái, chuột phải | đập khối đang ngắm, đặt gạch |
 | `F` | bật tắt bay, khi bay thì `dấu cách` lên, `Shift` xuống |
-| `C` | terminal đổi giữa ô màu và ký tự |
+| `F1` | terminal đổi giữa ô màu và ký tự |
 | `T` | giữ để thời gian trôi nhanh |
 | `Esc` | thả chuột (bấm chuột vào game để giữ lại), bấm lần nữa để thoát |
 
 Có rất nhiều game mà tôi sẽ phát triển dựa vào engine này, bạn vào thư mục game, chỉ cần gọi ra là trải nghiệm game đó
+
+Cảnh vật lý: chạy `out\build\x64-release\games\physics_demo\physics_demo.exe`. Chuột trái bắn bóng, chuột phải bắn thùng, `R` dựng lại.
+
+### Làm game mới
+
+Tạo `games\tengame\main.cpp`, thêm `add_game(tengame games/tengame/main.cpp)` vào `CMakeLists.txt`. Engine lo cửa sổ, terminal, phím chuột và nhịp thời gian, game chỉ viết hai hàm:
+
+```cpp
+#include "engine/app/Game.h"
+
+class MyGame : public Game {
+  Camera camera;
+  Model ball;
+
+public:
+  void start(Engine &engine) override {   // dựng cảnh
+    camera = Camera(Vec3(0, 0, 5), 0, 0, 0.1f, 100, engine.getAspect(), 3.14f / 3);
+    ball.mesh = std::make_shared<Mesh>(Mesh::createSphere(1));
+    engine.render.getScene().set_camera(&camera);
+    engine.render.getScene().addModel(&ball);
+  }
+
+  void update(Engine &engine) override {  // chạy 60 lần mỗi giây
+    if (engine.input.isDown(Key::D))
+      ball.position.x += 3 * engine.step;
+  }
+};
+
+int main(int argc, char **argv) {
+  MyGame game;
+  return runGame(argc, argv, GameConfig{L"Game của tôi"}, game);
+}
+```
 
 ### Thay ảnh cho khối
 
 Ảnh khối được vẽ sẵn bằng công thức. Muốn dùng ảnh của mình thì bỏ file PNG vuông (16x16, 32x32...) vào `games\hust\assets\textures` rồi build lại: `stone.png`, `dirt.png`, `grass_top.png`, `grass_side.png`, `brick.png`, `wood_side.png`, `wood_top.png`, `leaves.png`, `glass.png`. Thiếu file nào thì file đó dùng ảnh vẽ sẵn.
 
 ## Giấy phép
+
+Phần mềm của bên khác: xem [THIRD_PARTY.md](./THIRD_PARTY.md).
 
 MIT License
 

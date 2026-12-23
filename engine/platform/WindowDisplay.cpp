@@ -169,3 +169,10 @@ bool WindowDisplay::isOpen() const { return impl->open; }
 void WindowDisplay::setTitle(const std::wstring &title) {
   SetWindowTextW(impl->window, title.c_str());
 }
+
+void showError(const std::wstring &title, const std::string &message) {
+  const int length = MultiByteToWideChar(CP_UTF8, 0, message.c_str(), -1, nullptr, 0);
+  std::wstring text(length, L'\0');
+  MultiByteToWideChar(CP_UTF8, 0, message.c_str(), -1, text.data(), length);
+  MessageBoxW(nullptr, text.c_str(), title.c_str(), MB_OK | MB_ICONERROR);
+}

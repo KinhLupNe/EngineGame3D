@@ -1,5 +1,6 @@
 // Bài thử cho engine, chạy bằng: build.cmd test
 #include "engine/physics/Body.h"
+#include "engine/physics/Physics.h"
 #include "engine/platform/FixedStep.h"
 #include "engine/platform/Input.h"
 #include "engine/platform/TerminalDisplay.h"
@@ -583,6 +584,225 @@ static void testBody() {
   check("20.000 bước lung tung không lần nào lấn vào khối", clean);
 }
 
+static float lengthOf(const Vec3 &v) { return std::sqrt(Vec3::multi(v, v)); }
+
+static bool near(float value, float expected, float error) {
+  return std::abs(value - expected) <= error;
+}
+
+static void testPhysics() {
+  const float dt = 1.0f / 60;
+  const auto run = [&](PhysicsWorld &world, float seconds) {
+    for (int i = 0; i < static_cast<int>(seconds * 60 + 0.5f); i++)
+      world.step(dt);
+  };
+  BodySettings fixed;
+  fixed.motion = Motion::FIXED;
+  const auto addFloor = [&](PhysicsWorld &world) {
+    return world.add(Shape::box(Vec3(100, 1, 100)), Vec3(0, -0.5f, 0), {}, fixed);
+  };
+
+  {
+    PhysicsWorld world;
+    const BodyId ball = world.add(Shape::sphere(0.5f), Vec3(0, 50, 0));
+    run(world, 2);
+    // h = g t^2 / 2 = 19.62, v = g t = 19.62
+    check("vật lý: rơi tự do đúng công thức", near(world.getPosition(ball).y, 50 - 19.62f, 0.2f) &&
+                                                  near(world.getVelocity(ball).y, -19.62f, 0.05f));
+  }
+  {
+    PhysicsWorld world(Vec3(0, 0, 0));
+    BodySettings elastic;
+    elastic.bounce = 1;
+    elastic.friction = 0;
+    elastic.mass = 2;
+    const BodyId a = world.add(Shape::sphere(0.5f), Vec3(-3, 0, 0), {}, elastic);
+    const BodyId b = world.add(Shape::sphere(0.5f), Vec3(0, 0, 0), {}, elastic);
+    world.setVelocity(a, Vec3(4, 0, 0));
+    run(world, 1.5f);
+    const float momentum = world.getVelocity(a).x + world.getVelocity(b).x;
+    check("vật lý: bi-a, bi đứng yên nhận hết tốc độ, tổng động lượng giữ nguyên",
+          near(world.getVelocity(a).x, 0, 0.05f) && near(world.getVelocity(b).x, 4, 0.05f) &&
+              near(momentum, 4, 0.01f));
+  }
+  {
+    PhysicsWorld world;
+    addFloor(world);
+    BodySettings bouncy;
+    bouncy.bounce = 0.7f;
+    const BodyId ball = world.add(Shape::sphere(0.25f), Vec3(0, 4.25f, 0), {}, bouncy);
+    const BodyId dead = world.add(Shape::sphere(0.25f), Vec3(5, 4.25f, 0));
+    float top = 0;
+    bool touched = false, reported = false;
+    for (int i = 0; i < 100; i++) {
+      world.step(dt);
+      for (const auto &contact : world.getContacts())
+        reported = reported || near(contact.speed, 8.8f, 0.6f); // căn(2 g h)
+      touched = touched || world.getVelocity(ball).y > 1;
+      if (touched)
+        top = (std::max)(top, world.getPosition(ball).y - 0.25f);
+    }
+    // nảy lại còn 0.7 tốc độ, tức 0.49 độ cao
+    check("vật lý: độ nảy đúng công thức", near(top, 4 * 0.49f, 0.25f));
+    run(world, 1);
+    check("vật lý: không có độ nảy thì nằm im trên sàn",
+          near(world.getPosition(dead).y, 0.25f, 0.03f) && lengthOf(world.getVelocity(dead)) < 0.05f);
+    check("vật lý: báo được cú va và tốc độ va", reported);
+  }
+  {
+    PhysicsWorld world;
+    addFloor(world);
+    std::vector<BodyId> tower;
+    for (int i = 0; i < 10; i++)
+      tower.push_back(world.add(Shape::box(Vec3(1, 1, 1)), Vec3(0, 0.5f + i, 0)));
+    run(world, 5);
+    const Vec3 top = world.getPosition(tower.back());
+    check("vật lý: chồng 10 hộp đứng vững", near(top.y, 9.5f, 0.15f) && near(top.x, 0, 0.1f));
+    check("vật lý: đứng yên rồi thì ngủ, không tốn sức tính", world.getAwakeCount() == 0);
+    world.push(tower[5], Vec3(0, 0, 20000));
+    run(world, 3);
+    // hộp giữa văng ra, phần trên rơi xuống đúng một bậc
+    check("vật lý: đẩy văng hộp giữa thì phần trên sụp xuống",
+          world.getPosition(tower.back()).y < 9 && world.getPosition(tower[5]).z > 10);
+  }
+  {
+    // cùng một dốc 30 độ: trơn thì trượt, nhám thì đứng, bóng thì lăn
+    PhysicsWorld world;
+    const float angle = 0.5236f;
+    const Quat tilt = Quat::around(Vec3(0, 0, 1), -angle);
+    world.add(Shape::box(Vec3(60, 1, 60)), Vec3(0, 0, 0), tilt, fixed);
+    BodySettings ice, rough;
+    ice.friction = 0;
+    rough.friction = 1;
+    const auto above = [&](float z, float half) {
+      return tilt.rotate(Vec3(0, 0.5f + half + 0.01f, 0)) + Vec3(0, 0, z);
+    };
+    const BodyId slider = world.add(Shape::box(Vec3(1, 1, 1)), above(0, 0.5f), tilt, ice);
+    const BodyId stuck = world.add(Shape::box(Vec3(1, 1, 1)), above(5, 0.5f), tilt, rough);
+    const BodyId roller = world.add(Shape::sphere(0.5f), above(-5, 0.5f), {}, rough);
+    run(world, 2);
+    // trượt không ma sát: v = g sin(30) t = 9.81, lăn không trượt chậm hơn: 5/7 số đó
+    const float slide = lengthOf(world.getVelocity(slider)), roll = lengthOf(world.getVelocity(roller));
+    check("vật lý: dốc trơn thì trượt đúng công thức", slide > 5 && slide < 10.5f);
+    check("vật lý: dốc nhám thì đứng yên, bóng thì lăn",
+          lengthOf(world.getVelocity(stuck)) < 0.05f && roll > 5.5f && roll < 8);
+  }
+  {
+    PhysicsWorld world;
+    BodySettings heavy;
+    heavy.mass = 5;
+    const BodyId bob = world.add(Shape::sphere(0.2f), Vec3(2, 5, 0), {}, heavy);
+    world.addBallJoint(NO_BODY, bob, Vec3(0, 5, 0));
+    const BodyId door = world.add(Shape::box(Vec3(2, 2, 0.1f)), Vec3(10, 1, 0), {}, heavy);
+    world.addHinge(NO_BODY, door, Vec3(9, 1, 0), Vec3(0, 1, 0));
+    world.push(door, Vec3(0, 0, 10), Vec3(11, 1, 0));
+    bool constant = true;
+    float lowest = 5, opened = 0;
+    for (int i = 0; i < 90; i++) {
+      world.step(dt);
+      const Vec3 p = world.getPosition(bob), d = world.getPosition(door) - Vec3(9, 1, 0);
+      constant = constant && near(lengthOf(p - Vec3(0, 5, 0)), 2, 0.05f) &&
+                 near(lengthOf(d), 1, 0.05f) && near(d.y, 0, 0.02f);
+      lowest = (std::min)(lowest, p.y);
+      opened = (std::max)(opened, std::abs(d.z));
+    }
+    check("vật lý: quả lắc và cánh cửa giữ đúng khớp", constant && lowest < 3.1f && opened > 0.5f);
+    world.remove(bob);
+    world.remove(door);
+    run(world, 0.2f);
+    check("vật lý: gỡ vật đang có khớp nối không sập", world.getAwakeCount() == 0);
+  }
+  {
+    PhysicsWorld world;
+    const BodyId floor = addFloor(world);
+    const BodyId box = world.add(Shape::box(Vec3(1, 1, 1)), Vec3(5, 0.5f, 0));
+    const auto hit = world.castRay(Vec3(0, 0.5f, 0), Vec3(1, 0, 0), 20);
+    const auto below = world.castRay(Vec3(0, 3, 0), Vec3(0, -1, 0), 20);
+    check("vật lý: tia trúng đúng vật, đúng chỗ, đúng hướng mặt",
+          hit && hit->body == box && near(hit->distance, 4.5f, 0.01f) &&
+              near(hit->normal.x, -1, 0.01f) && below && below->body == floor &&
+              !world.castRay(Vec3(0, 0.5f, 0), Vec3(1, 0, 0), 20, box));
+
+    Model model;
+    const Quat turn = Quat::around(Vec3(0, 1, 0), 1.5707963f);
+    const BodyId turned = world.add(Shape::box(Vec3(1, 1, 1)), Vec3(0, 9, 0), turn);
+    world.attach(turned, model);
+    const Vec4 corner = model.getWorldMatrix() * Vec4(1, 0, 0, 1);
+    check("vật lý: model nằm và xoay đúng theo vật",
+          near(corner.x, 0, 0.001f) && near(corner.y, 9, 0.001f) && near(corner.z, -1, 0.001f));
+  }
+}
+
+static void testCharacter() {
+  const float dt = 1.0f / 60;
+  BodySettings fixed;
+  fixed.motion = Motion::FIXED;
+  PhysicsWorld world;
+  world.add(Shape::box(Vec3(100, 1, 100)), Vec3(0, -0.5f, 0), {}, fixed);
+  const auto ramp = [&](float z, float angle) { // chân dốc ở x = 3
+    const Quat tilt = Quat::around(Vec3(0, 0, 1), angle);
+    world.add(Shape::box(Vec3(12, 1, 3)), Vec3(3, 0, z) + tilt.rotate(Vec3(6, -0.5f, 0)), tilt, fixed);
+  };
+  ramp(0, 0.52f);  // 30 độ
+  ramp(10, 1.13f); // 65 độ
+  world.add(Shape::box(Vec3(4, 0.3f, 3)), Vec3(5, 0.15f, 20), {}, fixed);
+  world.add(Shape::box(Vec3(4, 0.8f, 3)), Vec3(5, 0.4f, 30), {}, fixed);
+  const auto walk = [&](float z, float seconds) {
+    Character person(world, Vec3(0, 0.05f, z));
+    for (int i = 0; i < seconds * 60; i++) {
+      person.move(Vec3(4, 0, 0), 0, dt);
+      world.step(dt);
+    }
+    return person.getPosition();
+  };
+  check("nhân vật: leo được dốc 30 độ", walk(0, 2).y > 1.5f);
+  check("nhân vật: không leo nổi dốc 65 độ", walk(10, 2).y < 0.8f);
+  check("nhân vật: tự bước lên bậc thấp", near(walk(20, 1.2f).y, 0.3f, 0.06f));
+  const Vec3 blocked = walk(30, 1.2f);
+  check("nhân vật: bậc cao thì bị chặn", blocked.y < 0.1f && near(blocked.x, 2.7f, 0.06f));
+
+  Character person(world, Vec3(-10, 0.05f, 0));
+  for (int i = 0; i < 20; i++)
+    person.move(Vec3(), 0, dt), world.step(dt);
+  const bool standing = person.isOnGround();
+  float top = 0;
+  for (int i = 0; i < 80; i++) {
+    person.move(Vec3(), i == 0 ? 5.0f : 0, dt);
+    world.step(dt);
+    top = (std::max)(top, person.getPosition().y);
+  }
+  check("nhân vật: nhảy đúng độ cao rồi đáp xuống", // v^2 / 2g = 1.27
+        standing && near(top, 1.27f, 0.12f) && person.isOnGround());
+
+  BodySettings light;
+  light.mass = 10;
+  const BodyId crate = world.add(Shape::box(Vec3(0.8f, 0.8f, 0.8f)), Vec3(-8, 0.4f, 0), {}, light);
+  for (int i = 0; i < 90; i++)
+    person.move(Vec3(3, 0, 0), 0, dt), world.step(dt);
+  check("nhân vật: đẩy được thùng nhẹ", world.getPosition(crate).x > -7);
+  const auto eye = person.getPosition() + Vec3(0, 1.6f, 0);
+  const auto self = world.castRay(eye - Vec3(5, 0, 0), Vec3(1, 0, 0), 5);
+  check("nhân vật: tia bắn trúng người, trừ khi bỏ qua chính mình",
+        self && self->body == person.getBody() &&
+            !world.castRay(eye - Vec3(5, 0, 0), Vec3(1, 0, 0), 5, person.getBody()));
+}
+
+static void testBigFloor() {
+  // đứng giữa một tấm sàn lớn, nhìn chếch xuống: quay hướng nào cũng phải thấy sàn
+  Model floor(Vec3(0, 0, 0), std::make_shared<Mesh>(Mesh::createBox(Vec3(60, 1, 60))));
+  Render render(SIZE, SIZE);
+  Camera eye(Vec3(3, 2, 14), 0, -0.6f, 0.1f, 100, 1, 3.14159f / 3);
+  render.getScene().set_camera(&eye);
+  render.getScene().addModel(&floor);
+  bool always = true;
+  for (int i = 0; i < 72; i++) {
+    eye.yaw = i * 3.14159f / 36;
+    render.drawFrame();
+    always = always && center(render.getFrameBuffer().getPixels()).light > 0;
+  }
+  check("sàn lớn không biến mất khi quay đầu", always);
+}
+
 static void testLines() {
   Model cube(Vec3(0, 0, 0), cubeMesh());
   Render render(SIZE, SIZE);
@@ -670,7 +890,10 @@ int main() {
   testRaycast();
   testLamps();
   testDay();
+  testBigFloor();
   testBody();
+  testPhysics();
+  testCharacter();
   testLines();
   std::printf(failures ? "\n%d bài hỏng\n" : "\nTất cả đều đạt\n", failures);
   return failures != 0;

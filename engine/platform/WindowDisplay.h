@@ -31,4 +31,7 @@ public:
 
   void setTitle(const std::wstring &title) override;
 };
+
+// hộp báo lỗi, vì terminal riêng của game đóng ngay khi thoát, không kịp đọc
+void showError(const std::wstring &title, const std::string &message);
 #endif

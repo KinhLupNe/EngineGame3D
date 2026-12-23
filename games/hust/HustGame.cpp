@@ -1,26 +1,16 @@
-#include "games/hust/Game.h"
+#include "games/hust/HustGame.h"
 #include "engine/platform/AssetPath.h"
 #include "engine/render/DayCycle.h"
 #include "games/hust/Blocks.h"
 #include "games/hust/Cube.h"
 #include "modules/voxel/Raycast.h"
 #include "modules/voxel/WorldMesh.h"
-// khung hình 16:9, điểm ảnh vuông
-#define WIDTH 320
-#define HEIGHT 180
+#include <cstdlib>
 
-Game::Game(float hour) : hour(hour) { init(); }
-
-Game::~Game() = default;
-
-/**
- * @brief Khởi tạo ban đầu cho Game
- */
-void Game::init() {
-  // khởi tạo game renderer
-  gameRender = GameRender(WIDTH, HEIGHT);
-
-  Render &renderer = gameRender.getRenderer();
+void HustGame::start(Engine &engine) {
+  if (const auto text = engine.option("--hour"))
+    hour = static_cast<float>(std::atof(text->c_str()));
+  Render &renderer = engine.render;
   setTimeOfDay(renderer, hour);
   renderer.setFog(30, 80);
   // ánh đuốc không xuyên qua khối
@@ -29,9 +19,8 @@ void Game::init() {
   });
 
   // khởi tạo camera, load vào game renderer, player
-  cam = Camera(Vec3(), 0, 0.02f, 0.1f, 100.0f,
-               static_cast<float>(WIDTH) / static_cast<float>(HEIGHT), 3.14f / 3);
-  gameRender.getRenderer().getScene().set_camera(&cam);
+  cam = Camera(Vec3(), 0, 0.02f, 0.1f, 100.0f, engine.getAspect(), 3.14f / 3);
+  renderer.getScene().set_camera(&cam);
   player.init(&cam, Vec3(8.5f, 1, 19.5f));
 
   // khổi tạo world , load vào game render
@@ -67,19 +56,19 @@ void Game::init() {
   auto flame = std::make_shared<Mesh>(Mesh::createSphere(0.15f, 10));
   for (const Vec3 &ground : {Vec3(4, 1, 8.5f), Vec3(9.5f, 1, 8.5f), Vec3(14, 1, 5.5f),
                              Vec3(5, 1, 3.5f)})
-    addTorch(ground, stick, flame);
+    addTorch(renderer.getScene(), ground, stick, flame);
 
-  for (auto &model : models) {
-    gameRender.loadModelToGame(model);
-  }
+  for (auto &model : models)
+    renderer.getScene().addModel(&model);
 }
 
-void Game::rebuildWorld() {
+void HustGame::rebuildWorld() {
   models[0].mesh = std::make_shared<Mesh>(buildWorldMesh(world));
 }
 
-void Game::updateAim(const Input &input) {
-  Render &renderer = gameRender.getRenderer();
+void HustGame::updateAim(Engine &engine) {
+  Render &renderer = engine.render;
+  const Input &input = engine.input;
   const auto hit = castRay(cam.pos, cam.getForward(), 6, [&](int x, int y, int z) {
     return world.getBlock(x, y, z) != AIR;
   });
@@ -106,31 +95,32 @@ void Game::updateAim(const Input &input) {
   }
 }
 
-void Game::addTorch(const Vec3 &ground, std::shared_ptr<Mesh> stick,
-                    std::shared_ptr<Mesh> flame) {
+void HustGame::addTorch(Scene &scene, const Vec3 &ground, std::shared_ptr<Mesh> stick,
+                        std::shared_ptr<Mesh> flame) {
   models.emplace_back(ground + Vec3(0, 0.4f, 0), std::move(stick)).color = {110, 82, 48};
   Model &fire = models.emplace_back(ground + Vec3(0, 0.9f, 0), std::move(flame));
   fire.color = {255, 206, 96};
   fire.glow = 1;
   fire.scale = Vec3(1, 1.3f, 1);
   torches.emplace_back(fire.position, 7.5f, Vec3(1.0f, 0.62f, 0.28f), 1.3f);
-  gameRender.getRenderer().getScene().addLight(&torches.back());
+  scene.addLight(&torches.back());
 }
 
-void Game::updateLogic(const Input &input) {
+void HustGame::update(Engine &engine) {
+  const Input &input = engine.input;
   player.update(input, [&](const Box &area, std::vector<Box> &out) {
     world.collectBoxes(area, out);
     for (const Box &box : obstacles)
       if (box.overlaps(area))
         out.push_back(box);
   });
-  updateAim(input);
+  updateAim(engine);
 
   // một ngày trong game dài hai phút, giữ T cho trôi nhanh
   hour += (input.isDown(Key::T) ? 10 : 1) * 24.0f / (120 * 60);
   if (hour >= 24)
     hour -= 24;
-  setTimeOfDay(gameRender.getRenderer(), hour);
+  setTimeOfDay(engine.render, hour);
 
   // lửa bập bùng, mỗi ngọn một nhịp
   time += 1.0f / 60;
@@ -149,5 +139,3 @@ void Game::updateLogic(const Input &input) {
   this->models[1].position.x = 8 + cos(a) * 12;
   this->models[1].position.y = 3 + sin(a) * 8;
 }
-
-void Game::updateRender() { gameRender.getRenderer().drawFrame(); }

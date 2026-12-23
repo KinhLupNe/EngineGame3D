@@ -5,10 +5,10 @@ Vec4 Pipeline::vertexShader(const Vec3 &position, const Mat4 &mvp) {
 }
 
 bool Pipeline::backFaceCull(const Vec4 &a, const Vec4 &b, const Vec4 &c) {
-  const Vec3 ndcA(a.x / a.w, a.y / a.w, 0);
-  const Vec3 ndcB(b.x / b.w, b.y / b.w, 0);
-  const Vec3 ndcC(c.x / c.w, c.y / c.w, 0);
-  return Vec3::crossPro(ndcA, ndcB, ndcC) >= 0.0f;
+  // Định thức của (x, y, w). Không chia cho w, vì đỉnh nằm sau lưng camera có w âm,
+  // chia xong thì hình lộn ngược và mặt lớn như sàn nhà bị bỏ nhầm.
+  return a.x * (b.y * c.w - b.w * c.y) - a.y * (b.x * c.w - b.w * c.x) +
+             a.w * (b.x * c.y - b.y * c.x) >= 0.0f;
 }
 
 bool Pipeline::primitiveClipping(ClipPolygon &polygon) {

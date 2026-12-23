@@ -1,5 +1,6 @@
 #ifndef MODEL_H
 #define MODEL_H
+#include "engine/math/Quat.h"
 #include "engine/scene/Mesh.h"
 #include <memory>
 
@@ -9,6 +10,7 @@ public:
     std::shared_ptr<Mesh> mesh;
     Vec3 position;
     Vec3 rotation{0,0,0};
+    Quat orientation; // xoay thêm sau rotation, hệ thống vật lý ghi vào đây
     Vec3 scale{1, 1, 1};
     float gloss = 0; // 0 là lì như đất, 1 là bóng loáng như kim loại
     float glow = 0;  // tự phát sáng, 1 là sáng hết cỡ dù ở trong bóng tối

@@ -28,6 +28,28 @@ Mesh Mesh::createCube(float const &w, float const &h, float const &l) {
   return m;
 }
 
+Mesh Mesh::createBox(const Vec3 &size, float tile) {
+  Mesh m;
+  // mỗi mặt: hướng ra ngoài, hướng sang phải và hướng lên trên khi nhìn từ ngoài vào
+  const Vec3 X(1, 0, 0), Y(0, 1, 0), Z(0, 0, 1);
+  const Vec3 sides[6][3] = {{Z, X, Y},      {Z * -1, X * -1, Y}, {X, Z * -1, Y},
+                            {X * -1, Z, Y}, {Y, X, Z * -1},      {Y * -1, X, Z}};
+  const auto along = [&](const Vec3 &axis) {
+    return std::abs(axis.x) * size.x + std::abs(axis.y) * size.y + std::abs(axis.z) * size.z;
+  };
+  for (const auto &[out, right, up] : sides) {
+    const float width = along(right), height = along(up);
+    const Vec3 center = out * (along(out) / 2), r = right * (width / 2), u = up * (height / 2);
+    const uint32_t first = static_cast<uint32_t>(m.vertices.size());
+    for (const Vec3 &p : {center - r - u, center + r - u, center + r + u, center - r + u})
+      m.vertices.emplace_back(p, out);
+    m.indices.insert(m.indices.end(), {first, first + 1, first + 2, first, first + 2, first + 3});
+    const float a = tile > 0 ? width / tile : 1, b = tile > 0 ? height / tile : 1;
+    m.cornerUVs.insert(m.cornerUVs.end(), {{0, 0}, {a, 0}, {a, b}, {0, 0}, {a, b}, {0, b}});
+  }
+  return m;
+}
+
 Mesh Mesh::createQuad(float width, float height) {
   Mesh m;
   const float w = width / 2, h = height / 2;

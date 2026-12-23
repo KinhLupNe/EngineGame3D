@@ -1,0 +1,255 @@
+/**
+ * Cảnh thử vật lý, không có khối nào của modules/voxel.
+ * Chuột trái bắn bóng, chuột phải bắn thùng, R dựng lại từ đầu.
+ */
+#include "engine/app/Game.h"
+#include "engine/physics/Physics.h"
+#include "engine/render/DayCycle.h"
+#include <algorithm>
+#include <deque>
+
+static float &noiseState() {
+  static float state = 0.37f;
+  return state;
+}
+
+// số ngẫu nhiên từ 0 tới 1
+static float random01() {
+  float &s = noiseState();
+  s = s * 97.31f + 0.123f;
+  s -= std::floor(s);
+  return s;
+}
+
+static std::shared_ptr<const std::vector<Texture>> paint(int size, auto colorAt) {
+  std::vector<Texel> texels;
+  for (int y = 0; y < size; y++)
+    for (int x = 0; x < size; x++)
+      texels.push_back({colorAt(x, y)});
+  return std::make_shared<std::vector<Texture>>(1, Texture(size, std::move(texels)));
+}
+
+static Color grey(float v) {
+  const uint8_t c = static_cast<uint8_t>(std::clamp(v, 0.0f, 255.0f));
+  return {c, c, c};
+}
+
+class PhysicsDemo : public Game {
+private:
+  struct Thing {
+    Model model;
+    BodyId body = NO_BODY;
+  };
+
+  Scene *scene = nullptr;
+  Camera camera;
+  std::shared_ptr<Mesh> boxMesh, plainBox, ballMesh, cylinderMesh;
+  std::shared_ptr<const std::vector<Texture>> tiles, crate;
+
+  // thứ tự này quan trọng: nhân vật phải mất trước thế giới vật lý
+  std::unique_ptr<PhysicsWorld> physics;
+  std::unique_ptr<Character> player;
+  std::deque<Thing> things; // deque: thêm bớt hai đầu không đổi địa chỉ vật khác
+  size_t sceneThings = 0;   // số vật có sẵn, phần sau đó là đồ người chơi bắn ra
+  Vec3 walk;
+
+  Thing &addThing(std::shared_ptr<Mesh> mesh, const Shape &shape, const Vec3 &scale,
+                  const Color &color, const Vec3 &position, const Quat &orientation = {},
+                  const BodySettings &settings = {}) {
+    Thing &thing = things.emplace_back();
+    thing.model.mesh = std::move(mesh);
+    thing.model.scale = scale;
+    thing.model.color = color;
+    thing.body = physics->add(shape, position, orientation, settings);
+    physics->attach(thing.body, thing.model);
+    scene->addModel(&thing.model);
+    return thing;
+  }
+
+  Thing &addBox(const Vec3 &size, const Color &color, const Vec3 &position,
+                const Quat &orientation = {}, const BodySettings &settings = {}) {
+    return addThing(boxMesh, Shape::box(size), size, color, position, orientation, settings);
+  }
+
+  Thing &addBall(float radius, const Color &color, const Vec3 &position,
+                 const BodySettings &settings = {}) {
+    Thing &ball = addThing(ballMesh, Shape::sphere(radius), Vec3(radius, radius, radius), color,
+                           position, {}, settings);
+    ball.model.gloss = 0.6f;
+    return ball;
+  }
+
+  // sàn, dốc, bậc: ảnh trải đều theo kích thước thật
+  void addSolid(const Vec3 &size, const Color &color, const Vec3 &position,
+                const Quat &orientation = {}) {
+    auto mesh = std::make_shared<Mesh>(Mesh::createBox(size, 2));
+    mesh->textures = tiles;
+    BodySettings fixed;
+    fixed.motion = Motion::FIXED;
+    addThing(mesh, Shape::box(size), Vec3(1, 1, 1), color, position, orientation, fixed);
+  }
+
+  void build() {
+    for (Thing &thing : things)
+      scene->removeModel(&thing.model);
+    player.reset();
+    things.clear();
+    physics = std::make_unique<PhysicsWorld>();
+
+    addSolid(Vec3(44, 1, 44), {226, 226, 220}, Vec3(0, -0.5f, 0));
+
+    BodySettings hollow; // thùng rỗng, nhẹ như thật
+    hollow.mass = 14;
+    BodySettings thin;
+    thin.mass = 4;
+
+    // kim tự tháp thùng gỗ
+    const int rows = 7;
+    for (int row = 0; row < rows; row++)
+      for (int i = 0; i < rows - row; i++)
+        addBox(Vec3(1, 1, 1), {255, 255, 255},
+               Vec3((i - (rows - row - 1) / 2.0f) * 1.05f, 0.5f + row, -6), {}, hollow);
+
+    // tháp trụ
+    for (int i = 0; i < 6; i++)
+      addThing(cylinderMesh, Shape::cylinder(0.5f, 1), Vec3(1, 1, 1),
+               i % 2 ? Color{214, 72, 64} : Color{240, 232, 214}, Vec3(-7, 0.5f + i, -6), {}, hollow);
+
+    // hàng domino uốn cong
+    for (int i = 0; i < 26; i++) {
+      const float angle = i * 0.11f;
+      const Vec3 size(0.16f, 1.2f, 0.7f);
+      addThing(plainBox, Shape::box(size), size, {static_cast<uint8_t>(70 + i * 7), 130, 214},
+               Vec3(6 + 4 * std::sin(angle), 0.6f, 4 * std::cos(angle) - 1),
+               Quat::around(Vec3(0, 1, 0), angle), thin);
+    }
+
+    // dốc cho bóng lăn, kèm mấy cái chốt chắn đường
+    const Quat tilt = Quat::around(Vec3(1, 0, 0), 0.42f);
+    addSolid(Vec3(5, 0.4f, 12), {196, 214, 232}, Vec3(-14, 2.4f, -4), tilt);
+    for (int i = 0; i < 5; i++)
+      addBall(0.35f + 0.08f * i, {static_cast<uint8_t>(230 - i * 30), 160, static_cast<uint8_t>(60 + i * 40)},
+              Vec3(-15.6f + i * 0.8f, 6.2f + i * 0.2f, -8.6f));
+
+    // ba quả bóng nảy cao thấp khác nhau
+    for (int i = 0; i < 3; i++) {
+      BodySettings bouncy;
+      bouncy.bounce = 0.55f + 0.2f * i;
+      addBall(0.4f, {80, static_cast<uint8_t>(120 + i * 60), 90}, Vec3(-4 + i * 1.5f, 6, 3), bouncy);
+    }
+
+    // quả tạ phá tường, treo bằng khớp cầu
+    BodySettings heavy;
+    heavy.mass = 900;
+    Thing &wrecker = addBall(0.9f, {60, 62, 70}, Vec3(9, 7.5f, -12), heavy);
+    physics->addBallJoint(NO_BODY, wrecker.body, Vec3(3, 8, -12));
+
+    // cánh cửa trên bản lề
+    addSolid(Vec3(0.3f, 2.6f, 0.3f), {150, 110, 80}, Vec3(-9.2f, 1.3f, 8));
+    addSolid(Vec3(0.3f, 2.6f, 0.3f), {150, 110, 80}, Vec3(-6.8f, 1.3f, 8));
+    BodySettings wood;
+    wood.mass = 20;
+    Thing &door = addBox(Vec3(1.9f, 2.4f, 0.1f), {255, 226, 190}, Vec3(-8, 1.25f, 8), {}, wood);
+    physics->addHinge(NO_BODY, door.body, Vec3(-9, 1.25f, 8), Vec3(0, 1, 0));
+
+    // dốc và bậc thang cho người đi
+    addSolid(Vec3(3, 0.4f, 7), {214, 226, 200}, Vec3(14, 1.1f, 8), Quat::around(Vec3(1, 0, 0), 0.42f));
+    for (int i = 0; i < 8; i++)
+      addSolid(Vec3(3, 0.3f * (i + 1), 0.6f), {232, 214, 200}, Vec3(17.5f, 0.15f * (i + 1), 11 - i * 0.6f));
+
+    player = std::make_unique<Character>(*physics, Vec3(0, 0.1f, 14));
+    camera.yaw = camera.pitch = 0;
+    walk = Vec3();
+    sceneThings = things.size();
+  }
+
+  void shoot(bool ball) {
+    const Vec3 forward = camera.getForward();
+    const Vec3 from = camera.pos + forward * 0.9f;
+    BodySettings heavy;
+    heavy.mass = ball ? 12.0f : 25.0f;
+    heavy.bounce = 0.3f;
+    const Color color{static_cast<uint8_t>(120 + random01() * 135),
+                      static_cast<uint8_t>(80 + random01() * 150),
+                      static_cast<uint8_t>(80 + random01() * 150)};
+    Thing &shot = ball ? addBall(0.3f, color, from, heavy)
+                       : addBox(Vec3(0.7f, 0.7f, 0.7f), {255, 255, 255}, from, {}, heavy);
+    physics->setVelocity(shot.body, forward * 24);
+    if (things.size() > sceneThings + 60) { // bắn nhiều quá thì dọn viên cũ nhất đã nằm xa
+      Thing &old = things[sceneThings];
+      scene->removeModel(&old.model);
+      physics->remove(old.body);
+      old.body = NO_BODY;
+      old.model.mesh = nullptr;
+      sceneThings++;
+    }
+  }
+
+public:
+  void start(Engine &engine) override {
+    scene = &engine.render.getScene();
+    tiles = paint(32, [](int x, int y) {
+      const bool line = x % 16 == 0 || y % 16 == 0;
+      const int seed = (x * 73 + y * 151 + x * y * 7) % 17;
+      return grey((line ? 168.0f : (x / 16 + y / 16) % 2 ? 214.0f : 238.0f) + seed - 8);
+    });
+    crate = paint(16, [](int x, int y) {
+      const bool frame = x < 2 || y < 2 || x > 13 || y > 13 || std::abs(x - y) < 2;
+      const int seed = (x * 31 + y * 57) % 13;
+      const float v = (frame ? 0.78f : 1.0f) - seed * 0.008f - (y % 4 == 3 ? 0.10f : 0);
+      return Color{static_cast<uint8_t>(206 * v), static_cast<uint8_t>(156 * v),
+                   static_cast<uint8_t>(98 * v)};
+    });
+    boxMesh = std::make_shared<Mesh>(Mesh::createBox(Vec3(1, 1, 1)));
+    boxMesh->textures = crate;
+    plainBox = std::make_shared<Mesh>(Mesh::createBox(Vec3(1, 1, 1)));
+    ballMesh = std::make_shared<Mesh>(Mesh::createSphere(1, 20));
+    // hai màu để nhìn ra bóng đang lăn
+    ballMesh->textures = paint(16, [](int x, int y) {
+      return (x / 4 + y / 8) % 2 ? Color{255, 255, 255} : Color{196, 196, 196};
+    });
+    ballMesh->repeatTexture(1, 1);
+    cylinderMesh = std::make_shared<Mesh>(Mesh::createCylinder(0.5f, 1, 20));
+
+    setTimeOfDay(engine.render, 9.3f);
+    engine.render.setFog(35, 90);
+    camera = Camera(Vec3(), 0, 0, 0.1f, 100, engine.getAspect(), 3.14159f / 3);
+    scene->set_camera(&camera);
+    build();
+  }
+
+  void update(Engine &engine) override {
+    const Input &input = engine.input;
+    if (input.wasPressed(Key::R))
+      build();
+    const auto axis = [&](Key positive, Key negative) {
+      return static_cast<float>(input.isDown(positive) - input.isDown(negative));
+    };
+    camera.yaw -= axis(Key::Right, Key::Left) * 0.03f + input.getMouseX() * 0.003f;
+    camera.pitch += axis(Key::Up, Key::Down) * 0.03f - input.getMouseY() * 0.003f;
+    camera.pitch = std::clamp(camera.pitch, -1.5f, 1.5f);
+
+    const Vec3 forward(-std::sin(camera.yaw), 0, -std::cos(camera.yaw));
+    const Vec3 right(std::cos(camera.yaw), 0, -std::sin(camera.yaw));
+    const Vec3 wanted = (forward * axis(Key::W, Key::S) + right * axis(Key::D, Key::A)).normalize() *
+                        (input.isDown(Key::Ctrl) ? 7.5f : 4.5f);
+    walk = walk + (wanted - walk) * (player->isOnGround() ? 0.25f : 0.05f);
+    player->move(walk, input.isDown(Key::Space) ? 5.0f : 0, engine.step);
+    if (player->getPosition().y < -20)
+      player->teleport(Vec3(0, 0.1f, 14));
+    camera.pos = player->getPosition() + Vec3(0, 1.62f, 0);
+
+    if (input.wasPressed(Key::MouseLeft) || input.wasPressed(Key::Q))
+      shoot(true);
+    if (input.wasPressed(Key::MouseRight) || input.wasPressed(Key::E))
+      shoot(false);
+    physics->step(engine.step);
+  }
+};
+
+int main(int argc, char **argv) {
+  PhysicsDemo game;
+  GameConfig config;
+  config.title = L"Vật lý";
+  return runGame(argc, argv, config, game);
+}

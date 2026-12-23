@@ -33,6 +33,9 @@ public:
 
   static Mesh createTriangle(Vec3 a, Vec3 b, Vec3 c);
 
+  // Hộp có dán ảnh. tile: một lần ảnh rộng bao nhiêu đơn vị, 0 là mỗi mặt đúng một ảnh.
+  static Mesh createBox(const Vec3 &size, float tile = 0);
+
   // tấm phẳng đứng, tâm ở giữa, mặt trước quay về +z, ảnh phủ kín một lần
   static Mesh createQuad(float width, float height);
 
