@@ -89,6 +89,8 @@ public:
   // dừng mọi tiếng tại chỗ, bật lại thì phát tiếp
   void setPaused(bool paused);
 
+  bool isPaused() const;
+
   // tắt mọi tiếng động, nhạc nền vẫn chạy
   void stopAll();
 

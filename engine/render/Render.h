@@ -11,6 +11,7 @@
 #include "engine/render/FrameBuffer.h"
 #include "engine/render/LampShadow.h"
 #include "engine/render/Line.h"
+#include "engine/render/PathTracer.h"
 #include "engine/render/Pipeline.h"
 #include "engine/render/Rasterization.h"
 #include "engine/render/ShadowMap.h"
@@ -155,6 +156,7 @@ private:
   std::vector<BounceLight::Source> bounceSources;
   std::vector<Line> lines, debugLines;
   std::vector<Sprite> sprites;
+  std::optional<PathTracer> photo; // đang chụp ảnh bằng cách dò tia
 
   // tìm chỗ đứng và quả cầu bao quanh của mọi model, vật nào không cần tới thì bỏ sớm
   void poseModels(const View &view);
@@ -181,6 +183,8 @@ private:
   Vec3 lightAround(const Vec3 &position) const;
 
   void drawParticles(const View &view);
+
+  void drawPhoto(const View &view);
 
   void drawLines(const std::vector<Line> &lines, const View &view);
 
@@ -220,6 +224,15 @@ public:
 
   // vẽ cảnh hiện tại vào khung hình
   void drawFrame();
+
+  // Từ giờ vẽ bằng cách dò tia, camera đứng yên càng lâu thì hình càng sạch. Trong lúc đó vật và
+  // đèn phải đứng yên và không được hủy, đổi gì thì gọi lại startPhoto.
+  void startPhoto();
+
+  void stopPhoto() { photo.reset(); }
+
+  // để chỉnh ống kính và hỏi số lượt, nullptr nếu không ở chế độ này
+  PathTracer *getPhoto() { return photo ? &*photo : nullptr; }
 
   // size: độ mịn của bóng, radius: bóng có trong bán kính bao nhiêu quanh camera
   void setShadows(int size, float radius) { shadow.emplace(size, radius); }

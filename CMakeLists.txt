@@ -44,6 +44,7 @@ include_directories(${CMAKE_SOURCE_DIR})
 add_library(engine STATIC
         engine/anim/AnimatedModel.cpp
         engine/anim/ModelFile.cpp
+        engine/app/PhotoMode.cpp
         engine/app/RunGame.cpp
         engine/app/Assets.cpp
         engine/audio/Audio.cpp
@@ -67,6 +68,7 @@ add_library(engine STATIC
         engine/render/FragmentShader.cpp
         engine/render/FrameBuffer.cpp
         engine/render/LampShadow.cpp
+        engine/render/PathTracer.cpp
         engine/render/Pipeline.cpp
         engine/render/Render.cpp
         engine/render/ShadowMap.cpp

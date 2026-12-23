@@ -94,3 +94,39 @@ Texture loadTexture(const void *bytes, size_t size, const std::string &name) {
     return result;
   }));
 }
+
+void savePicture(const std::filesystem::path &path, const FrameBuffer &frame, int scale) {
+  scale = std::clamp(scale, 1, 16);
+  const UINT width = frame.getWidth() * scale, height = frame.getHeight() * scale;
+  std::vector<BYTE> bytes;
+  bytes.reserve(static_cast<size_t>(width) * height * 3);
+  for (UINT y = 0; y < height; y++)
+    for (UINT x = 0; x < width; x++) {
+      const Pixel &pixel = frame.at(x / scale, frame.getHeight() - 1 - y / scale);
+      bytes.insert(bytes.end(), {pixel.b, pixel.g, pixel.r});
+    }
+  const auto need = [&](HRESULT result) {
+    if (FAILED(result))
+      throw std::runtime_error("Could not write image: " + path.string());
+  };
+  const ComSession session;
+  ComPtr<IWICImagingFactory> factory;
+  ComPtr<IWICStream> stream;
+  ComPtr<IWICBitmapEncoder> encoder;
+  ComPtr<IWICBitmapFrameEncode> picture;
+  need(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory)));
+  need(factory->CreateStream(&stream));
+  need(stream->InitializeFromFilename(path.c_str(), GENERIC_WRITE));
+  need(factory->CreateEncoder(GUID_ContainerFormatPng, nullptr, &encoder));
+  need(encoder->Initialize(stream.Get(), WICBitmapEncoderNoCache));
+  need(encoder->CreateNewFrame(&picture, nullptr));
+  need(picture->Initialize(nullptr));
+  need(picture->SetSize(width, height));
+  WICPixelFormatGUID format = GUID_WICPixelFormat24bppBGR;
+  need(picture->SetPixelFormat(&format));
+  if (format != GUID_WICPixelFormat24bppBGR)
+    need(E_FAIL);
+  need(picture->WritePixels(height, width * 3, static_cast<UINT>(bytes.size()), bytes.data()));
+  need(picture->Commit());
+  need(encoder->Commit());
+}

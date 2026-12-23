@@ -221,6 +221,8 @@ void Audio::setPaused(bool paused) {
     ma_engine_start(&impl->engine);
 }
 
+bool Audio::isPaused() const { return impl->paused; }
+
 void Audio::stopAll() { impl->voices.clear(); }
 
 void Audio::update(float seconds) {

@@ -1,13 +1,22 @@
 #include "engine/app/Game.h"
+#include "engine/app/PhotoMode.h"
 #include "engine/platform/FixedStep.h"
+#include "engine/platform/ImageFile.h"
 #include "engine/platform/Profiler.h"
 #include "engine/platform/TerminalDisplay.h"
 #include "engine/platform/WindowDisplay.h"
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <ctime>
 #include <stdexcept>
 #include <thread>
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#include <shlobj.h>
+#pragma comment(lib, "shell32.lib")
+#pragma comment(lib, "ole32.lib")
 
 static std::optional<std::string> findOption(const std::vector<std::string> &options,
                                              const std::string &name) {
@@ -70,6 +79,31 @@ static void drawDebug(Engine &engine, Canvas &canvas, const Font &font) {
   }
 }
 
+// Lưu khung hình vào thư mục Ảnh của người chơi, trả về dòng để báo lên màn hình
+static std::string takePicture(const FrameBuffer &frame) {
+  PWSTR pictures = nullptr;
+  const HRESULT result = SHGetKnownFolderPath(FOLDERID_Pictures, 0, nullptr, &pictures);
+  const std::filesystem::path folder =
+      (SUCCEEDED(result) ? std::filesystem::path(pictures) : std::filesystem::temp_directory_path()) /
+      "EngineGame3D";
+  CoTaskMemFree(pictures);
+  try {
+    std::filesystem::create_directories(folder);
+    const std::time_t now = std::time(nullptr);
+    std::tm local{};
+    localtime_s(&local, &now);
+    char stamp[32];
+    std::strftime(stamp, sizeof(stamp), "%Y-%m-%d %H-%M-%S", &local);
+    std::filesystem::path path = folder / (std::string(stamp) + ".png");
+    for (int i = 2; std::filesystem::exists(path); i++) // bấm hai lần trong một giây
+      path = folder / (std::string(stamp) + " (" + std::to_string(i) + ").png");
+    savePicture(path, frame, (std::max)(1, 1280 / frame.getWidth()));
+  } catch (const std::exception &) {
+    return "Không lưu được ảnh";
+  }
+  return "Đã lưu vào thư mục Ảnh";
+}
+
 static void play(const GameConfig &config, Engine &engine, Game &first) {
   const bool hasWindow = !engine.option("--terminal"), hasTerminal = !engine.option("--window");
   // chỉ có terminal thì vẽ đúng cỡ nó hiện luôn, vừa nhanh vừa đẹp hơn vẽ to rồi thu nhỏ
@@ -87,6 +121,15 @@ static void play(const GameConfig &config, Engine &engine, Game &first) {
   std::unique_ptr<Game> owned; // màn mở bằng change
   game->start(engine);
   std::shared_ptr<const Font> debugFont;
+  const auto smallFont = [&]() -> const Font & {
+    if (!debugFont)
+      debugFont = engine.assets.font("tahoma.ttf", 10);
+    return *debugFont;
+  };
+  PhotoMode photo;
+  bool wantPicture = false;
+  std::string notice; // dòng báo của engine, tự tắt sau hai giây
+  std::chrono::steady_clock::time_point noticeEnd;
 
   const auto changeGame = [&] {
     owned.reset(); // màn cũ đi trước, để nó còn dọn được những gì nó thêm vào
@@ -155,6 +198,13 @@ static void play(const GameConfig &config, Engine &engine, Game &first) {
       engine.debug = !engine.debug;
       engine.render.setDebugLines({});
     }
+    if (engine.input.takePress(Key::F4)) {
+      if (photo.isActive())
+        photo.leave(engine);
+      else
+        photo.enter(engine);
+    }
+    wantPicture = engine.input.takePress(Key::F5) || wantPicture;
     if (engine.input.takePress(Key::F2)) {
       // cỡ kế tiếp lớn hơn cỡ đang dùng, hết thì quay về nhỏ nhất
       static const int SIZES[][2] = {{160, 90}, {214, 120}, {320, 180}, {480, 270}};
@@ -173,7 +223,9 @@ static void play(const GameConfig &config, Engine &engine, Game &first) {
       ProfileScope scope("game");
       for (int i = 0; i < steps; i++) {
         engine.step = engine.speed / config.stepsPerSecond;
-        if (engine.paused) {
+        if (photo.isActive()) {
+          photo.update(engine);
+        } else if (engine.paused) {
           game->updatePaused(engine);
         } else {
           engine.timers.update(engine.step);
@@ -191,13 +243,21 @@ static void play(const GameConfig &config, Engine &engine, Game &first) {
     {
       ProfileScope scope("chữ và ảnh");
       Canvas canvas(engine.render.getFrameBuffer());
-      game->draw(engine, canvas);
-      if (engine.debug) {
-        if (!debugFont)
-          debugFont = engine.assets.font("tahoma.ttf", 10);
-        canvas.clearClip();
-        drawDebug(engine, canvas, *debugFont);
+      if (!photo.isActive())
+        game->draw(engine, canvas);
+      canvas.clearClip();
+      if (wantPicture) { // trước khi engine viết chữ của mình lên
+        notice = takePicture(engine.render.getFrameBuffer());
+        noticeEnd = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        wantPicture = false;
       }
+      if (photo.isActive())
+        photo.drawHint(engine, canvas, smallFont());
+      if (engine.debug)
+        drawDebug(engine, canvas, smallFont());
+      if (std::chrono::steady_clock::now() < noticeEnd)
+        canvas.drawText(smallFont(), notice, canvas.getWidth() / 2, 6,
+                        {{255, 226, 120}, 1, true, Align::CENTER});
     }
     {
       ProfileScope scope("đưa ra màn hình");

@@ -82,6 +82,7 @@ public:
 //   --mute      không ra tiếng
 //   --here      dùng luôn terminal đang gõ lệnh, không mở cái mới chữ nhỏ
 // F2 đổi độ phân giải ngay trong lúc chơi. F3 bật tắt bảng soi lỗi: mỗi phần tốn mấy ms.
+// F4 chế độ chụp ảnh: thời gian đứng lại, bay tự do, vẽ bằng cách dò tia. F5 lưu ảnh màn hình.
 // Esc thả chuột, bấm lần nữa để thoát.
 int runGame(int argc, char **argv, const GameConfig &config, Game &game);
 #endif

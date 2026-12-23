@@ -241,6 +241,14 @@ private:
     Thing &door = addBox(Vec3(1.9f, 2.4f, 0.1f), {255, 226, 190}, Vec3(-8, 1.25f, 8), {}, wood);
     physics->addHinge(NO_BODY, door.body, Vec3(-9, 1.25f, 8), Vec3(0, 1, 0));
 
+    // bấm F4 để thấy quả vàng soi gương, quả thủy tinh bẻ cong ánh sáng
+    BodySettings stout;
+    stout.mass = 60;
+    addBall(0.7f, {255, 210, 120}, Vec3(-2.6f, 0.7f, 10.5f), stout).model.gloss = 1;
+    Thing &crystal = addBall(0.7f, {244, 251, 255}, Vec3(1.9f, 0.7f, 8.2f), stout);
+    crystal.model.gloss = 0;
+    crystal.model.refraction = 1.5f;
+
     // góc tường để thử camera né
     // hai màu khác nhau để thấy ánh sáng hắt
     addSolid(Vec3(0.4f, 4, 9), {232, 60, 48}, Vec3(5.2f, 2, 16.5f));
@@ -591,10 +599,13 @@ public:
 
   void draw(Engine &engine, Canvas &canvas) override {
     const int middle = canvas.getWidth() / 2, bottom = canvas.getHeight();
-    if (help && !engine.debug)
-      canvas.drawText(*small, "F chém   chuột bắn   G quay chậm   P dừng\n"
-                              "K lưu   J về chỗ lưu   R làm lại   H ẩn dòng này",
-                      5, bottom - 2 * small->getLineHeight() - 3, {{235, 235, 225}, 0.9f});
+    if (help && !engine.debug) {
+      const std::string keys = "F chém   chuột bắn   G quay chậm   P dừng   F4 chụp ảnh\n"
+                               "K lưu   J về chỗ lưu   R làm lại   H ẩn dòng này";
+      const int height = 2 * small->getLineHeight() + 2;
+      canvas.fillRect({0, bottom - height, small->measure(keys) + 10, height}, {0, 0, 0}, 0.4f);
+      canvas.drawText(*small, keys, 5, bottom - height - 1, {{235, 235, 225}, 0.95f});
+    }
     if (!message.empty())
       canvas.drawText(*small, message, middle, bottom / 4, {{255, 226, 120}, 1, true, Align::CENTER});
     if (engine.paused) {

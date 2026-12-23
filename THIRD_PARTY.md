@@ -46,3 +46,6 @@ Lấy từ https://github.com/KayKit-Game-Assets/KayKit-Character-Pack-Adventure
 
 - Cách kéo lưới theo xương: https://github.khronos.org/glTF-Tutorials/gltfTutorial/gltfTutorial_020_Skins.html
 - Hoạt cảnh trong glTF: https://lisyarus.github.io/blog/posts/gltf-animation.html
+- Path tracing: https://github.com/KinhLupNe/Path-tracing-Render-CUDA
+- Cây hộp bao để dò tia nhanh: https://github.com/jbikker/bvh_article
+- Bắn thẳng về phía đèn: https://pbr-book.org/4ed/Light_Transport_I_Surface_Reflection/A_Better_Path_Tracer

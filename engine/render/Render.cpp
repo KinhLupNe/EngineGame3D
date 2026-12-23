@@ -22,6 +22,10 @@ void Render::drawFrame() {
     ProfileScope scope("bề mặt");
     drawSurfaces(view);
   }
+  if (photo) {
+    drawPhoto(view);
+    return;
+  }
   {
     ProfileScope scope("đèn");
     assignLights(view);
@@ -50,6 +54,26 @@ void Render::drawFrame() {
   drawParticles(view);
   drawLines(lines, view);
   drawLines(debugLines, view);
+}
+
+void Render::startPhoto() {
+  photo.emplace();
+  photo->setScene(scene, shader, sky, fogStart, fogEnd);
+}
+
+void Render::drawPhoto(const View &view) {
+  {
+    ProfileScope scope("dò tia");
+    photo->trace(*scene.get_camera(), view.width, view.height, 25);
+  }
+  for (int y = 0; y < view.height; y++)
+    for (int x = 0; x < view.width; x++) {
+      const Color color = photo->colorAt(x, y);
+      const bool empty = surfaces[static_cast<size_t>(y) * view.width + x].face == NO_FACE;
+      frameBuffer.set(x, y, Pixel(color, empty ? 0 : (std::max)({color.r, color.g, color.b, uint8_t{1}})));
+    }
+  // lửa khói không phải tam giác nên vẽ đè lên như lúc chơi
+  drawParticles(view);
 }
 
 Vec3 Render::lightAround(const Vec3 &position) const {
@@ -378,6 +402,8 @@ void Render::makeBatches(bool Posed::*wanted) {
 template <typename Draw>
 void Render::eachBlocker(const Posed &item, size_t firstIndex, size_t lastIndex, Draw draw) const {
   const Mesh &mesh = *item.model->mesh;
+  if (item.model->refraction > 0)
+    return; // thủy tinh thì ánh sáng đi qua
   const Vec3 *vertices = &worldVertices[item.firstVertex];
   for (size_t k = firstIndex; k + 2 < lastIndex; k += 3) {
     const Texture *texture = textureOf(mesh, k / 3);
@@ -595,11 +621,11 @@ void Render::prepareBatch(const Batch &batch, const View &view, BatchResult &res
       face.texelsPerUnit =
           face.texture->getSize() * std::sqrt(onImage / std::sqrt(Vec3::multi(cross, cross)));
 
-      if (face.texture->getKind() == Texture::Kind::TRANSLUCENT) {
-        const float distance = (positions[i0].w + positions[i1].w + positions[i2].w) / 3;
-        result.translucents.push_back({distance, faceIndex, polygon});
-        continue;
-      }
+    }
+    if (model.refraction > 0 || (face.texture && face.texture->getKind() == Texture::Kind::TRANSLUCENT)) {
+      const float distance = (positions[i0].w + positions[i1].w + positions[i2].w) / 3;
+      result.translucents.push_back({distance, faceIndex, polygon});
+      continue;
     }
 
     ScreenPoint points[ClipPolygon::MAX_VERTICES];
@@ -704,6 +730,10 @@ Pixel Render::shade(int x, int y, const Surface &surface, const View &view,
     color = {tint(color.r, texel.color.r), tint(color.g, texel.color.g),
              tint(color.b, texel.color.b)};
     alpha = texel.alpha;
+  }
+  if (model.refraction > 0) { // nhìn thẳng thì trong, nhìn xiên ở mép thì đục dần
+    const float across = 1 - std::abs(Vec3::multi(ray.normalize(), normal));
+    alpha = static_cast<uint8_t>(alpha * (0.18f + 0.55f * across * across * across));
   }
 
   float sun = 1;

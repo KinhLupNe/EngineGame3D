@@ -1820,7 +1820,133 @@ static void testDebugLines() {
   }
 }
 
+static void testPathTracer() {
+  // dò tia vào đống tam giác lộn xộn phải y như thử từng tam giác một
+  {
+    std::deque<Model> pile;
+    Scene scene;
+    uint32_t seed = 7;
+    const auto random = [&](float size) {
+      seed = seed * 1664525u + 1013904223u;
+      return (static_cast<float>(seed >> 8) / 16777216.0f - 0.5f) * 2 * size;
+    };
+    std::vector<std::array<Vec3, 3>> triangles;
+    for (int i = 0; i < 400; i++) {
+      const Vec3 a(random(8), random(8), random(8));
+      const Vec3 b = a + Vec3(random(2), random(2), random(2)), c = a + Vec3(random(2), random(2), random(2));
+      triangles.push_back({a, b, c});
+      Model &model = pile.emplace_back(Vec3(), std::make_shared<Mesh>(Mesh::createTriangle(a, b, c)));
+      scene.addModel(&model);
+    }
+    const FragmentShader shader;
+    PathTracer tracer;
+    tracer.setScene(scene, shader, Sky(), 0, 0);
+    int hits = 0, wrong = 0;
+    for (int i = 0; i < 6000; i++) {
+      const Vec3 from(random(12), random(12), random(12));
+      const Vec3 way = Vec3(random(1), random(1), random(1)).normalize();
+      float nearest = 0;
+      for (const auto &[a, b, c] : triangles) {
+        const Vec3 normal = (b - a) * (c - a);
+        const float facing = Vec3::multi(normal, way);
+        if (facing >= 0)
+          continue; // mặt sau
+        const float t = Vec3::multi(normal, a - from) / facing;
+        const Vec3 p = from + way * t;
+        if (t > 1e-3f && (nearest == 0 || t < nearest) && Vec3::multi((b - a) * (p - a), normal) >= 0 &&
+            Vec3::multi((c - b) * (p - b), normal) >= 0 && Vec3::multi((a - c) * (p - c), normal) >= 0)
+          nearest = t;
+      }
+      const float found = tracer.distanceTo(from, way);
+      hits += nearest > 0;
+      wrong += std::abs(found - nearest) > 0.01f;
+    }
+    check("dò tia qua cây hộp y như thử từng tam giác", hits > 300 && wrong == 0);
+  }
+
+  Camera view(Vec3(0, 3, 0), 0, -1.5707f, 0.1f, 100, 1, 1.0f); // nhìn thẳng xuống
+  Render render(SIZE, SIZE);
+  Scene &scene = render.getScene();
+  scene.set_camera(&view);
+  render.setBackground({0, 0, 0});
+  FragmentShader &shader = render.getShader();
+  shader.getDistantLight().setIntensity(0);
+  shader.setAmbientLight(AmbientLight(1, Vec3(1, 1, 1), Vec3(0.5f, 0.5f, 0.5f)));
+  Model floor(Vec3(0, -0.5f, 0), std::make_shared<Mesh>(Mesh::createBox(Vec3(40, 1, 40))));
+  floor.color = {128, 128, 128};
+  scene.addModel(&floor);
+  const auto average = [&](const PathTracer &tracer, int channel) {
+    float sum = 0;
+    for (int y = 0; y < SIZE; y++)
+      for (int x = 0; x < SIZE; x++) {
+        const Color c = tracer.colorAt(x, y);
+        sum += channel == 0 ? c.r : channel == 1 ? c.g : c.b;
+      }
+    return sum / (SIZE * SIZE);
+  };
+  render.startPhoto();
+  PathTracer &tracer = *render.getPhoto();
+  tracer.trace(view, SIZE, SIZE, 60);
+  // xám 128 là 0.216, nền 0.5 là 0.214, nhân 1.7 và 0.95 ra 0.0746, đổi về màn hình là 77
+  check("mặt phẳng dưới trời đều màu sáng đúng như tính tay", std::abs(average(tracer, 0) - 77) < 2.5f);
+
+  tracer.trace(view, SIZE, SIZE, 0);
+  const int passes = tracer.getPasses();
+  view.pos = Vec3(0, 3.1f, 0);
+  tracer.trace(view, SIZE, SIZE, 0);
+  check("camera đứng yên thì dồn lượt, nhúc nhích thì làm lại", passes >= 2 && tracer.getPasses() == 1);
+  view.pos = Vec3(0, 3, 0);
+
+  // gương nằm dưới sàn nhìn thẳng lên một tấm đỏ sau lưng camera
+  Model red(Vec3(0, 6, 0), std::make_shared<Mesh>(Mesh::createBox(Vec3(30, 1, 30))));
+  red.color = {255, 0, 0};
+  red.glow = 1;
+  scene.addModel(&red);
+  floor.color = {255, 255, 255};
+  floor.gloss = 1;
+  render.startPhoto();
+  render.getPhoto()->trace(view, SIZE, SIZE, 60);
+  check("gương soi thấy vật sau lưng", average(*render.getPhoto(), 0) > 200 && average(*render.getPhoto(), 1) < 60);
+  scene.removeModel(&red);
+
+  // nhìn xuyên tấm thủy tinh vẫn thấy sàn phát sáng xanh lá, nhìn thẳng thì gần như không mất sáng
+  floor.gloss = 0;
+  floor.color = {0, 255, 0};
+  floor.glow = 0.5f;
+  Model glass(Vec3(0, 1.5f, 0), std::make_shared<Mesh>(Mesh::createBox(Vec3(10, 0.4f, 10))));
+  glass.refraction = 1.5f;
+  render.startPhoto();
+  render.getPhoto()->trace(view, SIZE, SIZE, 60);
+  const float bare = average(*render.getPhoto(), 1);
+  scene.addModel(&glass);
+  render.startPhoto();
+  render.getPhoto()->trace(view, SIZE, SIZE, 60);
+  const float through = average(*render.getPhoto(), 1);
+  check("nhìn xuyên thủy tinh, sáng chỉ hao một ít", through < bare && through > bare * 0.9f);
+
+  render.stopPhoto();
+  scene.removeModel(&glass);
+  render.drawFrame();
+  const Pixels before = render.getFrameBuffer().getPixels();
+  render.startPhoto();
+  render.drawFrame();
+  render.stopPhoto();
+  render.drawFrame();
+  check("chụp xong thì hình lúc chơi y như trước", before == render.getFrameBuffer().getPixels());
+
+  const TempFolder temp;
+  FrameBuffer picture(3, 2);
+  picture.set(0, 1, Pixel({255, 0, 0}, 1)); // góc trên trái
+  picture.set(2, 0, Pixel({0, 0, 255}, 1)); // góc dưới phải
+  savePicture(temp.path / "ảnh.png", picture, 4);
+  const Image saved = loadImage(temp.path / "ảnh.png");
+  check("lưu ảnh rồi mở lại đúng màu, đúng chiều",
+        saved.getWidth() == 12 && saved.getHeight() == 8 && saved.at(3, 3).color == Color{255, 0, 0} &&
+            saved.at(4, 0).color == Color{0, 0, 0} && saved.at(8, 4).color == Color{0, 0, 255});
+}
+
 static void runAll() {
+  testPathTracer();
   testCanvas();
   testFont();
   testAudio();

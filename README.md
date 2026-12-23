@@ -101,7 +101,7 @@ https://github.com/user-attachments/assets/3aa335b5-0aa1-4bc7-b1d4-7adcd95303ec
 ```
 engine/       Phần dùng chung cho mọi thể loại game, không gọi tới modules/ hay games/
   math/       Toán vector và ma trận
-  render/     Pipeline, cắt xén, tô tam giác, ánh sáng, texture, trời, khung hình
+  render/     Pipeline, cắt xén, tô tam giác, ánh sáng, texture, trời, khung hình, dò tia
   scene/      Camera (góc nhìn thứ nhất và thứ ba, né tường, phóng to, rung), mesh, model, hạt, cảnh
   anim/       Nhân vật có xương: đọc file glTF (.glb), làm động tác, pha chuyển mượt
   draw/       Vẽ chữ (có tiếng Việt), ảnh và ô màu đè lên khung hình
@@ -156,12 +156,22 @@ Game tự mở một terminal riêng chữ nhỏ, đủ 320 x 180 điểm. Máy 
 | `F1` | terminal đổi giữa ô màu và ký tự |
 | `F2` | đổi độ phân giải |
 | `F3` | bảng soi lỗi: mỗi phần tốn mấy ms, bao nhiêu vật, đèn, hạt, tiếng |
+| `F4` | chế độ chụp ảnh, bấm lần nữa để chơi tiếp |
+| `F5` | lưu ảnh màn hình vào thư mục Ảnh\EngineGame3D |
 | `T` | giữ để thời gian trôi nhanh |
 | `Esc` | thả chuột (bấm chuột vào game để giữ lại), bấm lần nữa để thoát |
 
 Có rất nhiều game mà tôi sẽ phát triển dựa vào engine này, bạn vào thư mục game, chỉ cần gọi ra là trải nghiệm game đó
 
 Cảnh vật lý: chạy `out\build\x64-release\games\physics_demo\physics_demo.exe`. Chuột trái bắn bóng, chuột phải bắn thùng, `F` chém kiếm, `V` đổi góc nhìn thứ nhất và thứ ba, lăn chuột để lùi xa hay lại gần, giữ `C` để phóng to, `R` dựng lại. `N` đổi ngày đêm, `L` bật tắt đèn pin, giữ `G` để quay chậm, `P` tạm dừng, `K` lưu chỗ đứng, `J` về chỗ đã lưu, `F3` xem khung va chạm. Thêm `--night` để vào thẳng ban đêm.
+
+### Chế độ chụp ảnh
+
+Bấm `F4` ở bất kỳ game nào: thời gian đứng lại, camera bay tự do (`W A S D`, `dấu cách` lên, `Shift` xuống, giữ `Ctrl` để nhanh, lăn chuột để phóng to), và hình được vẽ bằng path tracing: gương, thủy tinh, bóng mềm, ánh sáng nảy qua lại. Đứng yên càng lâu hình càng sạch, vài giây là đẹp. `Z` xóa phông, lấy nét vào giữa màn hình.
+
+Thuật toán vật liệu, ống kính và cách dồn lượt lấy từ [Path-tracing-Render-CUDA](https://github.com/KinhLupNe/Path-tracing-Render-CUDA), chuyển sang chạy bằng CPU nên không cần card NVIDIA, thêm phần dò tia vào tam giác. Mã nằm ở `engine/render/PathTracer` và `engine/app/PhotoMode`.
+
+Trong code: `model.gloss = 1` là kim loại soi gương, `model.refraction = 1.5f` là thủy tinh, `model.glow = 1` là tự phát sáng.
 
 ### Đưa nhân vật vào game
 

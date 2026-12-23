@@ -19,6 +19,9 @@ public:
   bool visible = true;
   float gloss = 0; // 0 là lì như đất, 1 là bóng loáng như kim loại
   float glow = 0;  // tự phát sáng, 1 là sáng hết cỡ dù ở trong bóng tối
+  // Lớn hơn 0 là thủy tinh, số này là mức bẻ cong ánh sáng: nước 1.33, thủy tinh 1.5, kim cương
+  // 2.4. Lúc chơi chỉ thấy trong mờ, chế độ chụp ảnh (F4) mới thấy ánh sáng gãy thật.
+  float refraction = 0;
   Color color;     // dùng cho tam giác nào lưới không ghi màu riêng
 
   Model() = default;
