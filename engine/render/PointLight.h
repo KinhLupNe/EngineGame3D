@@ -6,6 +6,8 @@
 #define POINT_LIGHT_H
 #include "engine/render/Light.h"
 #include "engine/scene/Roster.h"
+#include <algorithm>
+#include <string>
 
 class PointLight : public Light, public Listed<PointLight> {
 private:
@@ -14,6 +16,8 @@ private:
   bool shadows = false;
 
 public:
+  std::string name; // để nhận ra trong cửa sổ biên tập
+
   PointLight(const Vec3 &position, float radius, const Vec3 &color, float intensity = 1.0f)
     : Light(intensity, color), position(position), radius(radius) {
   }
@@ -38,6 +42,8 @@ public:
   void setPosition(const Vec3 &position) { this->position = position; }
 
   float getRadius() const { return radius; }
+
+  void setRadius(float radius) { this->radius = (std::max)(0.01f, radius); }
 
   // Vật đứng trước đèn có đổ bóng không. Tốn thêm sức tính, nên chỉ bật cho đèn đáng chú ý.
   void setShadows(bool on) { shadows = on; }
@@ -79,5 +85,11 @@ public:
   Vec3 getAim() const override { return aim; }
 
   float getConeAngle() const override { return cone; }
+
+  void setConeAngle(float cone) { this->cone = std::clamp(cone, 0.02f, 1.5f); }
+
+  float getSoftness() const { return softness; }
+
+  void setSoftness(float softness) { this->softness = std::clamp(softness, 0.0f, 1.0f); }
 };
 #endif

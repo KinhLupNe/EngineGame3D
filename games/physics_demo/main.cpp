@@ -9,7 +9,7 @@
 #include "engine/anim/AnimatedModel.h"
 #include "engine/app/Game.h"
 #include "engine/data/Data.h"
-#include "engine/physics/Physics.h"
+#include "engine/physics/StageBodies.h"
 #include "engine/render/DayCycle.h"
 #include "engine/scene/CameraRig.h"
 #include "engine/scene/Particles.h"
@@ -117,6 +117,7 @@ private:
   // thứ tự này quan trọng: nhân vật phải mất trước thế giới vật lý
   std::unique_ptr<PhysicsWorld> physics;
   std::unique_ptr<Character> player;
+  StageBodies stageBodies; // vật thêm bằng cửa sổ biên tập
   std::deque<Thing> things; // deque: thêm bớt hai đầu không đổi địa chỉ vật khác
   size_t sceneThings = 0;   // số vật có sẵn, phần sau đó là đồ người chơi bắn ra
   Vec3 walk;
@@ -128,6 +129,9 @@ private:
     thing.model.mesh = std::move(mesh);
     thing.model.scale = scale;
     thing.model.color = color;
+    static const char *NAMES[] = {"hộp", "bóng", "trụ", "viên nhộng", "lưới"};
+    thing.model.name = (settings.motion == Motion::FIXED ? std::string("khối ") : std::string()) +
+                       NAMES[static_cast<int>(shape.kind)] + " " + std::to_string(things.size());
     thing.body = physics->add(shape, position, orientation, settings);
     physics->attach(thing.body, thing.model);
     thing.loose = settings.motion == Motion::FREE && settings.mass < 100;
@@ -162,15 +166,18 @@ private:
     Model &pole = lampModels.emplace_back(ground + Vec3(0, 1.6f, 0), cylinderMesh);
     pole.scale = Vec3(0.12f, 3.2f, 0.12f);
     pole.color = {70, 74, 84};
+    pole.name = "cột đèn";
     Model &bulb = lampModels.emplace_back(ground + Vec3(0, 3.4f, 0), bulbMesh);
     bulb.scale = Vec3(0.22f, 0.22f, 0.22f);
     bulb.color = {static_cast<uint8_t>(color.x * 255), static_cast<uint8_t>(color.y * 255),
                   static_cast<uint8_t>(color.z * 255)};
     bulb.glow = 1;
+    bulb.name = "bóng đèn";
     scene->addModel(&pole);
     scene->addModel(&bulb);
     lamps.emplace_back(bulb.position, 13.0f, color, 1.5f);
     lamps.back().setShadows(true);
+    lamps.back().name = "đèn đường";
   }
 
   void setNight(Engine &engine) {
@@ -282,6 +289,7 @@ private:
       log.position = ground + around.rotate(Vec3(0.18f, 0.14f, 0));
       log.scale = Vec3(0.13f, 0.6f, 0.13f);
       log.color = {96, 62, 38};
+      log.name = "củi";
       scene->addModel(&log);
     }
     fire.position = ground + Vec3(0, 0.22f, 0);
@@ -436,6 +444,12 @@ public:
     addLampPost(Vec3(5, 0, -8.5f), Vec3(0.5f, 0.7f, 1));
     addLampPost(Vec3(-11, 0, 9), Vec3(1, 0.5f, 0.6f));
     torch.setShadows(true);
+    torch.name = "đèn pin";
+    fireLight.name = "ánh lửa";
+    fire.name = "lửa";
+    smoke.name = "khói";
+    sparks.name = "tia lửa";
+    dust.name = "bụi";
     addCampfire(Vec3(3.6f, 0, 9.5f));
     scene->addLight(&fireLight);
     for (Particles *cloud : {&fire, &smoke, &sparks, &dust})
@@ -581,6 +595,7 @@ public:
     if (input.wasPressed(Key::MouseRight) || input.wasPressed(Key::E))
       shoot(false);
     updateSword(input);
+    stageBodies.update(*physics, engine.stage);
     physics->step(engine.step);
     moveAvatar(engine.step);
     moveCamera(input, engine.step);

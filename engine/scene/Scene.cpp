@@ -1,31 +1,31 @@
 #include "engine/scene/Scene.h"
 
-void Scene::addModel(const Model *model) {
+void Scene::addModel(Model *model) {
   if (model)
     models->add(model);
 }
 
-void Scene::removeModel(const Model *model) {
+void Scene::removeModel(Model *model) {
   if (model)
     models->remove(model);
 }
 
-void Scene::addLight(const PointLight *light) {
+void Scene::addLight(PointLight *light) {
   if (light)
     lights->add(light);
 }
 
-void Scene::removeLight(const PointLight *light) {
+void Scene::removeLight(PointLight *light) {
   if (light)
     lights->remove(light);
 }
 
-void Scene::addParticles(const Particles *cloud) {
+void Scene::addParticles(Particles *cloud) {
   if (cloud)
     particles->add(cloud);
 }
 
-void Scene::removeParticles(const Particles *cloud) {
+void Scene::removeParticles(Particles *cloud) {
   if (cloud)
     particles->remove(cloud);
 }

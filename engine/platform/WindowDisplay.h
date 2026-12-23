@@ -27,6 +27,8 @@ public:
 
   void releaseMouse() override;
 
+  void waitForClick() override;
+
   bool isOpen() const override;
 
   void setTitle(const std::wstring &title) override;

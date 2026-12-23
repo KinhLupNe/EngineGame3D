@@ -195,7 +195,7 @@ void PathTracer::Impl::addModel(const Model &model) {
     places.push_back({q.x, q.y, q.z});
     normals.push_back(unit({m.x, m.y, m.z}));
   }
-  const bool hasImage = mesh.textures && mesh.cornerUVs.size() == mesh.indices.size();
+  const Look &look = model.getLook();
   for (size_t k = 0; k + 2 < mesh.indices.size(); k += 3) {
     const uint32_t i0 = mesh.indices[k], i1 = mesh.indices[k + 1], i2 = mesh.indices[k + 2];
     const V a = places[i0], ab = places[i1] - a, ac = places[i2] - a;
@@ -206,17 +206,17 @@ void PathTracer::Impl::addModel(const Model &model) {
     s.normal = unit(n);
     s.smooth = mesh.smooth;
     s.corner[0] = normals[i0], s.corner[1] = normals[i1], s.corner[2] = normals[i2];
-    s.color = k / 3 < mesh.triangleColors.size() ? mesh.triangleColors[k / 3] : model.color;
-    if (hasImage) {
-      s.texture = &(*mesh.textures)[mesh.triangleTextures.empty() ? 0 : mesh.triangleTextures[k / 3]];
+    s.color = model.getColor(k / 3);
+    s.texture = model.getTexture(k / 3);
+    if (s.texture) {
       for (int i = 0; i < 3; i++)
-        s.uv[i] = mesh.cornerUVs[k + i];
+        s.uv[i] = Vec2(mesh.cornerUVs[k + i].x * model.getRepeat(), mesh.cornerUVs[k + i].y * model.getRepeat());
       s.cutout = s.texture->getKind() == Texture::Kind::CUTOUT;
       s.translucent = s.texture->getKind() == Texture::Kind::TRANSLUCENT;
     }
-    s.gloss = std::clamp(model.gloss, 0.0f, 1.0f);
-    s.glow = model.glow;
-    s.refraction = model.refraction;
+    s.gloss = std::clamp(look.gloss, 0.0f, 1.0f);
+    s.glow = look.glow;
+    s.refraction = look.refraction;
     s.hidden = !model.visible;
     triangles.push_back({a, ab, ac, static_cast<uint32_t>(surfaces.size())});
     surfaces.push_back(s);
@@ -321,7 +321,7 @@ void PathTracer::setScene(const Scene &scene, const FragmentShader &shader, cons
   for (const Model *model : scene.get_models())
     impl->addModel(*model);
   impl->build();
-  impl->lamps = scene.get_lights();
+  impl->lamps.assign(scene.get_lights().begin(), scene.get_lights().end());
   impl->shader = &shader;
   impl->sky = sky;
   impl->toSun = unit(from(shader.getDistantLight().getDirection(Vec3())));

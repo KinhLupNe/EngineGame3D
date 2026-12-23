@@ -101,6 +101,8 @@ https://github.com/user-attachments/assets/3aa335b5-0aa1-4bc7-b1d4-7adcd95303ec
 ```
 engine/       Phần dùng chung cho mọi thể loại game, không gọi tới modules/ hay games/
   math/       Toán vector và ma trận
+  editor/     Cửa sổ biên tập: cây cảnh, thuộc tính, kho vật liệu, nhật ký, tốc độ
+  stage/      Màn chơi và kho vật liệu, lưu thành file JSON
   render/     Pipeline, cắt xén, tô tam giác, ánh sáng, texture, trời, khung hình, dò tia
   scene/      Camera (góc nhìn thứ nhất và thứ ba, né tường, phóng to, rung), mesh, model, hạt, cảnh
   anim/       Nhân vật có xương: đọc file glTF (.glb), làm động tác, pha chuyển mượt
@@ -113,6 +115,7 @@ engine/       Phần dùng chung cho mọi thể loại game, không gọi tới
 modules/      Phần phụ, game nào cần thì bật trong CMakeLists.txt
   voxel/      Thế giới ghép từ khối vuông, chia mảnh, bắn tia; loại khối do game tự khai báo
 games/        Mỗi game một thư mục, có assets riêng
+  studio/     Phòng dựng màn chơi, cũng là khung mẫu cho game mới
   hust/       Chữ HUST bằng khối, đi lại, đập và đặt khối
   physics_demo/  Cảnh thử vật lý: kim tự tháp thùng, domino, dốc, cửa, bắn bóng
 third_party/  Mã của bên khác, giấy phép xem THIRD_PARTY.md
@@ -159,11 +162,44 @@ Game tự mở một terminal riêng chữ nhỏ, đủ 320 x 180 điểm. Máy 
 | `F4` | chế độ chụp ảnh, bấm lần nữa để chơi tiếp |
 | `F5` | lưu ảnh màn hình vào thư mục Ảnh\EngineGame3D |
 | `T` | giữ để thời gian trôi nhanh |
+| `F12` | mở hay đóng cửa sổ biên tập |
 | `Esc` | thả chuột (bấm chuột vào game để giữ lại), bấm lần nữa để thoát |
 
 Có rất nhiều game mà tôi sẽ phát triển dựa vào engine này, bạn vào thư mục game, chỉ cần gọi ra là trải nghiệm game đó
 
 Cảnh vật lý: chạy `out\build\x64-release\games\physics_demo\physics_demo.exe`. Chuột trái bắn bóng, chuột phải bắn thùng, `F` chém kiếm, `V` đổi góc nhìn thứ nhất và thứ ba, lăn chuột để lùi xa hay lại gần, giữ `C` để phóng to, `R` dựng lại. `N` đổi ngày đêm, `L` bật tắt đèn pin, giữ `G` để quay chậm, `P` tạm dừng, `K` lưu chỗ đứng, `J` về chỗ đã lưu, `F3` xem khung va chạm. Thêm `--night` để vào thẳng ban đêm.
+
+### Cửa sổ biên tập
+
+Bấm `F12` ở bất kỳ game nào, hoặc mở game với `--editor`. Cửa sổ này chạy song song với game, sửa gì thấy ngay.
+
+Để dựng màn mới, chạy `out\build\x64-release\games\studio\studio.exe`.
+
+| Bảng | Để làm gì |
+|---|---|
+| Cảnh | mọi vật, đèn, hạt đang có. Kéo vật này thả lên vật kia là gắn vào nhau |
+| Màn hình | bấm để chọn vật, `W` dời, `E` xoay, `R` co giãn. Giữ chuột phải để bay |
+| Thuộc tính | vị trí, vật liệu, vật lý, đèn, hạt, động tác của thứ đang chọn |
+| Vật liệu | kho vật liệu dùng chung. Sửa một cái là mọi vật dùng nó đổi theo. Kéo thả lên vật được |
+| Nhật ký | lỗi, nhắc nhở, tin, kèm file và dòng code |
+| Tốc độ | mỗi phần của khung hình tốn mấy ms |
+
+`Chạy` cho game chạy, `Dừng` trả các vật về chỗ cũ, `Một bước` đi đúng một bước. `Ctrl+S` lưu, `Ctrl+Z` hoàn tác, `Ctrl+D` nhân đôi. Màn lưu vào `games/<tên>/assets`, kho vật liệu là `materials.json` cùng chỗ.
+
+Vật do code tạo cũng hiện và sửa thử được, nhưng không lưu. Vật thêm trong cửa sổ biên tập thì lưu, và code lấy ra theo tên:
+
+```cpp
+engine.stage.load("man1.json");
+StageObject *door = engine.stage.find("cửa");
+door->model.material = engine.materials.get("gỗ");
+bodies.update(*physics, engine.stage); // StageBodies: cho vật của màn tham gia vật lý
+```
+
+### Nhật ký và báo lỗi
+
+`Log::info`, `Log::warn`, `Log::error` tự ghi kèm file và dòng. Nhật ký nằm ở `%APPDATA%\EngineGame3D\<tên game>\log.txt`, lần chạy trước là `log-truoc.txt`.
+
+Code ném lỗi trong `update` hay `draw`: nếu cửa sổ biên tập đang mở thì game đứng lại cho xem, không thì báo rồi thoát. Game sập hẳn thì nhật ký ghi hàm nào, dòng nào, và có thêm `sap.dmp` để mở bằng Visual Studio.
 
 ### Chế độ chụp ảnh
 

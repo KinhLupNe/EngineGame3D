@@ -35,10 +35,25 @@ set(CMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE ON)
 
 if (MSVC)
     add_compile_options(/utf-8) # mã nguồn có chú thích tiếng Việt
+    # bản chạy nhanh vẫn kèm tên hàm và số dòng (file .pdb), để lúc sập biết sập ở đâu
+    add_compile_options(/Z7)
+    add_link_options(/DEBUG /OPT:REF /OPT:ICF)
 endif ()
 
 # Mọi #include đều viết từ thư mục gốc: "engine/...", "games/..."
 include_directories(${CMAKE_SOURCE_DIR})
+
+# ---------------- giao diện của cửa sổ biên tập (Dear ImGui, ImGuizmo, giấy phép MIT) ----------------
+add_library(imgui STATIC
+        third_party/imgui/imgui.cpp
+        third_party/imgui/imgui_draw.cpp
+        third_party/imgui/imgui_tables.cpp
+        third_party/imgui/imgui_widgets.cpp
+        third_party/imgui/backends/imgui_impl_dx11.cpp
+        third_party/imgui/backends/imgui_impl_win32.cpp
+        third_party/imguizmo/ImGuizmo.cpp
+)
+target_include_directories(imgui PUBLIC third_party/imgui)
 
 # ---------------- engine: dùng chung, không được gọi tới modules hay games ----------------
 add_library(engine STATIC
@@ -51,11 +66,15 @@ add_library(engine STATIC
         engine/data/Data.cpp
         engine/draw/Canvas.cpp
         engine/draw/Font.cpp
+        engine/editor/Editor.cpp
+        engine/editor/EditorPanels.cpp
         engine/math/Math.cpp
         engine/physics/Body.cpp
         engine/platform/AssetPath.cpp
+        engine/platform/CrashHandler.cpp
         engine/platform/CursorCover.cpp
         engine/platform/ImageFile.cpp
+        engine/platform/Log.cpp
         engine/platform/MouseCapture.cpp
         engine/platform/Parallel.cpp
         engine/platform/TerminalDisplay.cpp
@@ -79,11 +98,16 @@ add_library(engine STATIC
         engine/scene/Mesh.cpp
         engine/scene/Model.cpp
         engine/scene/Particles.cpp
+        engine/scene/Pick.cpp
         engine/scene/Scene.cpp
+        engine/stage/MaterialLibrary.cpp
+        engine/stage/Stage.cpp
 )
 
+target_link_libraries(engine PRIVATE imgui)
+
 # vật lý để riêng, vì chỉ file này được biết tới Jolt
-add_library(physics STATIC engine/physics/Physics.cpp)
+add_library(physics STATIC engine/physics/Physics.cpp engine/physics/StageBodies.cpp)
 target_link_libraries(physics PUBLIC engine PRIVATE Jolt)
 
 # ---------------- modules: phần phụ, chỉ một số thể loại game cần ----------------
@@ -102,6 +126,8 @@ function(add_game NAME)
     target_link_libraries(${NAME} PRIVATE engine physics)
     set_target_properties(${NAME} PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/games/${NAME})
     if (EXISTS ${CMAKE_SOURCE_DIR}/games/${NAME}/assets)
+        file(GENERATE OUTPUT ${CMAKE_BINARY_DIR}/games/${NAME}/assets-goc.txt
+                CONTENT "${CMAKE_SOURCE_DIR}/games/${NAME}/assets")
         add_custom_command(TARGET ${NAME} POST_BUILD
                 COMMAND ${CMAKE_COMMAND} -E copy_directory
                 ${CMAKE_SOURCE_DIR}/games/${NAME}/assets $<TARGET_FILE_DIR:${NAME}>/assets)
@@ -118,6 +144,9 @@ target_link_libraries(hust PRIVATE voxel)
 
 # cảnh thử vật lý, không dùng khối
 add_game(physics_demo games/physics_demo/main.cpp)
+
+# phòng dựng màn chơi, mở sẵn cửa sổ biên tập
+add_game(studio games/studio/main.cpp)
 
 # ---------------- bài thử cho engine: build.cmd test ----------------
 add_executable(engine_tests tests/engine_tests.cpp)

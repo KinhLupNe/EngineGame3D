@@ -31,6 +31,9 @@ public:
 
   virtual void releaseMouse() = 0;
 
+  // đừng tự giữ chuột nữa, chờ người chơi bấm vào
+  virtual void waitForClick() = 0;
+
   // false khi người chơi đã đóng nó
   virtual bool isOpen() const { return true; }
 };

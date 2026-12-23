@@ -81,6 +81,8 @@ public:
 
   bool hasMouse() const override { return mouse.isActive(); }
 
+  void waitForClick() override { autoCapture = false; }
+
   void releaseMouse() override { mouse.stop(); }
 
   void toggleMode();

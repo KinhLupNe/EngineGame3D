@@ -64,7 +64,14 @@ struct PhysicsWorld::Impl : JPH::ContactListener {
   std::unique_ptr<JPH::ObjectVsBroadPhaseLayerFilterTable> broadPairs;
   JPH::PhysicsSystem system;
 
-  std::unordered_map<BodyId, Model *> models;
+  // danh sách một vật: vật bị hủy thì tự trống. seen: chỗ đã ghi vào lần trước, vật nằm chỗ khác
+  // nghĩa là có người dời nó bằng tay.
+  struct Follower {
+    std::unique_ptr<Roster<Model>> model = std::make_unique<Roster<Model>>();
+    Vec3 position;
+    Quat orientation;
+  };
+  std::unordered_map<BodyId, Follower> models;
   // hình của từng vật, chỉ để vẽ khung va chạm. lift: tâm hình cao hơn gốc của vật bao nhiêu
   struct Outline {
     Shape shape;
@@ -175,12 +182,21 @@ PhysicsWorld::PhysicsWorld(const Vec3 &gravity) {
 PhysicsWorld::~PhysicsWorld() = default;
 
 void PhysicsWorld::step(float seconds) {
+  std::erase_if(impl->models, [](const auto &item) { return item.second.model->getMembers().empty(); });
+  for (auto &[id, follower] : impl->models) {
+    const Model &model = *follower.model->getMembers()[0];
+    const Quat &a = model.orientation, &b = follower.orientation;
+    if (model.position != follower.position || a.x != b.x || a.y != b.y || a.z != b.z || a.w != b.w)
+      impl->bodies().SetPositionAndRotation(JPH::BodyID(id), toJolt(model.position),
+                                            toJolt(a.normalized()), JPH::EActivation::Activate);
+  }
   impl->arriving.clear();
   impl->system.Update(seconds, 1, &impl->memory, &impl->jobs);
   impl->contacts.swap(impl->arriving);
-  for (const auto &[id, model] : impl->models) {
-    model->position = getPosition(id);
-    model->orientation = getOrientation(id);
+  for (auto &[id, follower] : impl->models) {
+    Model &model = *follower.model->getMembers()[0];
+    model.position = follower.position = getPosition(id);
+    model.orientation = follower.orientation = getOrientation(id);
   }
 }
 
@@ -226,9 +242,11 @@ void PhysicsWorld::remove(BodyId body) {
 }
 
 void PhysicsWorld::attach(BodyId body, Model &model) {
-  impl->models[body] = &model;
-  model.position = getPosition(body);
-  model.orientation = getOrientation(body);
+  Impl::Follower &follower = impl->models[body];
+  follower.model->clear();
+  follower.model->add(&model);
+  model.position = follower.position = getPosition(body);
+  model.orientation = follower.orientation = getOrientation(body);
 }
 
 Vec3 PhysicsWorld::getPosition(BodyId body) const {

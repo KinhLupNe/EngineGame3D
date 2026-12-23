@@ -7,6 +7,7 @@
 #include "engine/math/Math.h"
 #include "engine/render/Color.h"
 #include "engine/scene/Roster.h"
+#include <string>
 #include <cstdint>
 #include <vector>
 
@@ -38,6 +39,7 @@ public:
     float age, life;
   };
 
+  std::string name; // để nhận ra trong cửa sổ biên tập
   Settings settings;
   Vec3 position;
   Vec3 direction{0, 1, 0};

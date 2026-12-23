@@ -25,7 +25,7 @@ AnimatedModel::AnimatedModel(std::shared_ptr<const ModelFile> source) : file(std
   bones.resize(file->bones.size());
   models.reserve(file->parts.size()); // cảnh giữ địa chỉ, không được dời chỗ
   for (const ModelFile::Part &part : file->parts)
-    models.emplace_back(Vec3(), std::make_shared<Mesh>(part.mesh));
+    models.emplace_back(Vec3(), std::make_shared<Mesh>(part.mesh)).name = part.name;
   update(0);
 }
 
@@ -79,6 +79,11 @@ void AnimatedModel::showPart(const std::string &name, bool shown) {
   for (size_t i = 0; i < models.size(); i++)
     if (file->parts[i].name == name)
       models[i].mesh = shown ? std::make_shared<Mesh>(file->parts[i].mesh) : nullptr;
+}
+
+void AnimatedModel::setMaterial(const std::shared_ptr<Material> &material) {
+  for (Model &model : models)
+    model.material = material;
 }
 
 Model &AnimatedModel::getPart(const std::string &name) {

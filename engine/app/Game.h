@@ -11,6 +11,7 @@
 #include "engine/draw/Canvas.h"
 #include "engine/platform/Input.h"
 #include "engine/render/Render.h"
+#include "engine/stage/Stage.h"
 #include <memory>
 #include <optional>
 #include <string>
@@ -22,6 +23,7 @@ struct GameConfig {
   int width = 320;
   int height = 180;
   float stepsPerSecond = 60;
+  bool openEditor = false; // mở sẵn cửa sổ biên tập, như thể có --editor. --play thì không mở.
 };
 
 class Game;
@@ -33,6 +35,8 @@ struct Engine {
   Audio audio;
   Assets assets;
   Timers timers; // hẹn giờ, tính theo thời gian trong game
+  MaterialLibrary materials{assets}; // vật liệu, tự đọc từ assets/materials.json
+  Stage stage{render, assets, materials}; // màn chơi dựng bằng cửa sổ biên tập
 
   float step = 1.0f / 60; // lần update này dài bao nhiêu giây trong game
   float speed = 1;        // thời gian trong game trôi nhanh gấp mấy, 0.3 là quay chậm
@@ -83,6 +87,7 @@ public:
 //   --here      dùng luôn terminal đang gõ lệnh, không mở cái mới chữ nhỏ
 // F2 đổi độ phân giải ngay trong lúc chơi. F3 bật tắt bảng soi lỗi: mỗi phần tốn mấy ms.
 // F4 chế độ chụp ảnh: thời gian đứng lại, bay tự do, vẽ bằng cách dò tia. F5 lưu ảnh màn hình.
+// F12 mở cửa sổ biên tập kiểu Godot, mở game với --editor thì có sẵn và game đứng yên chờ.
 // Esc thả chuột, bấm lần nữa để thoát.
 int runGame(int argc, char **argv, const GameConfig &config, Game &game);
 #endif

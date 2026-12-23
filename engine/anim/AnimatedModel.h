@@ -79,6 +79,13 @@ public:
 
   void setVisible(bool visible);
 
+  // phủ một vật liệu lên mọi mảnh, nullptr là trả về như cũ
+  void setMaterial(const std::shared_ptr<Material> &material);
+
+  std::vector<Model> &getParts() { return models; }
+
+  const ModelFile &getFile() const { return *file; }
+
   // một mảnh, để chỉnh độ bóng, độ sáng. Vị trí và lưới thì update tự ghi đè.
   Model &getPart(const std::string &name);
 

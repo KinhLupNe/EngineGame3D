@@ -2,11 +2,13 @@
 #define MODEL_H
 #include "engine/math/Quat.h"
 #include "engine/scene/Family.h"
+#include "engine/scene/Material.h"
 #include "engine/scene/Mesh.h"
 #include "engine/scene/Roster.h"
 #include <memory>
+#include <string>
 
-class Model : public Listed<Model>, public Family<Model> {
+class Model : public Listed<Model>, public Family<Model>, public Look {
 public:
   // Nhiều model dùng chung một lưới được, lưới tự hủy khi không còn ai dùng.
   std::shared_ptr<Mesh> mesh;
@@ -17,12 +19,20 @@ public:
   Vec3 scale{1, 1, 1};
   // false: camera không thấy nhưng vẫn đổ bóng, ví dụ thân mình khi nhìn góc thứ nhất
   bool visible = true;
-  float gloss = 0; // 0 là lì như đất, 1 là bóng loáng như kim loại
-  float glow = 0;  // tự phát sáng, 1 là sáng hết cỡ dù ở trong bóng tối
-  // Lớn hơn 0 là thủy tinh, số này là mức bẻ cong ánh sáng: nước 1.33, thủy tinh 1.5, kim cương
-  // 2.4. Lúc chơi chỉ thấy trong mờ, chế độ chụp ảnh (F4) mới thấy ánh sáng gãy thật.
-  float refraction = 0;
-  Color color;     // dùng cho tam giác nào lưới không ghi màu riêng
+  // Bề mặt: gán material thì dùng nó, không thì dùng color, gloss, glow, refraction của riêng vật
+  std::shared_ptr<Material> material;
+
+  std::string name; // để nhận ra trong cửa sổ biên tập, không cần thì bỏ trống
+
+  const Look &getLook() const { return material ? static_cast<const Look &>(*material) : *this; }
+
+  // màu của tam giác thứ mấy, chưa nhân màu ảnh
+  Color getColor(size_t triangle) const;
+
+  // ảnh dán lên tam giác thứ mấy, nullptr là không có
+  const Texture *getTexture(size_t triangle) const;
+
+  float getRepeat() const { return material && material->texture ? material->repeat : 1; }
 
   Model() = default;
 

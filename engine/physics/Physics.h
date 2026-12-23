@@ -76,7 +76,8 @@ public:
   // gỡ luôn các khớp nối với nó
   void remove(BodyId body);
 
-  // model đi theo vật từ giờ trở đi, model phải còn sống tới khi remove
+  // Model đi theo vật từ giờ trở đi. Dời model bằng tay thì vật cũng dời theo ở bước sau, model bị
+  // hủy thì vật tự thôi ghi vào nó.
   void attach(BodyId body, Model &model);
 
   Vec3 getPosition(BodyId body) const;

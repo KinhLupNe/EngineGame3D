@@ -1,0 +1,253 @@
+{
+  "ownSky": true,
+  "hour": 9.5,
+  "fogStart": 0,
+  "fogEnd": 0,
+  "bounce": 1,
+  "objects": [
+    {
+      "name": "nền",
+      "kind": "box",
+      "position": [
+        0,
+        -0.5,
+        0
+      ],
+      "scale": [
+        30,
+        1,
+        30
+      ],
+      "material": "nền gạch",
+      "body": "fixed",
+      "mass": 0,
+      "id": 1
+    },
+    {
+      "name": "tường",
+      "kind": "box",
+      "position": [
+        0,
+        1.5,
+        -8
+      ],
+      "scale": [
+        12,
+        3,
+        0.4
+      ],
+      "material": "tường xanh",
+      "body": "fixed",
+      "mass": 0,
+      "id": 2
+    },
+    {
+      "name": "thùng 1",
+      "kind": "box",
+      "position": [
+        -1.1,
+        0.5,
+        -3
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "material": "gỗ",
+      "body": "free",
+      "mass": 14,
+      "id": 3
+    },
+    {
+      "name": "thùng 2",
+      "kind": "box",
+      "position": [
+        0,
+        0.5,
+        -3
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "material": "gỗ",
+      "body": "free",
+      "mass": 14,
+      "id": 4
+    },
+    {
+      "name": "thùng 3",
+      "kind": "box",
+      "position": [
+        1.1,
+        0.5,
+        -3
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "material": "gỗ",
+      "body": "free",
+      "mass": 14,
+      "id": 5
+    },
+    {
+      "name": "thùng 4",
+      "kind": "box",
+      "position": [
+        -0.55,
+        1.5,
+        -3
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "material": "gỗ",
+      "body": "free",
+      "mass": 14,
+      "id": 6
+    },
+    {
+      "name": "thùng 5",
+      "kind": "box",
+      "position": [
+        0.55,
+        1.5,
+        -3
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "material": "gỗ",
+      "body": "free",
+      "mass": 14,
+      "id": 7
+    },
+    {
+      "name": "thùng 6",
+      "kind": "box",
+      "position": [
+        0,
+        2.5,
+        -3
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "material": "gỗ",
+      "body": "free",
+      "mass": 14,
+      "id": 8
+    },
+    {
+      "name": "cầu vàng",
+      "kind": "ball",
+      "position": [
+        -3.5,
+        0.7,
+        -1
+      ],
+      "scale": [
+        1.4,
+        1.4,
+        1.4
+      ],
+      "material": "vàng",
+      "body": "free",
+      "mass": 60,
+      "id": 9
+    },
+    {
+      "name": "cầu thủy tinh",
+      "kind": "ball",
+      "position": [
+        3.5,
+        0.7,
+        -1
+      ],
+      "scale": [
+        1.4,
+        1.4,
+        1.4
+      ],
+      "material": "thủy tinh",
+      "body": "free",
+      "mass": 60,
+      "id": 10
+    },
+    {
+      "name": "cột đèn",
+      "kind": "cylinder",
+      "position": [
+        5,
+        1.5,
+        -5
+      ],
+      "scale": [
+        0.15,
+        3,
+        0.15
+      ],
+      "material": "tường xanh",
+      "body": "fixed",
+      "mass": 0,
+      "id": 11
+    },
+    {
+      "name": "bóng đèn",
+      "kind": "ball",
+      "position": [
+        0,
+        0.56,
+        0
+      ],
+      "scale": [
+        2.4,
+        0.12,
+        2.4
+      ],
+      "material": "đèn sáng",
+      "parent": 11,
+      "id": 12
+    },
+    {
+      "name": "ánh đèn",
+      "kind": "lamp",
+      "position": [
+        0,
+        0.56,
+        0
+      ],
+      "lightColor": [
+        1,
+        0.8,
+        0.5
+      ],
+      "intensity": 1.5,
+      "radius": 12,
+      "shadows": true,
+      "parent": 11,
+      "id": 13
+    },
+    {
+      "name": "người chơi",
+      "kind": "group",
+      "position": [
+        0,
+        0.1,
+        8
+      ],
+      "id": 14
+    }
+  ]
+}

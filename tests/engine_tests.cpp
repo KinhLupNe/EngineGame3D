@@ -7,6 +7,9 @@
 #include "engine/draw/Canvas.h"
 #include "engine/physics/Body.h"
 #include "engine/physics/Physics.h"
+#include "engine/physics/StageBodies.h"
+#include "engine/platform/CrashHandler.h"
+#include "engine/platform/Log.h"
 #include "engine/platform/FixedStep.h"
 #include "engine/platform/Input.h"
 #include "engine/platform/Parallel.h"
@@ -15,6 +18,7 @@
 #include "engine/render/DayCycle.h"
 #include "engine/render/Rasterization.h"
 #include "engine/render/Render.h"
+#include "engine/scene/Pick.h"
 #include "engine/scene/CameraRig.h"
 #include "modules/voxel/Raycast.h"
 #include "modules/voxel/WorldMesh.h"
@@ -25,7 +29,9 @@
 #include <deque>
 #include <fstream>
 #include <memory>
+#include <sstream>
 #include <thread>
+#include <process.h>
 
 static int failures = 0;
 
@@ -487,7 +493,7 @@ static void testLamps() {
   render.getShader().getDistantLight().setIntensity(0);
   render.getScene().set_camera(&above);
   render.getScene().addModel(&ground);
-  const PointLight lamp(Vec3(4.5f, 1.5f, 4.5f), 5, Vec3(1, 1, 1));
+  PointLight lamp(Vec3(4.5f, 1.5f, 4.5f), 5, Vec3(1, 1, 1));
   render.getScene().addLight(&lamp);
   render.setLightBlocker([&](const Vec3 &a, const Vec3 &b) { return isBlocked(world, a, b); });
   render.drawFrame();
@@ -1115,7 +1121,7 @@ static void testWorldModels() {
     Render render(SIZE, SIZE);
     render.disableShadows();
     render.getScene().set_camera(&eye);
-    for (const Model *model : source.get_models())
+    for (Model *model : source.get_models())
       render.getScene().addModel(model);
     Pixels all;
     for (int i = 0; i < 6; i++) {
@@ -1945,7 +1951,226 @@ static void testPathTracer() {
             saved.at(4, 0).color == Color{0, 0, 0} && saved.at(8, 4).color == Color{0, 0, 255});
 }
 
+static std::string readAll(const std::filesystem::path &path) {
+  std::ifstream stream(path, std::ios::binary);
+  std::stringstream text;
+  text << stream.rdbuf();
+  return text.str();
+}
+
+static void testLog() {
+  const TempFolder temp;
+  Log::openFile(temp.path / "nhật ký.txt");
+  Log::clear();
+  Log::info("mở game");
+  for (int i = 0; i < 5; i++)
+    Log::warn("thiếu ảnh");
+  const int line = __LINE__ + 1;
+  Log::error("hỏng rồi");
+  const auto entries = Log::getEntries();
+  check("nhật ký gộp dòng lặp, nhớ đúng file và dòng",
+        entries.size() == 3 && entries[1].count == 5 && Log::count(LogLevel::WARN) == 5 &&
+            entries[2].line == line && entries[2].file == "engine_tests.cpp");
+  std::vector<std::thread> threads;
+  for (int t = 0; t < 4; t++)
+    threads.emplace_back([t] {
+      for (int i = 0; i < 1000; i++)
+        Log::info("luồng " + std::to_string(t) + " dòng " + std::to_string(i));
+    });
+  for (std::thread &thread : threads)
+    thread.join();
+  check("nhiều luồng ghi một lúc, chỉ giữ 2000 dòng gần nhất",
+        Log::getEntries().size() == 2000 && Log::count(LogLevel::INFO) == 4001);
+  Log::openFile(temp.path / "nhật ký.txt");
+  const std::string before = readAll(temp.path / "nhật ký-truoc.txt");
+  check("ghi ra file, giữ lại file của lần trước",
+        before.find("[LỖI ] hỏng rồi  (engine_tests.cpp:" + std::to_string(line) + ")") != std::string::npos &&
+            before.find("lặp lại 5 lần") != std::string::npos);
+  Log::openFile(temp.path / "khac" / "khong-co-thu-muc.txt"); // trả file ra để xóa được
+  Log::clear();
+}
+
+// ---- cố tình làm sập, chạy trong một chương trình con
+#pragma optimize("", off)
+__declspec(noinline) static void breakMemory(int *nowhere) { *nowhere = 7; }
+
+__declspec(noinline) static int fallForever(int depth) {
+  volatile char room[4096] = {};
+  return fallForever(depth + 1) + room[depth % 4096];
+}
+#pragma optimize("", on)
+
+static int crashOnPurpose(const std::string &kind, const std::filesystem::path &folder) {
+  Log::openFile(folder / "log.txt");
+  installCrashHandler(folder, false);
+  if (kind == "memory")
+    breakMemory(nullptr);
+  if (kind == "stack")
+    return fallForever(0);
+  if (kind == "abort")
+    std::abort();
+  if (kind == "thread")
+    std::thread([] { throw std::runtime_error("lỗi ở luồng phụ"); }).join();
+  throw std::runtime_error("không ai bắt tôi");
+}
+
+__declspec(noinline) static void openEmptyBag(int slot) {
+  if (slot > 10)
+    throw std::runtime_error("túi chỉ có 10 chỗ");
+}
+
+static void testThrowPlace() {
+  const TempFolder temp;
+  installCrashHandler(temp.path, false);
+  std::string place;
+  try {
+    openEmptyBag(static_cast<int>(temp.path.string().size()) + 11);
+  } catch (const std::exception &) {
+    place = describeLastThrow();
+  }
+  check("bắt được lỗi thì vẫn biết nó ném ra từ dòng nào", place.find("engine_tests.cpp:") != std::string::npos &&
+                                                             place.find("testThrowPlace") != std::string::npos);
+}
+
+static void testPick() {
+  Model front(Vec3(0, 0, 0), cubeMesh()), back(Vec3(0, 0, -5), cubeMesh()), hidden(Vec3(0, 0, 2), cubeMesh());
+  hidden.visible = false;
+  Scene scene;
+  for (Model *model : {&back, &hidden, &front})
+    scene.addModel(model);
+  const Camera eye(Vec3(0, 0, 5), 0, 0, 0.1f, 100, 1, 1);
+  const auto center = pickModel(scene, eye.pos, rayThrough(eye, 0, 0));
+  const auto corner = pickModel(scene, eye.pos, rayThrough(eye, 0.98f, 0.98f));
+  check("bấm chuột trúng vật gần nhất đang hiện", center && center->model == &front && !corner);
+  const auto box = boundsOf(front);
+  check("rayThrough đi qua đúng điểm đã vẽ", box && closeTo(rayThrough(eye, 1, 0), Vec3(std::sin(0.5f), 0, -std::cos(0.5f)), 1e-4f));
+}
+
+static std::string programPath;
+
+static void testCrash() {
+  const TempFolder temp;
+  const auto crash = [&](const char *kind) {
+    const auto folder = temp.path / kind;
+    std::filesystem::create_directories(folder);
+    const std::string where = folder.string();
+    const auto code = _spawnl(_P_WAIT, programPath.c_str(), "engine_tests", "--crash", kind,
+                              ("\"" + where + "\"").c_str(), nullptr);
+    std::error_code ignored;
+    return code == 3 && std::filesystem::file_size(folder / "sap.dmp", ignored) > 1000 ? readAll(folder / "log.txt")
+                                                                                       : std::string();
+  };
+  const std::string memory = crash("memory");
+  check("sập vì đụng bộ nhớ cấm: ghi đúng tên hàm và file",
+        memory.find("GAME SẬP: ghi vào vùng nhớ") != std::string::npos &&
+            memory.find("0. breakMemory  engine_tests.cpp:") != std::string::npos);
+  check("lỗi không ai bắt: ghi lại lời nhắn", crash("throw").find("không ai bắt tôi") != std::string::npos &&
+                                                  crash("thread").find("lỗi ở luồng phụ") != std::string::npos);
+  check("tràn ngăn xếp và tự dừng cũng ghi được",
+        crash("stack").find("fallForever") != std::string::npos && crash("abort").find("tự dừng") != std::string::npos);
+}
+
+static void testMaterials() {
+  Assets assets(std::filesystem::temp_directory_path());
+  MaterialLibrary library(assets);
+  const auto gold = library.create("vàng", {{255, 200, 80}, 1});
+  check("trùng tên thì tự thêm số", library.create("vàng")->name == "vàng 2");
+
+  Model a, b(Vec3(1, 0, 0), std::make_shared<Mesh>(Mesh::createBox(Vec3(1, 1, 1))));
+  a.mesh = b.mesh;
+  a.color = {1, 2, 3};
+  a.material = b.material = gold;
+  gold->color = {10, 20, 30};
+  check("sửa một vật liệu thì mọi vật dùng nó đổi theo",
+        a.getColor(0) == Color{10, 20, 30} && b.getColor(0) == Color{10, 20, 30} && a.getLook().gloss == 1);
+  a.material = nullptr;
+  check("bỏ vật liệu thì về màu riêng", a.getColor(0) == Color{1, 2, 3});
+
+  library.setImage(*library.find("vàng 2"), "khong-co-anh.png");
+  const Data saved = library.toData();
+  gold->color = {0, 0, 0};
+  library.create("thừa");
+  library.fromData(Data::fromText(saved.toText()));
+  check("lưu và mở lại kho, vật liệu đang dùng được sửa tại chỗ",
+        library.getAll().size() == 2 && library.find("vàng") == gold && gold->color == Color{10, 20, 30} &&
+            library.find("vàng 2")->image == "khong-co-anh.png");
+  Log::clear();
+  const bool pink = library.get("không có")->color == Color{255, 0, 200};
+  check("thiếu vật liệu thì ghi lỗi và tô màu hồng", pink && Log::count(LogLevel::FAIL) == 1);
+}
+
+static void testStage() {
+  Render render(SIZE, SIZE);
+  Assets assets(std::filesystem::path(KNIGHT_FILE).parent_path());
+  MaterialLibrary materials(assets);
+  materials.create("gỗ", {{150, 100, 60}});
+  Stage stage(render, assets, materials);
+  StageObject &table = stage.add(StageKind::BOX, "bàn");
+  table.model.position = Vec3(1, 2, 3);
+  table.model.scale = Vec3(2, 0.5f, 1);
+  table.model.material = materials.find("gỗ");
+  table.body = StageBody::FIXED;
+  StageObject &lamp = stage.add(StageKind::SPOT, "đèn bàn");
+  lamp.model.attachTo(table.model);
+  lamp.model.position = Vec3(0.5f, 1, 0);
+  lamp.model.orientation = Quat::around(Vec3(1, 0, 0), -1.5707963f); // -z quay xuống đất
+  StageObject &knight = stage.add(StageKind::FIGURE, "lính");
+  stage.setFile(knight, "knight.glb");
+  knight.clip = "Idle";
+  stage.add(StageKind::PARTICLES, "lửa");
+  stage.setEnvironment({20, 10, 50, 0.5f});
+  stage.update(0.1f);
+  check("đèn đi theo vật nó gắn vào", closeTo(lamp.light->getPosition(), Vec3(2, 2.5f, 3), 1e-3f) &&
+                                          closeTo(lamp.light->getAim(), Vec3(0, -1, 0), 1e-3f));
+
+  const std::string text = stage.toData().toText();
+  Render other(SIZE, SIZE);
+  Stage copy(other, assets, materials);
+  copy.fromData(Data::fromText(text));
+  const StageObject *read = copy.find("đèn bàn");
+  check("lưu màn rồi mở lại y nguyên",
+        copy.toData().toText() == text && read && read->model.getParent() == &copy.find("bàn")->model &&
+            copy.find("lính")->figure && copy.getEnvironment() == stage.getEnvironment() &&
+            other.getScene().get_models().size() == render.getScene().get_models().size() &&
+            other.getScene().get_lights().size() == 1 && other.getScene().get_particles().size() == 1);
+
+  StageObject &twin = stage.duplicate(table.id);
+  check("nhân đôi chép cả con", twin.model.name == "bàn 2" && twin.model.getChildren().size() == 1 &&
+                                    stage.getObjects().size() == 6 && stage.find("đèn bàn 2"));
+  stage.remove(twin.id);
+  check("xóa thì con mất theo, cảnh cũng sạch",
+        stage.getObjects().size() == 4 && render.getScene().get_lights().size() == 1);
+  check("tìm ra vật từ một mảnh của nhân vật",
+        stage.ownerOf(&knight.figure->getParts()[3]) == &knight && !stage.ownerOf(nullptr));
+
+  PhysicsWorld world;
+  StageObject &ball = stage.add(StageKind::BALL, "bóng");
+  ball.model.position = Vec3(1, 8, 3);
+  ball.body = StageBody::FREE;
+  const auto bodies = addStage(world, stage);
+  for (int i = 0; i < 240; i++)
+    world.step(1 / 60.0f);
+  check("bóng của màn rơi xuống nằm trên bàn", bodies.size() == 2 && std::abs(ball.model.position.y - 2.75f) < 0.05f);
+  ball.model.position = Vec3(20, 5, 0);
+  world.step(1 / 60.0f);
+  check("kéo vật bằng tay thì thân vật lý theo", std::abs(world.getPosition(bodies.at(ball.id)).x - 20) < 0.1f);
+  stage.remove(ball.id);
+  world.step(1 / 60.0f); // vật đã bị hủy, không được đụng vào nữa
+
+  Log::clear();
+  copy.fromData(Data::fromText(R"({"objects":[{"id":1,"kind":"box","name":"a","parent":2,"material":"mất"},
+      {"id":2,"kind":"la","name":"b","parent":1},{"id":2,"kind":"figure","file":"khong.glb","parent":9}]})"));
+  check("file màn sai chỗ nào ghi chỗ đó, vẫn mở được phần còn lại",
+        copy.getObjects().size() == 3 && Log::count(LogLevel::FAIL) == 2 && Log::count(LogLevel::WARN) == 3);
+}
+
 static void runAll() {
+  testLog();
+  testCrash();
+  testThrowPlace();
+  testPick();
+  testMaterials();
+  testStage();
   testPathTracer();
   testCanvas();
   testFont();
@@ -1992,7 +2217,10 @@ static void runAll() {
   testLines();
 }
 
-int main() {
+int main(int argc, char **argv) {
+  if (argc == 4 && std::string(argv[1]) == "--crash")
+    return crashOnPurpose(argv[2], argv[3]);
+  programPath = std::filesystem::absolute(argv[0]).string();
   std::setvbuf(stdout, nullptr, _IONBF, 0); // sập giữa chừng thì vẫn thấy bài nào chạy cuối
   try {
     runAll();

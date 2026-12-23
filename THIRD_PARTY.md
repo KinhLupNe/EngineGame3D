@@ -36,6 +36,14 @@ Vẽ chữ từ file phông, nằm ở `third_party/stb`. Tác giả Sean Barret
 
 Phát âm thanh, nằm ở `third_party/miniaudio`. Tác giả David Reid, public domain hoặc MIT No Attribution, xem `third_party/miniaudio/LICENSE`. Mã nguồn: https://github.com/mackron/miniaudio
 
+## Dear ImGui 1.93.1 (bản docking)
+
+Giao diện của cửa sổ biên tập, nằm ở `third_party/imgui`. Tác giả Omar Cornut, giấy phép MIT, xem `third_party/imgui/LICENSE.txt`. Mã nguồn: https://github.com/ocornut/imgui
+
+## ImGuizmo
+
+Mũi tên để kéo, xoay vật, nằm ở `third_party/imguizmo`. Tác giả Cedric Guillemet, giấy phép MIT, xem `third_party/imguizmo/LICENSE`. Mã nguồn: https://github.com/CedricGuillemet/ImGuizmo, bản 5b473bc
+
 ## KayKit: Adventurers Character Pack 1.0
 
 Nhân vật hiệp sĩ và các động tác, `games/physics_demo/assets/knight.glb`. Tác giả Kay Lousberg, www.kaylousberg.com. Giấy phép CC0 1.0, dùng tự do kể cả bán: http://creativecommons.org/publicdomain/zero/1.0/
@@ -49,3 +57,5 @@ Lấy từ https://github.com/KayKit-Game-Assets/KayKit-Character-Pack-Adventure
 - Path tracing: https://github.com/KinhLupNe/Path-tracing-Render-CUDA
 - Cây hộp bao để dò tia nhanh: https://github.com/jbikker/bvh_article
 - Bắn thẳng về phía đèn: https://pbr-book.org/4ed/Light_Transport_I_Surface_Reflection/A_Better_Path_Tracer
+- Bố cục cửa sổ biên tập theo Godot: https://docs.godotengine.org/en/stable/getting_started/introduction/first_look_at_the_editor.html
+- Ghi lại lúc sập: https://learn.microsoft.com/en-us/windows/win32/dxtecharts/crash-dump-analysis

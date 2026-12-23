@@ -41,3 +41,24 @@ Mat4 Model::getNormalMatrix() const {
   const Vec3 cofactor(scale.y * scale.z, scale.x * scale.z, scale.x * scale.y);
   return rotationOf(*this) * Mat4::getScaleMatrix(cofactor);
 }
+
+Color Model::getColor(size_t triangle) const {
+  if (triangle >= mesh->triangleColors.size())
+    return getLook().color;
+  const Color &own = mesh->triangleColors[triangle];
+  if (!material)
+    return own;
+  const auto tint = [](int a, int b) { return static_cast<uint8_t>((a * b + 127) / 255); };
+  const Color &over = material->color;
+  return {tint(own.r, over.r), tint(own.g, over.g), tint(own.b, over.b)};
+}
+
+const Texture *Model::getTexture(size_t triangle) const {
+  if (mesh->cornerUVs.size() != mesh->indices.size())
+    return nullptr; // lưới không có tọa độ dán
+  if (material && material->texture && !material->texture->empty())
+    return &material->texture->front();
+  if (!mesh->textures)
+    return nullptr;
+  return &(*mesh->textures)[mesh->triangleTextures.empty() ? 0 : mesh->triangleTextures[triangle]];
+}

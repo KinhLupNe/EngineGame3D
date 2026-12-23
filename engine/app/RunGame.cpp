@@ -1,5 +1,8 @@
 #include "engine/app/Game.h"
 #include "engine/app/PhotoMode.h"
+#include "engine/editor/Editor.h"
+#include "engine/platform/CrashHandler.h"
+#include "engine/platform/Log.h"
 #include "engine/platform/FixedStep.h"
 #include "engine/platform/ImageFile.h"
 #include "engine/platform/Profiler.h"
@@ -15,6 +18,8 @@
 #define NOMINMAX
 #include <windows.h>
 #include <shlobj.h>
+#include <timeapi.h>
+#pragma comment(lib, "winmm.lib")
 #pragma comment(lib, "shell32.lib")
 #pragma comment(lib, "ole32.lib")
 
@@ -117,6 +122,11 @@ static void play(const GameConfig &config, Engine &engine, Game &first) {
       throw std::invalid_argument("--size phải có dạng 320x180");
   engine.render = Render(width, height);
   engine.step = 1 / config.stepsPerSecond;
+  try {
+    engine.materials.load(engine.assets.path("materials.json"));
+  } catch (const std::exception &error) {
+    Log::error(std::string("Không đọc được kho vật liệu: ") + error.what());
+  }
   Game *game = &first;
   std::unique_ptr<Game> owned; // màn mở bằng change
   game->start(engine);
@@ -137,6 +147,7 @@ static void play(const GameConfig &config, Engine &engine, Game &first) {
     engine.render = Render(old.getWidth(), old.getHeight());
     engine.timers.clear();
     engine.audio.stopAll();
+    engine.stage.clear();
     engine.speed = 1;
     engine.paused = false;
     owned = std::move(engine.next);
@@ -165,6 +176,44 @@ static void play(const GameConfig &config, Engine &engine, Game &first) {
     return false;
   };
 
+  std::unique_ptr<Editor> editor;
+  const auto openEditor = [&](bool held) {
+    for (Display *display : displays) {
+      display->releaseMouse();
+      display->waitForClick();
+    }
+    try {
+      editor = std::make_unique<Editor>(engine, config.title, held);
+    } catch (const std::exception &error) {
+      Log::error(std::string("Không mở được cửa sổ biên tập: ") + error.what());
+    }
+  };
+  if (engine.option("--editor") || (config.openEditor && !engine.option("--play")))
+    openEditor(true);
+
+  // Lỗi trong code của game: đang mở cửa sổ biên tập thì đứng lại cho xem, không thì thoát như cũ
+  const auto guarded = [&](const char *where, auto work) {
+    try {
+      work();
+    } catch (const std::exception &error) {
+      // một lỗi một dòng nhật ký: chỗ gây lỗi nằm ngay dòng đầu, ai gọi nó thì ở các dòng sau
+      std::string text = std::string("Lỗi trong ") + where + ": " + error.what();
+      const std::string place = describeLastThrow();
+      for (size_t at = 0; at < place.size();) {
+        const size_t end = (std::min)(place.find('\n', at), place.size());
+        const std::string line = place.substr(at, end - at);
+        if (line.find("RunGame.cpp") != std::string::npos)
+          break; // từ đây trở ra là vòng lặp của engine
+        text += (at ? "\n   gọi từ " : "   ở ") + line;
+        at = end + 1;
+      }
+      Log::error(text);
+      if (!editor)
+        throw;
+      editor->stopOnError(error.what());
+    }
+  };
+
   using Clock = std::chrono::steady_clock;
   FixedStep clock(config.stepsPerSecond);
   auto previousTime = Clock::now();
@@ -184,6 +233,17 @@ static void play(const GameConfig &config, Engine &engine, Game &first) {
     for (Display *display : displays) {
       display->poll(engine.input);
       engine.running = engine.running && display->isOpen();
+    }
+    if (editor) {
+      editor->poll();
+      if (!editor->isOpen())
+        editor.reset();
+    }
+    if (engine.input.takePress(Key::F12)) {
+      if (editor)
+        editor.reset();
+      else
+        openEditor(false);
     }
     // Esc: đang giữ chuột thì thả chuột ra, bấm lần nữa mới thoát
     if (engine.input.takePress(Key::Escape)) {
@@ -225,11 +285,16 @@ static void play(const GameConfig &config, Engine &engine, Game &first) {
         engine.step = engine.speed / config.stepsPerSecond;
         if (photo.isActive()) {
           photo.update(engine);
+        } else if (editor && editor->holdsGame()) {
+          // cửa sổ biên tập đang giữ, game đứng yên
         } else if (engine.paused) {
-          game->updatePaused(engine);
+          guarded("updatePaused", [&] { game->updatePaused(engine); });
         } else {
-          engine.timers.update(engine.step);
-          game->update(engine);
+          guarded("update", [&] {
+            engine.timers.update(engine.step);
+            game->update(engine);
+            engine.stage.update(engine.step);
+          });
         }
         engine.input.endStep();
         if (engine.next)
@@ -244,7 +309,7 @@ static void play(const GameConfig &config, Engine &engine, Game &first) {
       ProfileScope scope("chữ và ảnh");
       Canvas canvas(engine.render.getFrameBuffer());
       if (!photo.isActive())
-        game->draw(engine, canvas);
+        guarded("draw", [&] { game->draw(engine, canvas); });
       canvas.clearClip();
       if (wantPicture) { // trước khi engine viết chữ của mình lên
         notice = takePicture(engine.render.getFrameBuffer());
@@ -263,6 +328,10 @@ static void play(const GameConfig &config, Engine &engine, Game &first) {
       ProfileScope scope("đưa ra màn hình");
       for (Display *display : displays)
         display->show(frame);
+    }
+    if (editor) {
+      ProfileScope scope("cửa sổ biên tập");
+      editor->draw();
     }
     Profiler::get().endFrame(static_cast<double>(steps) / config.stepsPerSecond);
 
@@ -287,9 +356,21 @@ int runGame(int argc, char **argv, const GameConfig &config, Game &game) {
       return 0;
   }
   try {
+    const std::filesystem::path log = savePath("log.txt");
+    Log::openFile(log);
+    installCrashHandler(log.parent_path());
+  } catch (const std::exception &) {
+    // không ghi được nhật ký ra file thì vẫn chơi được
+  }
+  // Mặc định Windows ngủ mỗi lần cả 15 ms, khung hình sẽ cái nhanh cái chậm
+  timeBeginPeriod(1);
+  try {
     Engine engine(options);
+    Log::info("Mở game" + (engine.audio.isSilent() ? std::string(", không ra tiếng") : std::string()));
     play(config, engine, game);
+    Log::info("Đóng game bình thường");
   } catch (const std::exception &error) {
+    Log::error(std::string("Game phải dừng: ") + error.what());
     showError(config.title, error.what());
     return 1;
   }

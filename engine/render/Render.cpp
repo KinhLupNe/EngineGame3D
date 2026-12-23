@@ -1,4 +1,5 @@
 #include "engine/render/Render.h"
+#include "engine/platform/Log.h"
 #include "engine/platform/Profiler.h"
 #include "engine/math/Math.h"
 #include "engine/platform/Parallel.h"
@@ -9,6 +10,11 @@
 static const uint32_t NO_FACE = 0xFFFFFFFF;
 
 void Render::drawFrame() {
+  if (!scene.get_camera()) {
+    Log::error("Chưa có camera nên không vẽ được, gọi scene.set_camera trước");
+    frameBuffer.clear({40, 0, 40});
+    return;
+  }
   const View view = makeView();
   {
     ProfileScope scope("đặt vật");
@@ -286,13 +292,6 @@ float Render::distanceAt(float depth, const View &view) {
          (view.zFar + view.zNear - (depth * 2 - 1) * (view.zFar - view.zNear));
 }
 
-// ảnh nào dán lên tam giác thứ mấy, nullptr nếu lưới không có ảnh
-static const Texture *textureOf(const Mesh &mesh, size_t triangle) {
-  if (!mesh.textures || mesh.cornerUVs.size() != mesh.indices.size())
-    return nullptr;
-  return &(*mesh.textures)[mesh.triangleTextures.empty() ? 0 : mesh.triangleTextures[triangle]];
-}
-
 bool Render::isInView(const Vec3 &center, float radius, const View &view) {
   const Vec3 d = center - view.position;
   const float ahead = Vec3::multi(d, view.forward);
@@ -402,11 +401,11 @@ void Render::makeBatches(bool Posed::*wanted) {
 template <typename Draw>
 void Render::eachBlocker(const Posed &item, size_t firstIndex, size_t lastIndex, Draw draw) const {
   const Mesh &mesh = *item.model->mesh;
-  if (item.model->refraction > 0)
+  if (item.model->getLook().refraction > 0)
     return; // thủy tinh thì ánh sáng đi qua
   const Vec3 *vertices = &worldVertices[item.firstVertex];
   for (size_t k = firstIndex; k + 2 < lastIndex; k += 3) {
-    const Texture *texture = textureOf(mesh, k / 3);
+    const Texture *texture = item.model->getTexture(k / 3);
     if (texture && texture->getKind() == Texture::Kind::TRANSLUCENT)
       continue; // kính thì ánh sáng đi qua, không đổ bóng
     const bool cutout = texture && texture->getKind() == Texture::Kind::CUTOUT;
@@ -484,10 +483,9 @@ void Render::updateBounce(const View &view) {
     const Vec3 *vertices = &worldVertices[item.firstVertex];
     const Vec3 &a = vertices[mesh.indices[triangle * 3]], &b = vertices[mesh.indices[triangle * 3 + 1]],
                &c = vertices[mesh.indices[triangle * 3 + 2]];
-    const Color &color = triangle < mesh.triangleColors.size() ? mesh.triangleColors[triangle]
-                                                               : item.model->color;
+    const Color color = item.model->getColor(triangle);
     Vec3 albedo(color.r / 255.0f, color.g / 255.0f, color.b / 255.0f);
-    if (const Texture *texture = textureOf(mesh, triangle)) {
+    if (const Texture *texture = item.model->getTexture(triangle)) {
       const Color &average = texture->getAverage();
       albedo = Vec3(albedo.x * average.r / 255, albedo.y * average.g / 255, albedo.z * average.b / 255);
     }
@@ -608,21 +606,20 @@ void Render::prepareBatch(const Batch &batch, const View &view, BatchResult &res
     Face &face = result.faces.emplace_back();
     face.normal = cross.normalize();
     face.direct = shader.direct(face.normal);
-    face.color = triangle < mesh.triangleColors.size() ? mesh.triangleColors[triangle]
-                                                       : model.color;
+    face.color = model.getColor(triangle);
     face.model = &model;
     face.firstIndex = static_cast<uint32_t>(k);
     face.firstNormal = item.firstVertex;
-    face.texture = textureOf(mesh, triangle);
+    face.texture = item.model->getTexture(triangle);
     if (face.texture) {
       const Vec2 *uv = &mesh.cornerUVs[k];
       const float onImage = std::abs((uv[1].x - uv[0].x) * (uv[2].y - uv[0].y) -
                                      (uv[1].y - uv[0].y) * (uv[2].x - uv[0].x));
       face.texelsPerUnit =
-          face.texture->getSize() * std::sqrt(onImage / std::sqrt(Vec3::multi(cross, cross)));
+          face.texture->getSize() * model.getRepeat() * std::sqrt(onImage / std::sqrt(Vec3::multi(cross, cross)));
 
     }
-    if (model.refraction > 0 || (face.texture && face.texture->getKind() == Texture::Kind::TRANSLUCENT)) {
+    if (model.getLook().refraction > 0 || (face.texture && face.texture->getKind() == Texture::Kind::TRANSLUCENT)) {
       const float distance = (positions[i0].w + positions[i1].w + positions[i2].w) / 3;
       result.translucents.push_back({distance, faceIndex, polygon});
       continue;
@@ -683,12 +680,13 @@ void Render::rasterizePolygon(const ClipPolygon &polygon, uint32_t face, const V
 const Texel &Render::texelAt(const Face &face, const Surface &surface, float distance,
                              float slant, const View &view) {
   const Vec2 *uv = &face.model->mesh->cornerUVs[face.firstIndex];
+  const float repeat = face.model->getRepeat();
   const float u = uv[0].x + (uv[1].x - uv[0].x) * surface.b + (uv[2].x - uv[0].x) * surface.c;
   const float v = uv[0].y + (uv[1].y - uv[0].y) * surface.b + (uv[2].y - uv[0].y) * surface.c;
   // Một điểm ảnh phủ lên bao nhiêu điểm của ảnh dán: xa hơn hay nghiêng hơn thì phủ nhiều hơn.
   // Cứ gấp đôi thì dùng bản thu nhỏ kế tiếp.
   const float covered = face.texelsPerUnit * view.pixelSize * distance / std::sqrt(slant);
-  return face.texture->sample(u, v, std::ilogb((std::max)(1.0f, covered * 1.414f)));
+  return face.texture->sample(u * repeat, v * repeat, std::ilogb((std::max)(1.0f, covered * 1.414f)));
 }
 
 // Lượt 3: tính màu cuối cùng cho một điểm ảnh
@@ -696,6 +694,7 @@ Pixel Render::shade(int x, int y, const Surface &surface, const View &view,
                     uint8_t &alpha) const {
   const Face &face = faces[surface.face];
   const Model &model = *face.model;
+  const Look &look = model.getLook();
   const Mesh &mesh = *model.mesh;
   // giá trị tại điểm này, pha từ giá trị ở ba góc tam giác
   const auto blend = [&](const auto &v0, const auto &v1, const auto &v2) {
@@ -731,7 +730,7 @@ Pixel Render::shade(int x, int y, const Surface &surface, const View &view,
              tint(color.b, texel.color.b)};
     alpha = texel.alpha;
   }
-  if (model.refraction > 0) { // nhìn thẳng thì trong, nhìn xiên ở mép thì đục dần
+  if (look.refraction > 0) { // nhìn thẳng thì trong, nhìn xiên ở mép thì đục dần
     const float across = 1 - std::abs(Vec3::multi(ray.normalize(), normal));
     alpha = static_cast<uint8_t>(alpha * (0.18f + 0.55f * across * across * across));
   }
@@ -744,12 +743,12 @@ Pixel Render::shade(int x, int y, const Surface &surface, const View &view,
   const auto shineFrom = [&](const Vec3 &toLight) {
     const Vec3 half = (toLight - ray.normalize()).normalize();
     const float facing = (std::max)(0.0f, Vec3::multi(normal, half));
-    return std::pow(facing, 8 + 120 * model.gloss) * model.gloss;
+    return std::pow(facing, 8 + 120 * look.gloss) * look.gloss;
   };
 
   Vec3 light = direct * sun;
   Vec3 shine;
-  if (model.gloss > 0 && sun > 0 && (direct.x > 0 || direct.y > 0 || direct.z > 0)) {
+  if (look.gloss > 0 && sun > 0 && (direct.x > 0 || direct.y > 0 || direct.z > 0)) {
     const DistantLight &distant = shader.getDistantLight();
     shine = distant.getRadiance(position) * (sun * shineFrom(distant.getDirection(position)));
   }
@@ -772,7 +771,7 @@ Pixel Render::shade(int x, int y, const Surface &surface, const View &view,
     if (reached <= 0)
       continue;
     light = light + radiance * (facing * reached);
-    if (model.gloss > 0)
+    if (look.gloss > 0)
       shine = shine + radiance * (shineFrom(toLamp) * reached);
   }
   if (bounceStrength > 0)
@@ -780,7 +779,7 @@ Pixel Render::shade(int x, int y, const Surface &surface, const View &view,
 
   const Vec3 ambient = shader.ambient(normal);
   const auto total = [&](float light, float ambient) {
-    return (std::min)(1.0f, (light + ambient) * open + model.glow);
+    return (std::min)(1.0f, (light + ambient) * open + look.glow);
   };
   const float r = total(light.x, ambient.x);
   const float g = total(light.y, ambient.y);

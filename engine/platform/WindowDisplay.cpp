@@ -181,6 +181,8 @@ bool WindowDisplay::hasMouse() const { return impl->mouse.isActive(); }
 
 void WindowDisplay::releaseMouse() { impl->mouse.stop(); }
 
+void WindowDisplay::waitForClick() { impl->autoCapture = false; }
+
 bool WindowDisplay::isOpen() const { return impl->open; }
 
 void WindowDisplay::setTitle(const std::wstring &title) {
