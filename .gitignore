@@ -1,0 +1,22 @@
+# Kết quả build
+/out/
+/build/
+/Debug/
+CMakeFiles/
+CMakeCache.txt
+compile_commands.json
+cmake-build-*/
+*.obj
+*.pdb
+*.ilk
+*.exe
+
+# Trình soạn thảo
+.vs/
+.vscode/
+.idea/
+.cache/
+
+# File tạm
+*~
+*.tmp
