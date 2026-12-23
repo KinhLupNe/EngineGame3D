@@ -1,8 +1,11 @@
 #include "engine/platform/TerminalDisplay.h"
 #include <algorithm>
+#include <filesystem>
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#include <appmodel.h>
+#pragma comment(lib, "advapi32.lib")
 
 // ---------------------------- TerminalEncoder ----------------------------
 
@@ -162,7 +165,7 @@ static void fitConsole(HANDLE output, int width, int height) {
   const int columns = width, rows = (height + 1) / 2; // mỗi ô chứa hai điểm chồng nhau
   COORD largest{};
   // thử từ chữ to xuống nhỏ, lấy cỡ đầu tiên mà cả khung lọt màn hình
-  for (SHORT size = 24; size >= 4; size -= 2) {
+  for (SHORT size = 24; size >= 3; size--) {
     CONSOLE_FONT_INFOEX font{};
     font.cbSize = sizeof(font);
     font.dwFontSize = {0, size};
@@ -175,14 +178,14 @@ static void fitConsole(HANDLE output, int width, int height) {
       break;
   }
 
-  // thu cửa sổ về một ô trước, vì vùng đệm không được nhỏ hơn cửa sổ
+  // Vùng đệm không được nhỏ hơn cửa sổ, nên nới nó thật rộng, chỉnh cửa sổ rồi mới thu lại.
+  // Thu cửa sổ về một ô trước như cách hay gặp thì console đời mới không nới ra lại được.
   const COORD size{static_cast<SHORT>(std::min<int>(columns, largest.X)),
                    static_cast<SHORT>(std::min<int>(rows, largest.Y))};
-  const SMALL_RECT tiny{0, 0, 0, 0};
   const SMALL_RECT full{0, 0, static_cast<SHORT>(size.X - 1), static_cast<SHORT>(size.Y - 1)};
-  SetConsoleWindowInfo(output, TRUE, &tiny);
-  SetConsoleScreenBufferSize(output, size);
+  SetConsoleScreenBufferSize(output, {std::max<SHORT>(size.X, 500), std::max<SHORT>(size.Y, 300)});
   SetConsoleWindowInfo(output, TRUE, &full);
+  SetConsoleScreenBufferSize(output, size);
   // thanh cuộn hiện ra lúc vùng đệm còn lớn hơn cửa sổ, nó chiếm mất mấy ô ở mép
   ShowScrollBar(GetConsoleWindow(), SB_BOTH, FALSE);
   SetConsoleWindowInfo(output, TRUE, &full);
@@ -333,15 +336,66 @@ void TerminalDisplay::toggleMode() {
 
 void TerminalDisplay::setTitle(const std::wstring &title) { SetConsoleTitleW(title.c_str()); }
 
-bool openOwnTerminal(const std::wstring &arguments) {
+// tên riêng để cài đặt bên dưới chỉ áp dụng cho console của game
+static wchar_t CONSOLE_NAME[] = L"EngineGame3D";
+
+// Windows không cho chạy thẳng file nằm trong thư mục của Windows Terminal, nên chép ra cạnh
+// file chạy của game. Bản đã chép mà còn giống thì dùng lại. Rỗng nếu không chép được.
+static std::wstring copyConsole(const std::filesystem::path &source) {
   wchar_t program[MAX_PATH];
   GetModuleFileNameW(nullptr, program, MAX_PATH);
-  std::wstring command = L"conhost.exe \"" + std::wstring(program) + L"\" " + arguments;
+  const auto folder = std::filesystem::path(program).parent_path() / "gpu-console";
+  const auto target = folder / "OpenConsole.exe";
+  std::error_code error;
+  std::filesystem::create_directories(folder, error);
+  const auto wanted = std::filesystem::file_size(source, error);
+  if (error)
+    return L"";
+  if (std::filesystem::file_size(target, error) != wanted || error) {
+    error.clear();
+    std::filesystem::copy_file(source, target, std::filesystem::copy_options::overwrite_existing,
+                               error);
+    if (error)
+      return L"";
+  }
+  return target.wstring();
+}
+
+// Console đi kèm Windows Terminal, rỗng nếu máy không có hoặc bản quá cũ
+static std::wstring findGpuConsole() {
+  const wchar_t *family = L"Microsoft.WindowsTerminal_8wekyb3d8bbwe";
+  UINT32 count = 0, length = 0;
+  if (GetPackagesByPackageFamily(family, &count, nullptr, &length, nullptr) !=
+          ERROR_INSUFFICIENT_BUFFER || count == 0)
+    return L"";
+  std::vector<PWSTR> names(count);
+  std::vector<wchar_t> text(length);
+  if (GetPackagesByPackageFamily(family, &count, names.data(), &length, text.data()) != ERROR_SUCCESS)
+    return L"";
+  for (const wchar_t *name : names) {
+    int major = 0, minor = 0; // tên có dạng Microsoft.WindowsTerminal_1.25.3521.0_x64__...
+    if (swscanf_s(name, L"Microsoft.WindowsTerminal_%d.%d", &major, &minor) != 2 ||
+        major * 1000 + minor < 1024)
+      continue;
+    wchar_t folder[MAX_PATH];
+    UINT32 size = MAX_PATH;
+    if (GetPackagePathByFullName(name, &size, folder) == ERROR_SUCCESS)
+      return copyConsole(std::filesystem::path(folder) / "OpenConsole.exe");
+  }
+  return L"";
+}
+
+static bool startConsole(const std::wstring &console, const std::wstring &arguments,
+                         wchar_t *title) {
+  wchar_t program[MAX_PATH];
+  GetModuleFileNameW(nullptr, program, MAX_PATH);
+  std::wstring command = L'"' + console + L"\" \"" + program + L"\" " + arguments;
   STARTUPINFOW startup{};
   GetStartupInfoW(&startup); // giữ cách hiện cửa sổ mà người mở game yêu cầu
   startup.dwFlags &= STARTF_USESHOWWINDOW;
   startup.lpReserved2 = nullptr;
   startup.cbReserved2 = 0;
+  startup.lpTitle = title;
   PROCESS_INFORMATION process{};
   if (!CreateProcessW(nullptr, command.data(), nullptr, nullptr, FALSE, CREATE_NEW_CONSOLE,
                       nullptr, nullptr, &startup, &process))
@@ -349,4 +403,20 @@ bool openOwnTerminal(const std::wstring &arguments) {
   CloseHandle(process.hThread);
   CloseHandle(process.hProcess);
   return true;
+}
+
+bool openOwnTerminal(const std::wstring &arguments) {
+  const std::wstring gpuConsole = findGpuConsole();
+  if (!gpuConsole.empty()) {
+    // UseDx là cách Microsoft cho bật vẽ bằng GPU. Ghi vào mục mang tên game nên các console
+    // khác trên máy không bị ảnh hưởng.
+    const DWORD on = 1;
+    const std::wstring key = std::wstring(L"Console\\") + CONSOLE_NAME;
+    if (RegSetKeyValueW(HKEY_CURRENT_USER, key.c_str(), L"UseDx", REG_DWORD, &on, sizeof(on)) ==
+            ERROR_SUCCESS &&
+        startConsole(gpuConsole, arguments + L" --gpu-console", CONSOLE_NAME))
+      return true;
+  }
+  // console cũ mà bật UseDx thì lại càng chậm, nên không được mang cái tên trên
+  return startConsole(L"conhost.exe", arguments, nullptr);
 }

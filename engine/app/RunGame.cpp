@@ -21,8 +21,10 @@ std::optional<std::string> Engine::option(const std::string &name) const {
 static void play(const GameConfig &config, Engine &engine, Game &game) {
   const bool hasWindow = !engine.option("--terminal"), hasTerminal = !engine.option("--window");
   // chỉ có terminal thì vẽ đúng cỡ nó hiện luôn, vừa nhanh vừa đẹp hơn vẽ to rồi thu nhỏ
-  int width = hasWindow ? config.width : config.width / 2;
-  int height = hasWindow ? config.height : config.height / 2;
+  // console cũ của Windows in chữ nhiều màu rất chậm, nên chỉ hiện một nửa mỗi chiều
+  const int shrink = engine.option("--gpu-console") ? 1 : 2;
+  int width = hasWindow ? config.width : config.width / shrink;
+  int height = hasWindow ? config.height : config.height / shrink;
   if (const auto text = engine.option("--size"))
     if (std::sscanf(text->c_str(), "%dx%d", &width, &height) != 2 || width < 16 || height < 16 ||
         width > 4096 || height > 4096)
@@ -38,7 +40,7 @@ static void play(const GameConfig &config, Engine &engine, Game &game) {
     window = std::make_unique<WindowDisplay>(config.title, frame.getWidth(), frame.getHeight());
   if (hasTerminal)
     terminal = std::make_unique<TerminalDisplay>(
-        engine.option("--ascii") ? TerminalMode::ASCII : TerminalMode::COLOR, hasWindow ? 2 : 1);
+        engine.option("--ascii") ? TerminalMode::ASCII : TerminalMode::COLOR, hasWindow ? shrink : 1);
   std::vector<Display *> displays;
   if (window)
     displays.push_back(window.get());

@@ -48,8 +48,8 @@ public:
 // Gọi từ main, trả về mã thoát. Tùy chọn có sẵn cho mọi game:
 //   --window    chỉ cửa sổ, --terminal chỉ terminal, không ghi gì thì cả hai
 //   --ascii     terminal dùng ký tự thay cho ô màu, đang chơi bấm F1 để đổi
-//   --size=320x180  độ phân giải lúc mở. Chỉ có terminal thì bình thường là một nửa mỗi chiều,
-//               vì console của Windows in chữ nhiều màu rất chậm.
+//   --size=320x180  độ phân giải lúc mở. Nếu chỉ có terminal mà máy không có
+//               Windows Terminal từ 1.24 thì là một nửa mỗi chiều cho đỡ chậm.
 //   --here      dùng luôn terminal đang gõ lệnh, không mở cái mới chữ nhỏ
 // F2 đổi độ phân giải ngay trong lúc chơi.
 // Esc thả chuột, bấm lần nữa để thoát.

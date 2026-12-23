@@ -90,5 +90,7 @@ public:
 
 // Chạy lại chính chương trình này trong một terminal mới. Các terminal khác không cho
 // chương trình đổi cỡ chữ nên hình sẽ thô. Trả về false nếu không mở được.
+// Máy có Windows Terminal từ 1.24 thì dùng console đi kèm nó, vẽ chữ bằng GPU nên nhanh hơn
+// console cũ của Windows nhiều lần. Khi đó chương trình được thêm tùy chọn --gpu-console.
 bool openOwnTerminal(const std::wstring &arguments);
 #endif
