@@ -6,7 +6,6 @@
 #define CULLING_H
 #include "../Geometry/Vertex.h"
 #include "../Math/Math.h"
-#include <vector>
 
 // tính bitmark của vector
 int computeClipCode(const Vec4 &a);
@@ -23,9 +22,14 @@ bool ClipLine(Vec4 &a, Vec4 &b);
 // point in or out the frustum ?
 bool isInFrustum(const Vec4 &a, int plane);
 
-// polygon after clipping
-std::vector<Vec4> clipPolyWithPlane(const std::vector<Vec4> &inPoly, int plane);
+// Đa giác trong không gian clip. Tam giác cắt qua 6 mặt phẳng, mỗi mặt thêm nhiều
+// nhất một đỉnh, nên 9 chỗ là đủ, khỏi cần vector.
+struct ClipPolygon {
+  static const int MAX_VERTICES = 9;
+  Vec4 vertices[MAX_VERTICES];
+  int count = 0;
+};
 
-//  new triangles after clipping old triangle
-std::vector<TriangleOutput> clipTriangle(const TriangleOutput &triOut);
+// cắt đa giác theo 6 mặt frustum (Sutherland-Hodgman), trả về false nếu nằm ngoài
+bool clipPolygon(ClipPolygon &polygon);
 #endif

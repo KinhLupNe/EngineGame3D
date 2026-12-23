@@ -6,15 +6,15 @@ void IndexBuffer::setData(const std::vector<uint32_t> &d) { data = d; }
 uint32_t IndexBuffer::operator[](const uint32_t a) const { return data[a]; }
 size_t IndexBuffer::getSize() const { return data.size(); }
 
-std::vector<uint32_t> IndexBuffer::getData() const {
+const std::vector<uint32_t> &IndexBuffer::getData() const {
   return data;
 }
 
 void VertexBuffer::setData(const std::vector<Vertex> &d) { data = d; }
-Vertex VertexBuffer::operator[](const uint32_t a) const { return data[a]; }
+const Vertex &VertexBuffer::operator[](const uint32_t a) const { return data[a]; }
 size_t VertexBuffer::getSize() const { return data.size(); }
 
-std::vector<Vertex> VertexBuffer::getData() const {
+const std::vector<Vertex> &VertexBuffer::getData() const {
   return data;
 }
 

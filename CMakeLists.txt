@@ -20,6 +20,9 @@ endif ()
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+# Release: cho phép gộp hàm giữa các file .cpp (Vec3, Mat4... nằm trong Math.cpp)
+set(CMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE ON)
+
 # Khai báo executable và sources
 add_executable(Engine3D
         Engine3D.cpp Engine3D.h
@@ -35,7 +38,6 @@ add_executable(Engine3D
         Pipeline/Culling.cpp Pipeline/Culling.h
         Pipeline/Rasterization.cpp Pipeline/Rasterization.h
         Scene/Scene.cpp Scene/Scene.h
-        Debugger/DebugLogger.cpp Debugger/DebugLogger.h
         Game/GameRender/GameRender.cpp Game/GameRender/GameRender.h
         Game/World/Block.cpp Game/World/Block.h
         Game/World/World.cpp Game/World/World.h
@@ -74,6 +76,4 @@ else ()
     endif ()
 endif ()
 
-# PSLogger subproject
-add_subdirectory(tools/PSLogger)
 

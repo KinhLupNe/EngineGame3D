@@ -32,7 +32,7 @@ public:
     this->camera = camera;
   }
 
-  std::vector<Model *> get_models() const {
+  const std::vector<Model *> &get_models() const {
     return models;
   }
 

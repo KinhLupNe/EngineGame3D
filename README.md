@@ -79,7 +79,6 @@ Math/       Toán vector và ma trận
 Engine3D.cpp  Điểm vào chương trình
 Tools hàm tiện ích
 Game/ game dựa trên engine
-Debug/ nơi code debug log
 ```
 
 ## Biên dịch

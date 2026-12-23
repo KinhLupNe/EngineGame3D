@@ -1,13 +1,11 @@
 ﻿
-#include "Debugger/DebugLogger.h"
 #include "Game/Game/Game.h"
-
-#include "Utilities/UtilitiesManager.h"
 #include <chrono>
 #include <conio.h>
-
-#include <string>
+#define WIN32_LEAN_AND_MEAN // bỏ phần windows.h có kiểu byte trùng với std::byte
 #include <windows.h>
+
+#include "Utilities/UtilitiesManager.h" // cần windows.h ở trước
 using namespace std;
 
 // thông số màn hình
@@ -28,10 +26,7 @@ int main() {
 
   // Thời điểm bắt đầu vòng lặp
   auto previousTime = std::chrono::high_resolution_clock::now();
-  auto lastCheck = previousTime;
 
-  int updates = 0;
-  int frames = 0;
   double deltaU = 0.0;
   double deltaF = 0.0;
 
@@ -50,26 +45,12 @@ int main() {
     // logic update / nơi logic của game cập nhật
     if (deltaU >= 1.0) {
       game.updateLogic();
-      updates++;
       deltaU -= 1.0;
     }
     // render update / nơi hiển thị
     if (deltaF >= 1.0) {
       game.updateRender();
-      frames++;
       deltaF -= 1.0;
-    }
-
-    if (std::chrono::duration_cast<std::chrono::seconds>(currentTime -
-                                                         lastCheck)
-            .count() >= 1) {
-      lastCheck = currentTime;
-      // debug log / hiện thị thông tin fps, ups trên cửa sổ thứ 2
-      DebugLogger::Instance().LogAt(1, 9,
-                                    "fps: " + std::to_string(frames) +
-                                        " | ups: " + std::to_string(updates));
-      frames = 0;
-      updates = 0;
     }
 
     // theo chatGPT bảo cho máy nghỉ 1ms để khỏi quá tải, mất ổn dinh//

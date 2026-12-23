@@ -1,5 +1,4 @@
 #include "Culling.h"
-#include <vector>
 // tính bitmark của vector
 int computeClipCode(const Vec4 &a) {
   int code = 0;
@@ -123,77 +122,47 @@ bool isInFrustum(const Vec4 &a, int plane) {
   return false;
 }
 
-std::vector<Vec4> clipPolyWithPlane(const std::vector<Vec4> &inPoly,
-                                    int plane) {
-  std::vector<Vec4> outPoly;
-  int n = inPoly.size();
-  for (int i = 0; i < n; i++) {
-    Vec4 a = inPoly[i % n];
-    Vec4 b = inPoly[(i + 1) % n];
+static void clipPolygonWithPlane(ClipPolygon &polygon, int plane) {
+  ClipPolygon result;
+  for (int i = 0; i < polygon.count; i++) {
+    Vec4 a = polygon.vertices[i];
+    Vec4 b = polygon.vertices[(i + 1) % polygon.count];
 
-    bool ia = isInFrustum(a, plane);
-    bool ib = isInFrustum(b, plane);
-    // nếu cả 2 điểm đều nằm trong thì thêm b vào
-    if (ia && ib) {
-      outPoly.push_back(b);
-    } else if (ia == true && ib == false) {
-      // nếu a nằm trong và b nằm ngoài thì thêm giao điểm vào
-      Vec4 newB = b;
-      if (clipLineOnePlane(a, newB, plane)) {
-        outPoly.push_back(newB);
-      }
-    } else if (ia == false && ib == true) {
-      // nếu a nằm ngoài và b nằm trong thì thêm giao điểm vào
-      // thêm b
-      Vec4 newA = a;
-      if (clipLineOnePlane(newA, b, plane)) {
-        outPoly.push_back(newA);
-      }
-      outPoly.push_back(b);
+    const bool aInside = isInFrustum(a, plane);
+    const bool bInside = isInFrustum(b, plane);
+    if (aInside && bInside) {
+      // cả 2 điểm đều nằm trong thì thêm b
+      result.vertices[result.count++] = b;
+    } else if (aInside) {
+      // a trong, b ngoài: thêm giao điểm
+      clipLineOnePlane(a, b, plane);
+      result.vertices[result.count++] = b;
+    } else if (bInside) {
+      // a ngoài, b trong: thêm giao điểm rồi thêm b
+      clipLineOnePlane(a, b, plane);
+      result.vertices[result.count++] = a;
+      result.vertices[result.count++] = b;
     }
   }
-  return outPoly;
+  polygon = result;
 }
 
-std::vector<TriangleOutput> clipTriangle(const TriangleOutput &triOut) {
-  Triangle tri = Triangle{
-    Vec4(triOut.v0.posClip.x, triOut.v0.posClip.y,
-         triOut.v0.posClip.z, triOut.v0.posClip.w),
-    Vec4(triOut.v1.posClip.x, triOut.v1.posClip.y,
-         triOut.v1.posClip.z, triOut.v1.posClip.w),
-    Vec4(triOut.v2.posClip.x, triOut.v2.posClip.y,
-         triOut.v2.posClip.z, triOut.v2.posClip.w)
-  };
-  std::vector<Vec4> poly = {tri.v0, tri.v1, tri.v2};
-  std::vector<TriangleOutput> res;
-  TriangleOutput temp = triOut;
-  // clip poly with 6 planes
-  for (int i = 1; i <= 6; i++) {
-    poly = clipPolyWithPlane(poly, i);
-    // std::cout << "so dinh cua buoc poly thu " << i << ": " << poly.size()<<
-    // std::endl;
-
-    if (poly.size() < 3)
-      return {};
-    // std::cout << "size poly:" << poly.size();
+bool clipPolygon(ClipPolygon &polygon) {
+  int outsideAny = 0;
+  int outsideAll = ~0;
+  for (int i = 0; i < polygon.count; i++) {
+    const int code = computeClipCode(polygon.vertices[i]);
+    outsideAny |= code;
+    outsideAll &= code;
   }
-  // std::cout << "size poly:" << poly.size();
+  if (outsideAll != 0)
+    return false; // mọi đỉnh cùng nằm ngoài một mặt
 
-  // convert polygon to triangles
-
-  Triangle t;
-  int l = poly.size() - 2;
-  for (int i = 0; i < l; i++) {
-    t.v0 = poly[0];
-    t.v1 = poly[i + 1];
-    t.v2 = poly[i + 2];
-
-    temp.v0.posClip = t.v0;
-    temp.v1.posClip = t.v1;
-    temp.v2.posClip = t.v2;
-
-    res.push_back(temp);
+  // Bit k của mã ứng với mặt k + 1. Mặt nào không có đỉnh nằm ngoài thì bỏ qua,
+  // nên hầu hết tam giác không phải cắt lần nào.
+  for (int plane = 1; plane <= 6 && polygon.count >= 3; plane++) {
+    if (outsideAny & (1 << (plane - 1)))
+      clipPolygonWithPlane(polygon, plane);
   }
-  // std::cout << "size poly : " << tris.size() << std::endl;
-  return res;
+  return polygon.count >= 3;
 }

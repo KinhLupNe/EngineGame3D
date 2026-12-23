@@ -5,6 +5,7 @@
 #ifndef RENDER_H
 #define RENDER_H
 #include "../Core/Buffer.h"
+#include "../Pipeline/FragmentShader.h"
 #include "../Pipeline/Pipeline.h"
 #include "../Scene/Scene.h"
 #include "FrameBuffer.h"
@@ -21,6 +22,8 @@ private:
   int width;
   int height;
   FrameBuffer frameBuffer;
+  FragmentShader shader;
+  vector<Vec4> clipPositions; // dùng lại giữa các khung, khỏi xin bộ nhớ mới
 
 public:
   //singleton
@@ -43,16 +46,11 @@ public:
     buffers.push_back(buffer);
   }
 
-  //  get Triangle in clip space (model ->view->project ->triangle)
-  // trả về tập các tam giác sau khi được chiến phối cảnh cách điểm
-  vector<TriangleOutput> getTriangleClip(const VertexBuffer &vbo,
-                                         const IndexBuffer &ibo, Model *model) const;
+  // ánh sáng chung của cả tam giác
+  char shadeTriangle(const Vec3 &a, const Vec3 &b, const Vec3 &c);
 
-  // rassterization (tri(after backFaceCull, primitiveClipping) )
-  vector<VertexOutput> VPbuffer(const TriangleOutput &triOut) const;
-
-  // debug logger
-  void cameraInfo() const;
+  // vẽ đa giác đã cắt theo frustum
+  void drawPolygon(const ClipPolygon &polygon, const Mat4 &viewport, char shade);
 
   // render
   void present();

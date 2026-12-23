@@ -27,7 +27,8 @@ public:
 
   size_t getSize() const;
 
-  std::vector<uint32_t> getData() const;
+  // trả về tham chiếu, không chép cả danh sách
+  const std::vector<uint32_t> &getData() const;
 };
 
 class VertexBuffer {
@@ -41,11 +42,11 @@ public:
 
   void setData(const std::vector<Vertex> &d);
 
-  Vertex operator[](uint32_t a) const;
+  const Vertex &operator[](uint32_t a) const;
 
   size_t getSize() const;
 
-  std::vector<Vertex> getData() const;
+  const std::vector<Vertex> &getData() const;
 };
 
 class Buffer {

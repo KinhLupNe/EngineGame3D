@@ -1,44 +1,27 @@
 /** * @file Pipeline.h
- * @brief Pipeline đồ họa hoàn chỉnh
- * @detail bao gồm các bước từ vertex shader, culling, clip, rasterization,
- * shading
+ * @brief Các bước của pipeline đồ họa, Render::present gọi lần lượt
+ * @detail vertex shader -> back-face culling -> clipping -> viewport ->
+ * rasterization (Rasterization.h) -> fragment shader (FragmentShader.h)
  * */
 #ifndef PIPELINE_H
 #define PIPELINE_H
 #include "../Geometry/Vertex.h"
 #include "../Math/Math.h"
-#include <cstdint>
-#include <vector>
+#include "Culling.h"
 
 struct Pipeline {
-  // Vertex shader : Lay ma toa trong trong khong gian phoi canh
-  static VertexOutput vertexShader(const Vertex &vertex,
-                                   const Mat4 &modelMatrix,
-                                   const Mat4 &viewMatrix,
-                                   const Mat4 &projectionMatrix);
+  // Vertex shader: đưa đỉnh vào không gian clip.
+  // mvp = Projection * View * Model, tính một lần cho cả model rồi dùng chung.
+  static Vec4 vertexShader(const Vec3 &position, const Mat4 &mvp);
 
-  // ghep thanh cac tam giac
-  static std::vector<TriangleOutput>
-  assemble(const std::vector<VertexOutput> &clipVertexs,
-           const std::vector<uint32_t> &idx);
+  // trả về true nếu tam giác quay mặt về phía camera
+  static bool backFaceCull(const Vec4 &a, const Vec4 &b, const Vec4 &c);
 
-  // culling backspace;
-  static bool backFaceCull(const TriangleOutput &triOut);
+  // cắt tam giác theo frustum, trả về false nếu không còn gì để vẽ
+  static bool primitiveClipping(ClipPolygon &polygon);
 
-  // triangle primitive clipping
-  // nằm ngoài trả về rỗng
-  static std::vector<TriangleOutput>
-  primitiveClipping(const TriangleOutput &tri);
-
-  // Rasterization
-  static std::vector<VertexOutput> rasterization(const VertexOutput &a,
-                                                 const VertexOutput &b,
-                                                 const VertexOutput &c,
-                                                 const Triangle &t);
-
-  //  clip ->ndc->viewport
-  static Vec3 toScreen(const int &width, const int &height,
-                       const Vec4 &clipVertex);
+  // clip -> ndc -> viewport
+  static ScreenPoint toScreen(const Mat4 &viewport, const Vec4 &clipVertex);
 };
 
 #endif
