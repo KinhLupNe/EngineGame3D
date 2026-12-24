@@ -344,7 +344,7 @@ Bấm `F4` ở bất kỳ game nào: thời gian đứng lại, camera bay tự 
 
 Thuật toán vật liệu, ống kính và cách dồn lượt lấy từ [Path-tracing-Render-CUDA](https://github.com/KinhLupNe/Path-tracing-Render-CUDA), thêm phần dò tia vào tam giác. Mã nằm ở `engine/render/PathTracer` (CPU), `engine/render/GpuTracer` cùng `engine/render/shaders/PathTracer.hlsl` (card màn hình) và `engine/app/PhotoMode`. Hai bản dùng chung công thức và dãy số ngẫu nhiên, bài thử so hai hình với nhau, nên sửa một bên thì phải sửa cả bên kia.
 
-Trong code: `model.gloss = 1` là kim loại soi gương, `model.refraction = 1.5f` là thủy tinh, `model.glow = 1` là tự phát sáng.
+Trong code: `model.gloss = 1` là kim loại soi gương, thêm `model.mirror = true` là gương thật, vẽ thường cũng soi được cả thứ ở sau lưng camera (dò tia bằng CPU, chỉ nên đặt cho vài tấm), `model.refraction = 1.5f` là thủy tinh, `model.glow = 1` là tự phát sáng.
 
 ### Path tracing ngay lúc chơi
 

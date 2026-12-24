@@ -103,6 +103,7 @@ add_library(engine STATIC
         engine/render/LampShadow.cpp
         engine/render/Mist.cpp
         engine/render/PathTracer.cpp
+        engine/render/Reflector.cpp
         engine/render/Pipeline.cpp
         engine/render/Render.cpp
         engine/render/ShadowMap.cpp

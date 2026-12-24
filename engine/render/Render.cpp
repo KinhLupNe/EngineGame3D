@@ -85,6 +85,7 @@ void Render::drawFrame(bool plain) {
     const auto isMirror = [&](const Surface &surface) { return surface.face != NO_FACE && faces[surface.face].model->getLook().gloss >= MIRROR; };
     if (std::any_of(surfaces.begin(), surfaces.end(), isMirror)) {
       remember(view);
+      prepareMirrors();
       parallelFor(frameBuffer.getHeight(), [&](int first, int last) {
         for (int y = first; y < last; y++)
           for (int x = 0; x < frameBuffer.getWidth(); x++)
@@ -93,7 +94,7 @@ void Render::drawFrame(bool plain) {
               glows[cell] = shade(x, y, surfaces[cell], view, false, alpha);
             }
       });
-      canReflect = false;
+      canReflect = mirrorReady = false;
     }
   }
 
@@ -157,6 +158,77 @@ Vec3 Render::lookFrom(const Vec3 &position, const Vec3 &way, const View &view, b
   return found;
 }
 
+void Render::prepareMirrors() {
+  const auto isTrue = [](const Model *model) { return model->mesh && model->getLook().mirror; };
+  if (!reflector) {
+    if (std::none_of(scene.get_models().begin(), scene.get_models().end(), isTrue))
+      return;
+    reflector = std::make_unique<Reflector>(); // dựng cây lần đầu mất cả trăm ms, nên làm ngay từ khung đầu tiên
+  } else if (std::none_of(surfaces.begin(), surfaces.end(), [&](const Surface &s) { return s.face != NO_FACE && faces[s.face].model->getLook().mirror; })) {
+    mirrorStale = true;
+    return; // không tấm gương nào trong khung hình
+  }
+  // Cập nhật cả cảnh tốn hơn bắn tia, nên cách khung mới làm một lần. Hình trong gương chậm hơn một khung, không ai thấy.
+  if (mirrorStale)
+    reflector->update(scene, shader, sky);
+  mirrorStale = !mirrorStale;
+  litLamps.clear();
+  const auto &lights = scene.get_lights();
+  for (size_t i = 0; i < lights.size(); i++)
+    if (lights[i]->getIntensity() > 0)
+      litLamps.push_back({lights[i], lights[i]->hasShadows() && i < lampShadows.size() && lampShadows[i].signature != 0 ? &lampShadows[i] : nullptr});
+  mirrorReady = true;
+}
+
+Vec3 Render::castMirror(Vec3 position, Vec3 way, int bounces) const {
+  Vec3 result, filter(1, 1, 1);
+  const auto times = [](const Vec3 &a, const Vec3 &b) { return Vec3(a.x * b.x, a.y * b.y, a.z * b.z); };
+  float travelled = 0;
+  for (int panes = 0; bounces > 0;) {
+    Reflector::Hit hit;
+    if (!reflector->cast(position, way, hit))
+      return result + times(filter, LightMath::linearOf(sky.at(way)));
+    travelled += hit.distance;
+    // cùng công thức với shade, bỏ bớt những thứ khó nhận ra trong gương
+    Vec3 light = LightMath::linearLight(shader.ambient(hit.normal * (2 / 3.0f)));
+    const Vec3 toSun = shader.getDistantLight().getDirection(hit.position);
+    if (const float facing = Vec3::multi(hit.normal, toSun); facing > 0)
+      light = light + sunLight * (facing * (shadow ? shadow->lightAt(hit.position, hit.normal) : 1.0f));
+    for (const Lamp &lamp : litLamps) {
+      const Vec3 radiance = lamp.light->getRadiance(hit.position);
+      if (radiance.x <= 0 && radiance.y <= 0 && radiance.z <= 0)
+        continue;
+      const float facing = Vec3::multi(hit.normal, lamp.light->getDirection(hit.position));
+      if (facing > 0)
+        light = light + LightMath::linearLight(radiance) * (facing * (lamp.shadow ? lamp.shadow->lightAt(hit.position, hit.normal) : 1.0f));
+    }
+    if (bounceStrength > 0)
+      light = light + bounce.at(hit.position, hit.normal) * bounceStrength;
+    Vec3 seenHere = times(hit.color, light) + hit.color * hit.glow;
+    if (fogEnd > fogStart) {
+      const float fog = std::clamp((travelled - fogStart) / (fogEnd - fogStart), 0.0f, 1.0f);
+      seenHere = seenHere * (1 - fog) + LightMath::linearOf(sky.hazeAt(way)) * fog;
+    }
+    if (hit.clear && panes < 3) { // nhìn xuyên qua, chỉ nhuộm màu
+      panes++;
+      result = result + times(filter, seenHere) * 0.25f;
+      filter = times(filter, hit.color) * 0.75f;
+      position = hit.position + way * 0.002f;
+      continue;
+    }
+    if (hit.gloss < MIRROR)
+      return result + times(filter, seenHere);
+    const float share = LightMath::mirrorShare(-Vec3::multi(way, hit.normal), hit.gloss);
+    result = result + times(filter, seenHere) * (1 - share);
+    filter = times(filter, hit.color) * share;
+    way = (way - hit.normal * (2 * Vec3::multi(way, hit.normal))).normalize();
+    position = hit.position + hit.normal * 0.002f;
+    if (--bounces == 0)
+      return result + times(filter, surroundings(way, 1));
+  }
+  return result;
+}
+
 Vec3 Render::surroundings(const Vec3 &way, float gloss) const {
   const Vec3 glowing = LightMath::linearLight(shader.ambient(way));
   const float above = std::clamp(way.y * 5 + 0.5f, 0.0f, 1.0f); // chân trời nhòe một chút
@@ -205,7 +277,7 @@ bool Render::setLive(bool on) {
 
 bool Render::startLive() {
   ProfileScope scope("gửi cảnh cho card");
-  live->world.update(scene, shader, sky, fogStart, fogEnd);
+  live->world.update(scene, shader, sky, fogStart, fogEnd, true); // tấm trong mờ mà dò tia thì ra lốm đốm, để CPU phủ lên sau
   live->tracer->setWorld(live->world);
   GpuView view = GpuView::from(*scene.get_camera(), frameBuffer.getWidth(), frameBuffer.getHeight());
   view.bounces = 4; // nảy thêm nữa thì khó nhận ra mà tốn tia
@@ -1128,7 +1200,9 @@ Render::Glow Render::shade(int x, int y, const Surface &surface, const View &vie
     Vec3 around = surroundings(back, look.gloss) * open;
     if (bounceStrength > 0)
       around = around + bounce.at(position, back) * bounced;
-    if (canReflect && look.gloss >= MIRROR) {
+    if (mirrorReady && look.mirror) {
+      around = castMirror(position + normal * 0.002f, back, 3);
+    } else if (canReflect && look.gloss >= MIRROR) {
       float sure;
       const Vec3 image = lookFrom(position, back, view, false, sure);
       sure *= (look.gloss - MIRROR) / (1 - MIRROR); // mặt chưa bóng hẳn thì hình soi nhòe, trộn với cảnh chung
@@ -1219,7 +1293,7 @@ void Render::markMatters(const View &view) {
 // Lượt 4: kính, nước, khói, lửa. Phải vẽ từ xa tới gần, vì lớp trước phủ lên lớp sau.
 void Render::drawLayers(const View &view, bool glass) {
   prepareSprites(view);
-  if (sprites.empty() && (!glass || translucents.empty()))
+  if (sprites.empty() && translucents.empty())
     return;
   // Mỗi nhân làm vài ô. Trong từng ô mới xếp thứ tự, theo khoảng cách ngay tại ô đó: mặt hồ trải từ gần
   // tới xa thì không có một khoảng cách chung nào đúng.
@@ -1234,10 +1308,9 @@ void Render::drawLayers(const View &view, bool glass) {
       const Tile tile = Tile::part(number, COLUMNS, ROWS, view.width, view.height);
       const float x = (tile.left + tile.right) * 0.5f, y = (tile.bottom + tile.top) * 0.5f;
       layers.clear();
-      if (glass)
-        for (size_t i = 0; i < translucents.size(); i++)
-          if (translucents[i].area.touches(tile))
-            layers.push_back({translucents[i].distanceNear(x, y), static_cast<int>(i), false});
+      for (size_t i = 0; i < translucents.size(); i++)
+        if (translucents[i].area.touches(tile) && (glass || (live && !photo && GpuWorld::isVeil(*faces[translucents[i].face].model))))
+          layers.push_back({translucents[i].distanceNear(x, y), static_cast<int>(i), false});
       for (size_t i = 0; i < sprites.size(); i++) {
         const Sprite &s = sprites[i];
         if (s.x + s.radius >= tile.left && s.x - s.radius < tile.right && s.y + s.radius >= tile.bottom && s.y - s.radius < tile.top)

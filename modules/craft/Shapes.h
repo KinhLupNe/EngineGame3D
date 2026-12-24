@@ -67,6 +67,9 @@ public:
 // vòng nhẫn nằm trong mặt phẳng xy
 std::shared_ptr<Mesh> makeRing(float radius, float thick, int around = 40, int sides = 8);
 
+// Mặt gương cong hình đĩa, quay về +z. bulge: tâm nhô ra bao nhiêu, số âm là lõm vào.
+std::shared_ptr<Mesh> makeDish(float radius, float bulge, int around = 32, int rings = 8);
+
 // pha lê nhọn hai đầu, cao height
 std::shared_ptr<Mesh> makeCrystal(float radius, float height, int sides = 6);
 

@@ -138,6 +138,32 @@ std::shared_ptr<Mesh> makeRing(float radius, float thick, int around, int sides)
   return mesh;
 }
 
+std::shared_ptr<Mesh> makeDish(float radius, float bulge, int around, int rings) {
+  auto mesh = std::make_shared<Mesh>();
+  mesh->smooth = true;
+  // một mảnh của quả cầu lớn: biết bề rộng và độ nhô thì ra bán kính quả cầu
+  const float deep = std::abs(bulge), side = bulge < 0 ? -1.0f : 1.0f;
+  const float ball = (radius * radius + deep * deep) / (2 * deep);
+  const auto add = [&](float x, float y) {
+    const float z = std::sqrt(ball * ball - x * x - y * y);
+    mesh->vertices.emplace_back(Vec3(x, y, side * (z - (ball - deep))), Vec3(side * x, side * y, z).normalize());
+  };
+  add(0, 0);
+  for (int ring = 1; ring <= rings; ring++)
+    for (int i = 0; i < around; i++) {
+      const float angle = 2 * PI * i / around, away = radius * ring / rings * 0.9999f;
+      add(std::cos(angle) * away, std::sin(angle) * away);
+    }
+  const auto at = [&](int ring, int i) { return ring == 0 ? 0u : static_cast<uint32_t>(1 + (ring - 1) * around + i % around); };
+  for (int ring = 0; ring < rings; ring++)
+    for (int i = 0; i < around; i++) {
+      mesh->indices.insert(mesh->indices.end(), {at(ring, i), at(ring + 1, i), at(ring + 1, i + 1)});
+      if (ring > 0)
+        mesh->indices.insert(mesh->indices.end(), {at(ring, i), at(ring + 1, i + 1), at(ring, i + 1)});
+    }
+  return mesh;
+}
+
 std::shared_ptr<Mesh> makeCrystal(float radius, float height, int sides) {
   Builder whole;
   const float neck = height * 0.18f; // phần thân ở giữa cao gấp đôi chừng này

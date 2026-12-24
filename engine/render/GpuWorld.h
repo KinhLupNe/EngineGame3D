@@ -169,8 +169,15 @@ public:
   GpuWorld() = default;
   ~GpuWorld();
 
-  // gọi đúng một lần mỗi khung hình, vì nó nhớ vật nằm ở đâu lần trước
-  void update(const Scene &scene, const FragmentShader &shader, const Sky &sky, float fogStart, float fogEnd);
+  // Gọi đúng một lần mỗi khung hình, vì nó nhớ vật nằm ở đâu lần trước.
+  // hideVeils: mắt không thấy các tấm trong mờ, vì có chỗ khác vẽ chúng rồi. Trong gương thì vẫn thấy.
+  void update(const Scene &scene, const FragmentShader &shader, const Sky &sky, float fogStart, float fogEnd, bool hideVeils = false);
+
+  // tấm trong mờ dán ảnh, như luồng đèn giả, không phải thủy tinh
+  static bool isVeil(const Model &model) {
+    const Texture *texture = model.mesh ? model.getTexture(0) : nullptr;
+    return texture && texture->getKind() == Texture::Kind::TRANSLUCENT && model.getLook().refraction <= 0;
+  }
 
   int getTriangleCount() const { return static_cast<int>(facets.items.size()); }
 };

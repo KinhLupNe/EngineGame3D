@@ -15,6 +15,7 @@
 #include "engine/render/PathTracer.h"
 #include "engine/render/Pipeline.h"
 #include "engine/render/Rasterization.h"
+#include "engine/render/Reflector.h"
 #include "engine/render/ShadowMap.h"
 #include "engine/render/Sky.h"
 #include "engine/render/SkyLight.h"
@@ -159,6 +160,9 @@ private:
   std::vector<Glow> glows;
   Seen seen;
   bool canReflect = false; // seen đang dùng được
+  std::unique_ptr<Reflector> reflector; // có gương thật trong cảnh thì mới tạo
+  std::vector<Lamp> litLamps;           // mọi đèn đang bật, cho cảnh soi trong gương
+  bool mirrorReady = false, mirrorStale = true; // stale: khung này phải cập nhật cây cho gương
   std::vector<Face> faces;
   std::vector<Vec4> clipPositions;
   std::vector<Vec3> normals;
@@ -235,6 +239,11 @@ private:
   // straight: khỏi dò xem vướng gì, cứ lấy cảnh ở xa, cho tia đi xuyên thủy tinh.
   Vec3 lookFrom(const Vec3 &position, const Vec3 &way, const View &view, bool straight, float &sure) const;
 
+  void prepareMirrors();
+
+  // Dò tia từ mặt gương thật, thấy gương khác thì soi tiếp, nhiều nhất là bounces lần
+  Vec3 castMirror(Vec3 position, Vec3 way, int bounces) const;
+
   // cảnh xung quanh ở hướng này khi không soi được gì: trời, và phần dưới chân trời lấy áng chừng
   Vec3 surroundings(const Vec3 &way, float gloss) const;
 
@@ -254,7 +263,7 @@ private:
   void prepareBatch(const Batch &batch, const View &view, BatchResult &result) const;
 
   // Kính, nước, khói, lửa: vẽ chung một lượt từ xa tới gần. glass: có vẽ kính không, lúc dò tia thì kính đã
-  // nằm trong hình rồi.
+  // nằm trong hình rồi, chỉ còn các tấm trong mờ.
   void drawLayers(const View &view, bool glass);
 
   // ánh sáng rơi vào một điểm từ mọi phía, cho thứ không có mặt phẳng như khói

@@ -284,7 +284,7 @@ static std::vector<GpuWorld::Range> rangesOf(std::vector<char> &marks, uint32_t 
   return ranges;
 }
 
-void GpuWorld::update(const Scene &scene, const FragmentShader &shader, const Sky &skyNow, float fogStart, float fogEnd) {
+void GpuWorld::update(const Scene &scene, const FragmentShader &shader, const Sky &skyNow, float fogStart, float fogEnd, bool hideVeils) {
   turn++;
   changed = false;
   std::vector<Model *> models;
@@ -372,7 +372,7 @@ void GpuWorld::update(const Scene &scene, const FragmentShader &shader, const Sk
     entry.glow = surface.glow;
     entry.refraction = surface.refraction;
     entry.repeat = model->getRepeat();
-    entry.flags = (watch->mesh->smooth ? 1 : 0) | (model->visible ? 0 : 2) | (ownColors ? 4 : 0) |
+    entry.flags = (watch->mesh->smooth ? 1 : 0) | (model->visible && !(hideVeils && isVeil(*model)) ? 0 : 2) | (ownColors ? 4 : 0) |
                   (ownColors && model->material ? 8 : 0) | (model->takesDecals ? 0 : 16);
     entry.image = -2;
     if (model->material && model->material->texture && !model->material->texture->empty() &&

@@ -164,6 +164,8 @@ private:
 
   std::vector<Model *> waters;
   bool swam = false;
+  float untilClink = 0; // bao lâu nữa mới được kêu tiếng va chạm kế tiếp
+  int clinks = 0;
   BodyId pillar = NO_BODY; // trụ đá đẩy đổ thành cầu
   Vec3 pillarHome;
   Vec3 slideTop, slideBottom;
@@ -669,6 +671,59 @@ private:
   // khối thủy tinh màu lơ lửng bên lối đi
   void floatingGlass(const Vec3 &center, float radius, const Color &tint, bool cut) { showpiece(center - Vec3(0, radius, 0), radius, tint, cut, 0); }
 
+  Model &gilded(const Vec3 &place, std::shared_ptr<Mesh> mesh, const Quat &turn) {
+    Model &one = fixed.emplace_back(place, std::move(mesh));
+    one.orientation = turn;
+    dress(one, Stuff::GOLD);
+    one.gloss = 0.9f;
+    one.name = "khung gương";
+    scene->addModel(&one);
+    return one;
+  }
+
+  void glaze(Model &one) {
+    dress(one, Stuff::CHROME);
+    one.color = {238, 244, 250};
+    one.mirror = true;
+    one.name = "gương";
+    scene->addModel(&one);
+  }
+
+  // Gương phẳng đứng, khung vàng, quay mặt về hướng yaw: 0 là nhìn về +z, tức nhìn vào người đang chạy tới
+  void flatMirror(const Vec3 &foot, float width, float height, float yaw) {
+    const Quat turn = Quat::around(Vec3(0, 1, 0), yaw);
+    const Vec3 middle = foot + Vec3(0, height / 2 + 0.12f, 0);
+    Builder frame;
+    const float thick = 0.14f;
+    for (const float side : {-1.0f, 1.0f}) {
+      frame.box(Vec3(side * (width + thick) / 2, 0, 0), Vec3(thick, height + thick * 2, 0.2f));
+      frame.box(Vec3(0, side * (height + thick) / 2, 0), Vec3(width, thick, 0.2f));
+    }
+    frame.box(Vec3(0, 0, -0.07f), Vec3(width, height, 0.05f));
+    gilded(middle, frame.build(), turn);
+    Model &glass = fixed.emplace_back(middle, std::make_shared<Mesh>(Mesh::createQuad(width, height)));
+    glass.orientation = turn;
+    glaze(glass);
+    solid(middle, Vec3(width + thick * 2, height + thick * 2, 0.22f), turn);
+  }
+
+  // Gương cong tròn. bulge lớn hơn 0 là lồi: thấy rộng mà người nhỏ xíu. Nhỏ hơn 0 là lõm: lại gần thì người to ra,
+  // đứng xa thì lộn ngược.
+  void dishMirror(const Vec3 &foot, float radius, float bulge, float yaw) {
+    const Quat turn = Quat::around(Vec3(0, 1, 0), yaw);
+    const Vec3 middle = foot + Vec3(0, radius + 0.55f, 0);
+    gilded(middle, makeRing(radius + 0.05f, 0.1f, 32, 6), turn);
+    Builder back;
+    back.tube(Vec3(0, 0, -std::abs(bulge) - 0.12f), radius, radius, 0.06f, 24, Quat::around(Vec3(1, 0, 0), PI / 2));
+    back.box(Vec3(0, -radius - 0.3f, 0), Vec3(0.2f, 0.6f, 0.2f));
+    back.box(Vec3(0, -radius - 0.5f, 0), Vec3(1.1f, 0.12f, 0.7f));
+    gilded(middle, back.build(), turn);
+    Model &glass = fixed.emplace_back(middle, makeDish(radius, bulge));
+    glass.orientation = turn;
+    glaze(glass);
+    solid(middle - Vec3(0, 0.27f, 0), Vec3(radius * 1.7f, radius * 2 + 0.5f, 0.4f), turn);
+  }
+
   void halo(const Vec3 &center, float yaw = 0) {
     Halo &one = halos.emplace_back();
     one.ring.mesh = haloMesh;
@@ -759,6 +814,8 @@ private:
     flag(Vec3(0, 0, 2.4f), 7.2f);
     showpiece(Vec3(-2.9f, 0, -4.5f), 0.85f, RUBY);
     showpiece(Vec3(2.9f, 0, -4.5f), 0.85f, SKY);
+    flatMirror(Vec3(-5.1f, 0, -4.9f), 1.7f, 2.6f, 0.45f);
+    dishMirror(Vec3(5.2f, 0, -4.9f), 1.05f, 0.4f, -0.5f);
     roller(Vec3(-1.7f, 0.85f, -2.4f), 0.7f, Stuff::GLASS, LEAF);
     roller(Vec3(1.6f, 0.65f, -3.4f), 0.6f, Stuff::GOLD);
     roller(Vec3(-0.2f, 0.45f, -4.4f), 0.4f, Stuff::CHROME);
@@ -850,6 +907,8 @@ private:
       const float angle = i * PI / 3;
       coin(Vec3(-1 + std::sin(angle) * 3.4f, 6.6f, -87 + std::cos(angle) * 3.4f));
     }
+    flatMirror(Vec3(-6.7f, 6.6f, -87), 5, 3, PI / 2); // cả sân cầu hiện ra lần nữa trong gương
+    dishMirror(Vec3(4.7f, 6.6f, -87), 1.3f, 0.5f, -PI / 2);
     step(Vec3(1.4f, 6.6f, -82.4f));
     step(Vec3(2.2f, 6.6f, -87));
     step(Vec3(-0.6f, 6.6f, -92));
@@ -969,11 +1028,13 @@ private:
     // tháp khối vàng bạc chắn ngay đầu dốc
     for (int row = 0; row < 3; row++)
       for (int i = 0; i < 3 - row; i++) {
-        const Vec3 size(0.8f, 0.8f, 0.8f);
-        Loose &cube = addLoose(row % 2 ? Stuff::CHROME : Stuff::GOLD, plainMesh, Shape::box(size), size, Vec3(42.4f, 23.82f + row * 0.81f, -141.5f + (i - (2 - row) / 2.0f) * 0.84f), 9);
+        const Vec3 size(1.2f, 1.2f, 1.2f);
+        Loose &cube = addLoose(row % 2 ? Stuff::CHROME : Stuff::GOLD, plainMesh, Shape::box(size), size, Vec3(42.6f, 24.02f + row * 1.21f, -141.5f + (i - (2 - row) / 2.0f) * 1.25f), 16);
         dress(cube.model, row % 2 ? Stuff::CHROME : Stuff::GOLD);
+        cube.model.mirror = true; // chạy tới là thấy mình trong đó
       }
     showpiece(Vec3(46.4f, 23.4f, -138.4f), 1.1f, RUBY);
+    dishMirror(Vec3(49.7f, 23.4f, -141.6f), 1.4f, -0.45f, -PI / 2); // chạy lên dốc là thấy mình lộn ngược trong đó
     showpiece(Vec3(42, 23.4f, -138), 0.7f, AMBERGLASS, true);
     step(Vec3(43.5f, 23.4f, -141.5f));
   }
@@ -1007,6 +1068,8 @@ private:
     isle(Vec3(46, 26.8f, -182), 11.5f, 11.5f, 16, true);
     crystal(Vec3(41.4f, 26.8f, -177.6f), 1.2f, VIOLET, VIOLET_LIGHT);
     crystal(Vec3(50.6f, 26.8f, -186.4f), 1.3f, GREEN, GREEN_LIGHT);
+    dishMirror(Vec3(40.8f, 26.8f, -182), 1.3f, 0.5f, PI / 2);
+    flatMirror(Vec3(51.2f, 26.8f, -182), 4.4f, 3, -PI / 2);
     showpiece(Vec3(50.7f, 26.8f, -177.3f), 0.9f, SKY);
     showpiece(Vec3(41.3f, 26.8f, -186.7f), 0.9f, ROSE);
     stone.tube(Vec3(46, 26.8f, -182), 0.6f, 0.5f, 1.4f, 12);
@@ -1121,8 +1184,11 @@ private:
     crystal(Vec3(42.4f, high, -258.6f), 1.0f, PINK, PINK_LIGHT);
     crystal(Vec3(49.6f, high, -258.6f), 1.0f, CYAN, CYAN_LIGHT);
     flag(Vec3(46, high, -253.4f), 21.8f);
-    showpiece(Vec3(42.5f, high, -253), 0.85f, LEAF);
-    showpiece(Vec3(49.5f, high, -253), 0.85f, RUBY, true);
+    // hai tấm gương soi vào nhau, thấy mình lặp đi lặp lại
+    flatMirror(Vec3(41.8f, high, -255.8f), 3, 2.8f, PI / 2);
+    flatMirror(Vec3(50.2f, high, -255.8f), 3, 2.8f, -PI / 2);
+    showpiece(Vec3(42.5f, high, -252.6f), 0.7f, LEAF);
+    showpiece(Vec3(49.5f, high, -252.6f), 0.7f, RUBY, true);
     flags.back().drop = 26; // cầu trượt phía sau xuống rất thấp
     const Vec3 tall(2.2f, 7.4f, 0.6f);
     pillarHome = Vec3(46, high + tall.y / 2 + 0.03f, -259.0f);
@@ -1214,6 +1280,10 @@ private:
       finishRings[i].gloss = 0.93f;
       scene->addModel(&finishRings[i]);
     }
+    // bộ ba gương ở đích: lồi, phẳng, lõm
+    dishMirror(finish + Vec3(-3.1f, 0, -6.2f), 1.25f, 0.5f, 0.25f);
+    flatMirror(finish + Vec3(0, 0, -6.5f), 2.2f, 3.2f, 0);
+    dishMirror(finish + Vec3(3.1f, 0, -6.2f), 1.25f, -0.4f, -0.25f);
     showpiece(finish + Vec3(-5.8f, 0, 0), 1.0f, SKY);
     showpiece(finish + Vec3(5.8f, 0, 0), 1.0f, ROSE);
     lamp(finish + Vec3(0, 3.4f, 1.6f), Vec3(1, 0.8f, 0.45f), 15);
@@ -1647,17 +1717,20 @@ private:
 
   // đồ rời và mảnh vỡ: tiếng va, nước bắn, rơi mất thì trả về chỗ cũ
   void updateLoose(float seconds) {
-    int heard = 0;
+    // Cả sân cầu va nhau liên tục, để kêu hết thì át mất nhạc. Nên chỉ kêu cú mạnh nhất, rồi nghỉ một lúc.
+    untilClink -= seconds;
     for (const PhysicsWorld::Contact &contact : physics->getContacts()) {
-      if (contact.speed < 1.4f || heard >= 4)
+      if (contact.speed < 2.5f || untilClink > 0)
         break; // xếp sẵn từ mạnh tới nhẹ
       const auto a = looseOf.find(contact.a), b = looseOf.find(contact.b);
       if (a == looseOf.end() && b == looseOf.end())
         continue;
-      heard++;
       const Stuff stuff = a != looseOf.end() ? a->second->stuff : b->second->stuff;
       const auto &sound = stuff == Stuff::GLASS ? glassSound : stuff == Stuff::WOOD || stuff == Stuff::STONE ? woodSound : metalSound;
-      engine->audio.playAt(sound, contact.point, {std::clamp(contact.speed / 14, 0.05f, 0.7f), 0.9f + 0.08f * heard, false, 4, 32});
+      clinks++;
+      const bool ringing = sound == metalSound || sound == glassSound; // hai tiếng này ngân, tai nghe to hơn
+      untilClink = ringing ? 0.3f : 0.12f;
+      engine->audio.playAt(sound, contact.point, {std::clamp(contact.speed / 14, 0.1f, 0.6f) * (ringing ? 0.3f : 0.7f), 0.85f + 0.06f * (clinks % 5), false, 4, 22});
       if (contact.speed > 5 && sound == metalSound) {
         sparkle.position = contact.point;
         sparkle.burst(6);
@@ -1965,8 +2038,8 @@ public:
     struct Note {
       float at, pitch;
     };
-    glassSound = soundOf(Synth::BELL, 0.9f, 98);
-    metalSound = soundOf(Synth::BELL, 0.8f, 82);
+    glassSound = soundOf(Synth::BELL, 0.5f, 91);
+    metalSound = soundOf(Synth::BELL, 0.45f, 74);
     woodSound = soundOf(Synth::HIT, 0.25f, 55);
     splashSound = soundOf(Synth::WIND, 0.6f, 80);
     const auto tune = [](std::initializer_list<Note> notes, float seconds) {

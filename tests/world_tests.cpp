@@ -713,8 +713,36 @@ static void testReflections() {
     alone += redAt(80, y);
   check("phản chiếu: sàn gương soi bức tường đỏ", mirrored > 5 && alone == 0);
 
-  // tấm đỏ chỉ ở nửa trên, nhìn qua quả cầu thủy tinh thì nó nằm nửa dưới
+  // Gương thật thì thấy cả thứ ở sau lưng camera. Gương lồi thấy nó nhỏ hơn gương phẳng.
   scene.removeModel(&floor);
+  Model behind(Vec3(0, 1.5f, 12), cube), glass(Vec3(0, 1.5f, 0), std::make_shared<Mesh>(Mesh::createQuad(4, 3)));
+  behind.scale = Vec3(3, 3, 1);
+  behind.color = {255, 30, 30};
+  glass.gloss = 1;
+  glass.mirror = true;
+  scene.addModel(&behind);
+  scene.addModel(&glass);
+  const auto countRed = [&] {
+    render.drawFrame();
+    int count = 0;
+    for (int y = 0; y < 90; y++)
+      for (int x = 0; x < 160; x++)
+        count += redAt(x, y);
+    return count;
+  };
+  const int flat = countRed();
+  glass.mirror = false;
+  const int fake = countRed();
+  glass.mirror = true;
+  glass.mesh = std::make_shared<Mesh>(Mesh::createSphere(1.5f, 32));
+  countRed(); // gương chậm một khung
+  const int bulging = countRed();
+  check("gương: soi được vật ở sau lưng camera", flat > 100 && fake == 0);
+  check("gương lồi: hình nhỏ hơn gương phẳng", bulging > 10 && bulging < flat / 2);
+  scene.removeModel(&behind);
+  scene.removeModel(&glass);
+
+  // tấm đỏ chỉ ở nửa trên, nhìn qua quả cầu thủy tinh thì nó nằm nửa dưới
   Model banner(Vec3(0, 7.5f, -10), cube), ball(Vec3(0, 1.0f, 0), std::make_shared<Mesh>(Mesh::createSphere(1, 24)));
   banner.scale = Vec3(30, 12, 1);
   banner.color = {255, 30, 30};
