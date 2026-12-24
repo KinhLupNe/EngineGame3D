@@ -62,7 +62,8 @@ cbuffer Frame : register(b0) {
   float3 oldForward; uint smoothing;
   float3 oldRight; uint stride; // oldRight, oldUp đã CHIA cho nửa bề rộng, nửa bề cao
   float3 oldUp; float pixelSize;
-  uint live, extraRoot, decalCount; float pad; // live: đang chơi, cảnh động đậy, đừng nhớ lâu
+  uint live, extraRoot, decalCount; // live: đang chơi, cảnh động đậy, đừng nhớ lâu
+  uint thin; // card đuối: mỗi khung chỉ dò đủ một nửa số điểm ảnh, xen kẽ như bàn cờ
 };
 
 StructuredBuffer<Node> nodes : register(t0);
@@ -576,9 +577,8 @@ float brightness(float3 c) { return dot(c, float3(0.2126, 0.7152, 0.0722)); }
 
 float3 rayThrough(float x, float y) { return forward + right * (x * 2 / width - 1) + up * (y * 2 / height - 1); }
 
-[numthreads(8, 8, 1)] void Trace(uint3 id : SV_DispatchThreadID) {
-  if (id.x >= width || id.y >= height)
-    return;
+// dò đủ cho một điểm ảnh
+void traceFully(uint2 id) {
   const uint cell = id.y * width + id.x;
   float3 sum = 0, tints = 0, bares = 0;
   float squares = 0;
@@ -605,13 +605,19 @@ float3 rayThrough(float x, float y) { return forward + right * (x * 2 / width - 
   freshOut[cell] = float4(sum, squares) / samples;
   tintOut[cell] = float4(tints / samples, 0);
   bareOut[cell] = float4(bares / samples, 0);
+}
 
+// Vật nằm giữa điểm ảnh này là gì. Trả về true nếu là mặt lì bình thường: khi đó paint là màu của nó, ánh
+// sáng thì mượn được của điểm bên cạnh. Trời, gương, thủy tinh thì không mượn được.
+bool sightOf(uint2 id, out float3 paint) {
+  const uint cell = id.y * width + id.x;
+  paint = 1;
   const float3 way = normalize(rayThrough(id.x + 0.5, id.y + 0.5));
   const Hit hit = walk(eye, way, FAR, true, false);
   if (hit.distance >= FAR) {
     guideOut[cell] = 0;
     wasOut[cell] = 0;
-    return;
+    return false;
   }
   const Facet facet = facets[hit.facet];
   const Look look = looks[facet.owner];
@@ -622,6 +628,41 @@ float3 rayThrough(float x, float y) { return forward + right * (x * 2 / width - 
   // vật có thể vừa dời chỗ, nhân vật có thể vừa cử động: tìm lại đúng điểm này của khung trước
   const Facet old = oldFacets[hit.facet];
   wasOut[cell] = float4(old.a + old.ab * hit.b + old.ac * hit.c, 1);
+  if (shiny || !thin || (fogEnd > fogStart && hit.distance > fogStart))
+    return false;
+  // y như màu của mặt đầu tiên trong follow
+  float3 color = linearColor(s.color);
+  if (s.image >= 0)
+    color *= linearColor(texelAt(s.image, look.repeat, hit.facet, hit.b, hit.c).xyz);
+  if (!(look.flags & CLEAN))
+    color = stick(color, eye + way * hit.distance, s.normal);
+  const float mirrored = look.gloss > 0 ? schlick(max(0, -dot(way, s.normal)), 0.04 + 0.86 * look.gloss * look.gloss) : 0;
+  paint = max(lerp(color, 1 + (color - 1) * look.gloss, mirrored), 0.02);
+  return true;
+}
+
+[numthreads(8, 8, 1)] void Trace(uint3 id : SV_DispatchThreadID) {
+  // thin: mỗi luồng lo một cặp điểm ảnh nằm cạnh nhau, dò đủ cho một điểm, điểm kia để khung sau
+  const uint side = thin ? (id.y + seed) & 1 : 0;
+  const uint2 first = thin ? uint2(id.x * 2 + side, id.y) : id.xy, second = uint2(id.x * 2 + 1 - side, id.y);
+  bool both = false;
+  float3 paint;
+  if (thin && second.x < width && second.y < height) {
+    both = !sightOf(second, paint);
+    if (!both) {
+      const uint cell = second.y * width + second.x;
+      freshOut[cell] = float4(0, 0, 0, -1); // âm là chưa dò, xem Gather
+      tintOut[cell] = float4(paint, 0);
+      bareOut[cell] = 0;
+    }
+  }
+  if (first.x < width && first.y < height)
+    sightOf(first, paint);
+  [loop] for (uint k = 0; k < (both ? 2u : 1u); k++) {
+    const uint2 now = k ? second : first;
+    if (now.x < width && now.y < height)
+      traceFully(now);
+  }
 }
 
 // ---------------------------- bước 2: cộng dồn ----------------------------
@@ -644,13 +685,46 @@ RWStructuredBuffer<float4> sumBareOut : register(u2);
   if (id.x >= width || id.y >= height)
     return;
   const uint cell = id.y * width + id.x;
-  const float4 now = fresh[cell];
+  float4 now = fresh[cell];
   const float3 nowTint = tint[cell].xyz;
+  float3 nowBare = bare[cell].xyz;
+  float taken = samples;
+  if (now.w < 0) { // khung này chưa dò: mượn ánh sáng của bốn điểm sát bên, miễn là cùng bề mặt
+    if (mode == 1 && oldSum[cell].w > 0) { // cảnh đứng yên thì chỉ cần giữ nguyên, khung sau tới lượt
+      sumOut[cell] = oldSum[cell];
+      sumTintOut[cell] = oldTint[cell];
+      sumBareOut[cell] = oldBare[cell];
+      return;
+    }
+    const float4 own = guide[cell];
+    float total = 0;
+    float4 close = 0, near4 = 0;
+    float nearTotal = 0;
+    for (int k = 0; k < 4; k++) {
+      const int2 p = (int2)id.xy + int2(k == 0 ? 1 : k == 1 ? -1 : 0, k == 2 ? 1 : k == 3 ? -1 : 0);
+      if (any(p < 0) || p.x >= (int)width || p.y >= (int)height)
+        continue;
+      const uint there = p.y * width + p.x;
+      if (fresh[there].w < 0)
+        continue;
+      const float4 borrowed = float4(bare[there].xyz, fresh[there].w);
+      near4 += borrowed;
+      nearTotal++;
+      if (guide[there].w != 0 && (guide[there].w < 0) == (own.w < 0) && dot(guide[there].xyz, own.xyz) > 0.8 && abs(abs(guide[there].w) - own.w) < own.w * 0.06) {
+        close += borrowed;
+        total++;
+      }
+    }
+    const float4 lent = total > 0 ? close / total : near4 / max(1, nearTotal);
+    nowBare = lent.xyz;
+    now = float4(nowBare * nowTint, lent.w);
+    taken = samples * (total > 0 ? 0.5 : 0.1);
+  }
   if (mode == 1) { // đứng yên: trung bình cộng thật sự, dồn mãi thì ra đúng kết quả
     const float count = oldSum[cell].w + samples, share = samples / count;
     sumOut[cell] = float4(lerp(oldSum[cell].xyz, now.xyz, share), count);
     sumTintOut[cell] = lerp(oldTint[cell], float4(nowTint, now.w), share);
-    sumBareOut[cell] = lerp(oldBare[cell], bare[cell], share);
+    sumBareOut[cell] = lerp(oldBare[cell], float4(nowBare, 0), share);
     return;
   }
   float3 light = 0;
@@ -697,7 +771,7 @@ RWStructuredBuffer<float4> sumBareOut : register(u2);
         for (int u = -2; u <= 2; u++) {
           const int2 p = clamp((int2)id.xy + int2(u, v), 0, int2(width, height) - 1);
           const uint there = p.y * width + p.x;
-          if (guide[there].w == 0 || (guide[there].w < 0) != (here.w < 0) || dot(guide[there].xyz, here.xyz) < 0.8)
+          if (fresh[there].w < 0 || guide[there].w == 0 || (guide[there].w < 0) != (here.w < 0) || dot(guide[there].xyz, here.xyz) < 0.8)
             continue;
           mean += bare[there].xyz;
           square += bare[there].xyz * bare[there].xyz;
@@ -724,10 +798,10 @@ RWStructuredBuffer<float4> sumBareOut : register(u2);
   } else {
     count = 0;
   }
-  const float share = samples / (count + samples);
+  const float share = taken / (count + taken);
   // ghép ánh sáng cũ với hoa văn mới, nên hoa văn không bị nhòe
-  sumOut[cell] = float4(lerp(light * nowTint, now.xyz, share), count + samples);
-  sumBareOut[cell] = float4(lerp(light, bare[cell].xyz, share), 0);
+  sumOut[cell] = float4(lerp(light * nowTint, now.xyz, share), count + taken);
+  sumBareOut[cell] = float4(lerp(light, nowBare, share), 0);
   sumTintOut[cell] = float4(nowTint, lerp(squares, now.w, share));
 }
 

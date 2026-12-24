@@ -1,7 +1,8 @@
 /**
  * Leo Mây: hiệp sĩ chạy nhảy qua các đảo bay, ba chặng từ sáng tới đêm, tới cổng vàng thì thắng.
  * W A S D chạy, Space nhảy (bấm nữa giữa không trung thì nhảy lần hai), chuột hay mũi tên để nhìn quanh.
- * Rơi thì về cờ gần nhất. P tạm dừng, R chơi lại từ đầu.
+ * Rơi thì về cờ gần nhất. P tạm dừng, R chơi lại từ đầu. Chui qua vòng sáng thì được nhảy thêm một lần giữa trời.
+ * Bật sẵn path tracing cho cầu thủy tinh và cầu kim loại đẹp hết cỡ, F6 hay --thuong thì vẽ kiểu thường.
  * --may: máy tự chơi, để thử xem đường có đi được tới đích không.
  */
 #include "engine/anim/AnimatedModel.h"
@@ -18,6 +19,17 @@
 #include <future>
 
 static const float RUN = 6.4f, JUMP = 8.4f, SECOND_JUMP = 7.6f, GRAVITY = 20;
+
+// màu cầu vồng, turn từ 0 tới 1 là hết một vòng
+static Color rainbow(float turn, float pale = 0.15f) {
+  const auto part = [&](float shift) {
+    const float t = std::abs(std::fmod(turn + shift + 1, 1.0f) * 6 - 3) - 1;
+    return static_cast<uint8_t>(255 * (pale + (1 - pale) * std::clamp(t, 0.0f, 1.0f)));
+  };
+  return {part(0), part(2 / 3.0f), part(1 / 3.0f)};
+}
+
+static Vec3 lightOf(const Color &color) { return Vec3(color.r / 255.0f, color.g / 255.0f, color.b / 255.0f); }
 
 static std::string clockText(float seconds) {
   char text[32];
@@ -109,8 +121,44 @@ private:
   std::deque<Coin> coins;
   std::deque<Flag> flags;
   std::deque<PointLight> lamps;
-  std::vector<std::pair<Vec3, Model *>> springs;
-  std::vector<float> springKick;
+  struct Spring {
+    Vec3 top;
+    Model *model;
+    float radius, power;
+    bool ball;      // quả cầu thủy tinh: phồng xẹp cả ba chiều
+    float kick = 0; // vừa có người nhún, giảm dần về 0
+  };
+  std::vector<Spring> springs;
+
+  struct Halo { // vòng sáng treo giữa đường nhảy
+    Model ring;
+    float hue = 0, rest = 0; // rest: vừa chui qua thì mờ đi một lúc
+  };
+  std::deque<Halo> halos;
+
+  struct Firework {
+    Particles sparks;
+    PointLight light{Vec3(), 26, Vec3(1, 1, 1), 0};
+    float flash = 0;
+  };
+  std::array<Firework, 6> fireworks;
+  size_t nextFirework = 0;
+  float untilFirework = 1;
+
+  struct Torch {
+    Particles fire{Particles::fire()};
+    size_t lamp;
+  };
+  std::deque<Torch> torches;
+  std::vector<std::tuple<Model *, Vec3, float>> floaters; // cầu và vòng lơ lửng: vật, chỗ đứng, nhịp
+  std::deque<Model> lanterns;
+  std::array<SpotLight, 4> beams{SpotLight{Vec3(), Vec3(0, -1, 0), 0.3f, 20, Vec3(1, 0.25f, 0.5f), 0, 0.5f}, SpotLight{Vec3(), Vec3(0, -1, 0), 0.3f, 20, Vec3(0.25f, 0.7f, 1), 0, 0.5f},
+                                 SpotLight{Vec3(), Vec3(0, -1, 0), 0.3f, 20, Vec3(0.35f, 1, 0.5f), 0, 0.5f}, SpotLight{Vec3(), Vec3(0, -1, 0), 0.3f, 20, Vec3(1, 0.7f, 0.25f), 0, 0.5f}};
+  Vec3 dance; // quả cầu gương treo ở đây
+  std::array<Model, 4> shafts; // tia sáng nhìn thấy được của từng đèn quét
+  std::array<Particles, 5> aurora;
+  Particles trail, motes;
+  std::shared_ptr<Mesh> ballMesh;
   Vec3 finish;
   Model finishGem;
   std::array<Model, 2> finishRings;
@@ -242,20 +290,127 @@ private:
     pad.mesh = shape.build();
     pad.name = "bệ nhún";
     scene->addModel(&pad);
-    springs.emplace_back(place, &pad);
-    springKick.push_back(0);
+    springs.push_back({place, &pad, 0.95f, 16.2f, false});
   }
 
-  Mover &mover(const Vec3 &size, std::function<Vec3(float)> path, bool night = false) {
+  // ---------------------------- đồ trưng: thủy tinh, kim loại, ánh sáng ----------------------------
+
+  enum class Stuff { GLASS, CHROME, GOLD, COPPER };
+
+  Model &ball(const Vec3 &center, float radius, Stuff stuff, const Color &tint = {235, 248, 255}, bool solid = true) {
+    Model &one = fixed.emplace_back(center, ballMesh);
+    one.scale = Vec3(radius, radius, radius);
+    dress(one, stuff, tint);
+    scene->addModel(&one);
+    if (solid) {
+      BodySettings settings;
+      settings.motion = Motion::FIXED;
+      physics->add(Shape::sphere(radius), center, {}, settings);
+    }
+    return one;
+  }
+
+  static void dress(Model &one, Stuff stuff, const Color &tint = {235, 248, 255}) {
+    if (stuff == Stuff::GLASS) {
+      one.refraction = 1.5f;
+      one.color = tint;
+      one.name = "cầu thủy tinh";
+      return;
+    }
+    one.gloss = 1;
+    one.color = stuff == Stuff::GOLD ? Color{255, 200, 100} : stuff == Stuff::COPPER ? Color{240, 150, 110} : Color{226, 232, 240};
+    one.name = "cầu kim loại";
+  }
+
+  // cầu lớn lơ lửng bên đường, có vòng vàng quay quanh
+  void planet(const Vec3 &center, float radius, Stuff stuff, const Color &tint = {235, 248, 255}) {
+    Model &globe = ball(center, radius, stuff, tint, false);
+    floaters.emplace_back(&globe, center, radius);
+    Model &ring = fixed.emplace_back(center, makeRing(radius * 1.55f, radius * 0.06f, 44, 6));
+    dress(ring, stuff == Stuff::GOLD ? Stuff::CHROME : Stuff::GOLD);
+    ring.name = "vòng quanh cầu";
+    scene->addModel(&ring);
+    floaters.emplace_back(&ring, center, -radius); // số âm: cái này là vòng, phải quay
+  }
+
+  // viền sáng quanh mép trên của một tấm gạch, để gạch kính hay gạch đang tắt vẫn thấy được
+  void rim(Model &tile, const Vec3 &size, const Color &color, float glow) {
+    Builder bars;
+    const float thick = 0.09f, y = size.y / 2;
+    for (const float side : {-1.0f, 1.0f}) {
+      bars.box(Vec3(0, y, side * size.z / 2), Vec3(size.x + thick, thick, thick));
+      bars.box(Vec3(side * size.x / 2, y, 0), Vec3(thick, thick, size.z));
+    }
+    Model &frame = fixed.emplace_back(Vec3(), bars.build());
+    frame.color = color;
+    frame.glow = glow;
+    frame.castsShadow = false;
+    frame.name = "viền sáng";
+    frame.attachTo(tile);
+    scene->addModel(&frame);
+  }
+
+  void halo(const Vec3 &center, float yaw = 0) {
+    Halo &one = halos.emplace_back();
+    one.ring.mesh = haloMesh;
+    one.ring.position = center;
+    one.ring.orientation = Quat::around(Vec3(0, 1, 0), yaw);
+    one.ring.glow = 1;
+    one.ring.castsShadow = false;
+    one.ring.name = "vòng sáng";
+    one.hue = halos.size() * 0.13f;
+    scene->addModel(&one.ring);
+  }
+  std::shared_ptr<Mesh> haloMesh;
+
+  // Cầu thủy tinh có lõi sáng, đạp lên thì nhún bật lên
+  void bouncer(const Vec3 &top, float radius, const Color &color) {
+    Model &globe = ball(top - Vec3(0, radius, 0), radius, Stuff::GLASS, shade(color, 1));
+    globe.color = {static_cast<uint8_t>(190 + color.r / 4), static_cast<uint8_t>(190 + color.g / 4), static_cast<uint8_t>(190 + color.b / 4)};
+    Model &core = fixed.emplace_back(Vec3(), ballMesh);
+    core.scale = Vec3(0.34f, 0.34f, 0.34f);
+    core.color = color;
+    core.glow = 1.6f;
+    core.castsShadow = false;
+    core.attachTo(globe);
+    scene->addModel(&core);
+    lamp(top + Vec3(0, 0.9f, 0), lightOf(color), 9);
+    springs.push_back({top, &globe, 1.25f, 10.8f, true});
+  }
+
+  void torch(const Vec3 &foot, const Vec3 &inward) {
+    dark.color = {110, 92, 78};
+    dark.tube(foot, 0.09f, 0.09f, 1.5f, 7);
+    dark.tube(foot + Vec3(0, 1.45f, 0), 0.1f, 0.24f, 0.22f, 8);
+    lamp(foot + Vec3(0, 2.1f, 0) + inward * 0.4f, Vec3(1, 0.6f, 0.28f), 10);
+    Torch &one = torches.emplace_back();
+    one.lamp = lamps.size() - 1;
+    one.fire.position = foot + Vec3(0, 1.7f, 0);
+    scene->addParticles(&one.fire);
+  }
+
+  void firework(const Vec3 &place, const Color &color, float power = 1) {
+    Firework &one = fireworks[nextFirework++ % fireworks.size()];
+    one.sparks.settings.colorStart = color;
+    one.sparks.settings.colorEnd = shade(color, 0.5f);
+    one.sparks.settings.speed = {5 * power, 9 * power};
+    one.sparks.position = place;
+    one.sparks.burst(130);
+    one.light.setPosition(place);
+    one.light.setColor(lightOf(color));
+    one.flash = 1;
+  }
+
+  Mover &mover(const Vec3 &size, std::function<Vec3(float)> path, bool glass = false) {
     Builder shape;
     shape.tile = 2;
     shape.box(Vec3(), size);
-    auto mesh = shape.build(night ? stoneSet : planks);
+    auto mesh = shape.build(glass ? nullptr : planks);
     auto one = std::make_unique<Mover>(*scene, *physics, mesh, size, std::move(path));
     Mover &result = *one;
-    if (night) {
-      result.model.color = {150, 190, 255};
-      result.model.glow = 0.12f;
+    if (glass) { // nhìn xuyên xuống biển mây
+      result.model.refraction = 1.08f;
+      result.model.color = {214, 236, 255};
     }
     gadgets.push_back(std::move(one));
     return result;
@@ -282,6 +437,12 @@ private:
     tree(Vec3(4.9f, 0, 0.4f), 1.0f, 2);
     tree(Vec3(3.9f, 0, 4.2f), 1.5f, 3);
     flag(Vec3(0, 0, 2.4f), 8);
+    ball(Vec3(-3.7f, 0.95f, -3.7f), 0.95f, Stuff::GLASS);
+    ball(Vec3(3.6f, 0.75f, -4.1f), 0.75f, Stuff::GOLD);
+    ball(Vec3(-5.4f, 0.45f, -2.0f), 0.45f, Stuff::CHROME);
+    planet(Vec3(-10, 4.5f, -17), 1.9f, Stuff::CHROME);
+    planet(Vec3(8.5f, 7, -37), 2.2f, Stuff::GLASS, {200, 240, 255});
+    planet(Vec3(-9.5f, 11, -62), 2.0f, Stuff::GOLD);
 
     // ba đảo nhỏ, tập nhảy
     coinArc(Vec3(0, 0.1f, -5.2f), Vec3(0, 0.3f, -9.2f), 3, 0.7f);
@@ -292,6 +453,7 @@ private:
     step(Vec3(3, 0.9f, -18));
     isle(Vec3(-1, 1.6f, -24.5f), 4.4f, 4.4f, 4);
     coin(Vec3(-1, 1.6f, -24.5f));
+    halo(Vec3(1.1f, 2.9f, -21.2f), 0.55f);
     step(Vec3(-1, 1.6f, -24.5f));
 
     // cầu ván hẹp, vài tấm đã mất
@@ -319,8 +481,10 @@ private:
     spring(Vec3(-1, 1.6f, -45));
     step(Vec3(-1, 1.6f, -42));
     coinArc(Vec3(-1, 5, -47), Vec3(-1, 7.4f, -51), 4, 1.2f);
+    halo(Vec3(-1, 7.6f, -46.8f));
     isle(Vec3(-1, 6.6f, -53.5f), 7.5f, 7, 7);
     tree(Vec3(1.8f, 6.6f, -51.6f), 1.2f, 8);
+    ball(Vec3(-3.6f, 7.6f, -55.4f), 1.0f, Stuff::GLASS, {255, 214, 232});
     step(Vec3(-1, 6.6f, -53.5f));
 
     // bệ di động đầu tiên
@@ -329,7 +493,10 @@ private:
     step(Vec3(-1, 6.6f, -56.2f));
     ride(boat, 0.2f);
     coin(Vec3(-1, 6.6f, -63.6f));
+    halo(Vec3(-1, 8, -69));
     isle(Vec3(-1, 6.6f, -74), 8, 8, 9);
+    ball(Vec3(2.0f, 7.3f, -76.8f), 0.7f, Stuff::COPPER);
+    ball(Vec3(1.9f, 7.1f, -71.6f), 0.5f, Stuff::GLASS, {200, 255, 214});
     tree(Vec3(-4, 6.6f, -76.4f), 1.4f, 10);
     step(Vec3(-1, 6.6f, -72), within(Vec3(-1, 6.6f, -70.5f), 5.2f));
   }
@@ -369,6 +536,13 @@ private:
     step(Vec3(2.2f, 6.6f, -87));
     step(Vec3(-0.6f, 6.6f, -92));
 
+    planet(Vec3(9.5f, 11, -98), 2.1f, Stuff::COPPER);
+    planet(Vec3(-10.5f, 13, -118), 2.4f, Stuff::GLASS, {255, 226, 190});
+    ball(Vec3(4.0f, 7.2f, -83.2f), 0.6f, Stuff::GOLD);
+    ball(Vec3(-5.6f, 7.4f, -91.2f), 0.8f, Stuff::GLASS, {255, 220, 180});
+    halo(Vec3(-0.6f, 9.3f, -102.9f), 0.7f);
+    halo(Vec3(1, 10.2f, -112.9f));
+
     // gạch sụp, đừng đứng lại
     Builder shape;
     shape.tile = 2;
@@ -407,6 +581,7 @@ private:
       hammer.color = {238, 200, 110};
       hammer.tube(Vec3(0, -7.2f, -0.35f), 1.05f, 1.05f, 0.7f, 14, Quat::around(Vec3(1, 0, 0), PI / 2));
       auto one = std::make_unique<Hammer>(*scene, hammer.build(), Vec3(0, 16.9f, z), 7.2f, 0.95f, 1.7f, i * 1.4f);
+      one->model.gloss = 0.72f; // đầu búa sơn bóng, soi được trời chiều
       Hammer *swinging = one.get();
       gadgets.push_back(std::move(one));
       // đợi búa sang hẳn một bên rồi mới băng qua
@@ -443,14 +618,13 @@ private:
     const Vec3 up = tilt.rotate(Vec3(0, 1, 0)), centre = (low + high) * 0.5f - up * 0.4f;
     stone.box(centre, Vec3(lengthOf(high - low) + 0.6f, 0.8f, 6.4f), tilt);
     solid(centre, Vec3(lengthOf(high - low) + 0.6f, 0.8f, 6.4f), tilt);
-    Builder ball;
-    ball.color = {168, 146, 128};
-    ball.rock(Vec3(), Vec3(1.35f, 1.35f, 1.35f), 5, 10);
-    const auto ballMesh = ball.build();
     for (int i = 0; i < 6; i++) {
       const float lane = (i * 2 % 3 - 1) * 2.0f;
       const Vec3 lift(0, 0.64f, lane);
-      gadgets.push_back(std::make_unique<Boulder>(*scene, ballMesh, high + lift + way * 2, low + lift + way * 0.5f, 0.64f, 5.2f, i * 7.0f, 42.0f));
+      auto one = std::make_unique<Boulder>(*scene, ballMesh, high + lift + way * 2, low + lift + way * 0.5f, 0.64f, 5.2f, i * 7.0f, 42.0f);
+      static const Stuff METALS[] = {Stuff::CHROME, Stuff::GOLD, Stuff::COPPER};
+      dress(one->model, METALS[i % 3]);
+      gadgets.push_back(std::move(one));
     }
     for (int i = 0; i < 5; i++) {
       const Vec3 place = blend(low, high, 0.12f + i * 0.19f) + Vec3(0, 0, i % 2 ? 1.7f : -1.7f);
@@ -460,18 +634,12 @@ private:
     for (int i = 0; i < 4; i++) { // đuốc hai bên dốc, để thấy đá lăn tới
       const float side = i % 2 ? 3.0f : -3.0f;
       const Vec3 foot = blend(low, high, 0.14f + i * 0.24f) + Vec3(0, 0, side);
-      dark.color = {110, 92, 78};
-      dark.tube(foot, 0.09f, 0.09f, 1.5f, 7);
-      Model &flame = fixed.emplace_back(foot + Vec3(0, 1.75f, 0), gemMesh);
-      flame.scale = Vec3(0.4f, 0.4f, 0.4f);
-      flame.color = {255, 170, 60};
-      flame.glow = 1;
-      flame.castsShadow = false;
-      scene->addModel(&flame);
-      lamp(foot + Vec3(0, 1.9f, -side * 0.15f), Vec3(1, 0.62f, 0.3f), 10);
+      torch(foot, Vec3(0, 0, -side / 3));
     }
     isle(Vec3(45.4f, 23.4f, -141.5f), 10, 9, 15, true);
     column(Vec3(49, 23.4f, -138.6f), 3.6f);
+    planet(Vec3(28, 28, -151), 2.6f, Stuff::CHROME);
+    ball(Vec3(48.8f, 24.4f, -141.8f), 1.0f, Stuff::GLASS, {214, 214, 255});
     step(Vec3(43.5f, 23.4f, -141.5f));
   }
 
@@ -491,6 +659,7 @@ private:
       const Vec3 place(46 + (i % 2 ? 1.2f : -1.2f) * (i > 0), 23.6f + i * 0.45f, -149 - i * 3.9f);
       auto one = std::make_unique<Blink>(*scene, *physics, tile, place - Vec3(0, size.y / 2, 0), size, i % 2 ? 0 : Blink::PERIOD / 2, i % 2 ? PINK : CYAN);
       Blink *blink = one.get();
+      rim(one->model, size, i % 2 ? PINK : CYAN, 0.5f);
       gadgets.push_back(std::move(one));
       step(place, [this, blink] { return blink->lasts(clock, 1.35f); });
       if (i % 2)
@@ -512,6 +681,32 @@ private:
     step(Vec3(49, 26.8f, -182));
     step(Vec3(46.4f, 26.8f, -186.8f));
 
+    // quả cầu gương treo giữa sân, bốn chùm đèn màu quét quanh
+    dance = Vec3(46, 33.2f, -182);
+    Model &mirror = ball(dance, 1.15f, Stuff::CHROME, {}, false);
+    floaters.emplace_back(&mirror, dance, 0.4f);
+    for (SpotLight &beam : beams) {
+      beam.setPosition(dance - Vec3(0, 1.3f, 0));
+      beam.name = "đèn quét";
+      scene->addLight(&beam);
+    }
+    std::vector<Texel> veil(16 * 16, Texel{{255, 255, 255}, 46});
+    const Pictures veils = onePicture(Texture(16, std::move(veil)));
+    for (size_t i = 0; i < shafts.size(); i++) {
+      Builder cone; // đỉnh ở gốc, tỏa xuống theo -y
+      cone.tube(Vec3(0, -9, 0), 1.7f, 0.05f, 9, 12);
+      shafts[i].mesh = cone.build(veils);
+      const Vec3 tint = beams[i].getColor();
+      shafts[i].color = {static_cast<uint8_t>(tint.x * 255), static_cast<uint8_t>(tint.y * 255), static_cast<uint8_t>(tint.z * 255)};
+      shafts[i].castsShadow = shafts[i].visible = false;
+      shafts[i].takesDecals = false;
+      shafts[i].name = "tia đèn quét";
+      scene->addModel(&shafts[i]);
+    }
+    planet(Vec3(34, 33, -172), 2.3f, Stuff::GLASS, {190, 200, 255});
+    planet(Vec3(58, 36, -196), 2.6f, Stuff::GOLD);
+    halo(Vec3(46, 27.6f, -168.6f));
+
     // bánh xe quay: bốn bệ, lên rồi sang bên kia
     const Vec3 hub(46, 29.6f, -197);
     for (int i = 0; i < 4; i++) {
@@ -519,6 +714,7 @@ private:
         const float angle = t * 0.62f + i * PI / 2;
         return hub + Vec3(0, std::sin(angle) * 5.2f, std::cos(angle) * 5.2f);
       }, true);
+      rim(seat.model, Vec3(2.8f, 0.4f, 2.8f), rainbow(i / 4.0f), 0.9f);
       if (i == 0)
         route.push_back({[this] { return wheelSeat->model.position + Vec3(0, 0.2f, 0); }, [this, hub] {
                            // chọn bệ nào đang đi lên ở phía gần
@@ -548,6 +744,18 @@ private:
     step(Vec3(46, 31, -207), within(Vec3(46, 31, -206), 5.6f, 0.6f));
     flag(Vec3(46, 31, -208.5f), 21.2f, Vec3(2, 0, 0));
 
+    // ba quả cầu thủy tinh, nhún từ quả này sang quả kia
+    static const Vec3 TOPS[] = {Vec3(46, 31.4f, -216.2f), Vec3(47.4f, 32.3f, -222), Vec3(45, 33.2f, -227.8f)};
+    for (int i = 0; i < 3; i++) {
+      bouncer(TOPS[i], 1.5f, i == 0 ? PINK : i == 1 ? CYAN : GREEN);
+      step(TOPS[i]);
+      coin(TOPS[i] + Vec3(0, 2.2f, 0));
+    }
+    halo(Vec3(46.8f, 35.2f, -219), 0.25f);
+    halo(Vec3(46.1f, 36.2f, -224.8f), -0.35f);
+    planet(Vec3(56, 38, -222), 2.2f, Stuff::GLASS, {255, 206, 236});
+    planet(Vec3(35, 37, -232), 2.4f, Stuff::COPPER);
+
     // bậc thang sụp lên đích
     Builder tileShape;
     tileShape.tile = 2;
@@ -555,7 +763,7 @@ private:
     tileShape.box(Vec3(), slab);
     const auto slabMesh = tileShape.build(stoneSet);
     for (int i = 0; i < 6; i++) {
-      const Vec3 place(46 + std::sin(i * 1.3f) * 1.8f, 31.9f + i * 0.95f, -214 - i * 3.0f);
+      const Vec3 place(46 + std::sin(i * 1.3f) * 1.8f, 34.0f + i * 0.95f, -233.4f - i * 3.0f);
       auto one = std::make_unique<Crumble>(*scene, *physics, slabMesh, place - Vec3(0, slab.y / 2, 0), slab);
       one->model.color = {176, 196, 255};
       one->model.glow = 0.06f;
@@ -568,7 +776,7 @@ private:
     }
 
     // đích
-    finish = Vec3(46, 37.4f, -238);
+    finish = Vec3(46, 39.5f, -257.4f);
     isle(finish, 14, 13, 18, true);
     crystal(finish + Vec3(-5.4f, 0, 4.6f), 1.3f, CYAN, CYAN_LIGHT);
     crystal(finish + Vec3(5.4f, 0, 4.6f), 1.3f, PINK, PINK_LIGHT);
@@ -592,6 +800,8 @@ private:
       scene->addModel(&finishRings[i]);
     }
     lamp(finish + Vec3(0, 3.4f, 1.6f), Vec3(1, 0.8f, 0.45f), 15);
+    ball(finish + Vec3(-3.4f, 1.1f, 4.4f), 1.1f, Stuff::GOLD);
+    ball(finish + Vec3(3.4f, 1.1f, 4.4f), 1.1f, Stuff::GLASS);
     step(finish + Vec3(0, 0, 4));
     step(finish + Vec3(0, 0.25f, 0));
   }
@@ -605,7 +815,7 @@ private:
     Dice dice(3);
     for (int i = 0; i < 150; i++) {
       const float t = dice.next();
-      const Vec3 near = blend(Vec3(0, 0, 10), Vec3(46, 20, -240), t);
+      const Vec3 near = blend(Vec3(0, 0, 10), Vec3(46, 22, -260), t);
       const float wide = dice.between(9, 26);
       clouds.color = shade({255, 255, 255}, dice.between(0.93f, 1));
       clouds.rock(Vec3(near.x + dice.between(-90, 90), near.y - 17 + dice.between(-3, 2), near.z + dice.between(-30, 30)), Vec3(wide, wide * 0.32f, wide * 0.75f), 900 + i, 9);
@@ -617,7 +827,7 @@ private:
     scene->addModel(&sea);
     for (int i = 0; i < 16; i++) {
       const float t = i / 16.0f, side = i % 2 ? 1.0f : -1.0f;
-      const Vec3 near = blend(Vec3(0, 0, 0), Vec3(46, 34, -240), t);
+      const Vec3 near = blend(Vec3(0, 0, 0), Vec3(46, 36, -260), t);
       const Vec3 top = near + Vec3(side * dice.between(24, 52), dice.between(-6, 14), dice.between(-12, 12));
       const float wide = dice.between(5, 13);
       Builder &skin = i > 8 ? stone : grass;
@@ -632,6 +842,75 @@ private:
     }
   }
 
+  void buildLights() {
+    // đèn lồng giấy trôi lên trời từ lúc chiều xuống
+    Builder paper;
+    paper.color = {255, 150, 60};
+    paper.box(Vec3(), Vec3(0.6f, 0.75f, 0.6f));
+    paper.color = {120, 50, 30};
+    paper.box(Vec3(0, 0.4f, 0), Vec3(0.68f, 0.07f, 0.68f));
+    paper.box(Vec3(0, -0.4f, 0), Vec3(0.68f, 0.07f, 0.68f));
+    const auto lantern = paper.build();
+    for (int i = 0; i < 44; i++) {
+      Model &one = lanterns.emplace_back(Vec3(), lantern);
+      one.glow = 0.9f;
+      one.castsShadow = one.visible = false;
+      one.name = "đèn lồng";
+      scene->addModel(&one);
+    }
+    for (Firework &one : fireworks) {
+      Particles::Settings &look = one.sparks.settings;
+      look.life = {0.9f, 1.9f};
+      look.spread = 3.15f;
+      look.gravity = Vec3(0, -3.2f, 0);
+      look.drag = 1.1f;
+      look.sizeStart = 0.12f;
+      look.sizeEnd = 0.04f;
+      look.glow = 1.4f;
+      look.additive = true;
+      look.limit = 200;
+      scene->addParticles(&one.sparks);
+      scene->addLight(&one.light);
+    }
+    // cực quang: mấy đám hạt thật to, thật mờ, cộng ánh sáng lên trời
+    for (size_t i = 0; i < aurora.size(); i++) {
+      aurora[i] = Particles({}, static_cast<uint32_t>(i) + 40);
+      Particles::Settings &look = aurora[i].settings;
+      look.life = {5, 8};
+      look.speed = {0.6f, 2.2f};
+      look.spread = 0.2f;
+      look.area = 7;
+      look.sizeStart = 7;
+      look.sizeEnd = 13;
+      look.alphaStart = 0.3f;
+      look.fadeIn = 0.45f;
+      look.glow = 1;
+      look.additive = true;
+      look.limit = 40;
+      scene->addParticles(&aurora[i]);
+    }
+    trail.settings.life = {0.35f, 0.7f};
+    trail.settings.speed = {0, 0.4f};
+    trail.settings.spread = 3.15f;
+    trail.settings.area = 0.22f;
+    trail.settings.sizeStart = 0.15f;
+    trail.settings.sizeEnd = 0.02f;
+    trail.settings.alphaStart = 0.75f;
+    trail.settings.glow = 1.2f;
+    trail.settings.additive = true;
+    motes.settings.life = {3, 6};
+    motes.settings.speed = {0.1f, 0.6f};
+    motes.settings.spread = 3.15f;
+    motes.settings.area = 9;
+    motes.settings.sizeStart = motes.settings.sizeEnd = 0.05f;
+    motes.settings.fadeIn = 0.3f;
+    motes.settings.glow = 1;
+    motes.settings.additive = true;
+    motes.settings.limit = 200;
+    scene->addParticles(&trail);
+    scene->addParticles(&motes);
+  }
+
   void buildCourse() {
     ground = std::make_shared<const std::vector<Texture>>(1, paintGround({140, 204, 96}, 4));
     stoneSet = std::make_shared<const std::vector<Texture>>(1, paintBricks({218, 204, 182}, 6));
@@ -643,11 +922,15 @@ private:
     shape.tube(Vec3(), 0.34f, 0.34f, 0.09f, 14, Quat::around(Vec3(1, 0, 0), PI / 2));
     coinMesh = shape.build();
     gemMesh = makeCrystal(0.42f, 1.9f);
+    ballMesh = std::make_shared<Mesh>(Mesh::createSphere(1, 22));
+    ballMesh->textures = nullptr;
+    haloMesh = makeRing(1.35f, 0.075f, 36, 6);
     buildMorning();
     buildEvening();
     buildDusk();
     buildNight();
     buildScenery();
+    buildLights();
     for (const auto &[builder, pictures, name] : {std::tuple(&grass, ground, "cỏ"), std::tuple(&stone, stoneSet, "đá"), std::tuple(&dark, Pictures(), "đất đá")}) {
       Model &model = fixed.emplace_back(Vec3(), builder->build(pictures));
       model.name = name;
@@ -712,6 +995,8 @@ private:
       engine->audio.play(flagSound, {.volume = 0.7f});
       sparkle.position = flags[i].gem.position;
       sparkle.burst(40);
+      for (int k = 0; k < 3; k++)
+        firework(flags[i].gem.position + Vec3((k - 1) * 3.0f, 2.5f + k % 2 * 1.5f, 0), rainbow(k / 3.0f + i * 0.2f));
       static const char *NAMES[] = {"", "Chặng 2: Tàn Tích Chiều", "Dốc đá lăn", "Chặng 3: Đêm Pha Lê", "Sắp tới rồi!"};
       say(NAMES[(std::min)(i, size_t{4})]);
     }
@@ -873,21 +1158,43 @@ private:
           sparkle.burst(24);
           break;
         }
-    for (size_t i = 0; i < springs.size(); i++) {
-      const Vec3 d = feet - springs[i].first;
-      springKick[i] = (std::max)(0.0f, springKick[i] - seconds * 3);
-      if (d.x * d.x + d.z * d.z < 0.9f && d.y > -0.2f && d.y < 0.55f && player->getVelocity().y < 1) {
-        player->launch(16.2f);
-        springKick[i] = 1;
+    for (Spring &spring : springs) {
+      const Vec3 d = feet - spring.top;
+      spring.kick = (std::max)(0.0f, spring.kick - seconds * 3);
+      const float low = spring.ball ? -0.75f : -0.2f;
+      if (state != State::TITLE && d.x * d.x + d.z * d.z < spring.radius * spring.radius && d.y > low && d.y < 0.5f && player->getVelocity().y < 1) {
+        player->launch(spring.power);
+        spring.kick = 1;
         usedSecond = false;
         airTime = 0.2f;
         holding = false;
-        engine->audio.play(springSound, {.volume = 0.7f});
-        dust.position = springs[i].first;
+        engine->audio.play(springSound, {.volume = 0.7f, .pitch = spring.ball ? 1.5f : 1.0f});
+        dust.position = spring.top;
         dust.burst(14);
+        if (spring.ball)
+          firework(spring.top + Vec3(0, 0.3f, 0), rainbow(clock * 0.3f), 0.5f);
+        if (robot) { // tới nơi rồi, bay tiếp sang điểm kế
+          const Vec3 goal = route[robotStep].place() - spring.top;
+          if (lengthOf(goal) < 1 && robotStep + 1 < route.size())
+            robotStep++;
+          robotLeaving = true;
+        }
       }
-      const float squash = 1 + 1.4f * springKick[i] * std::sin(springKick[i] * 9);
-      springs[i].second->scale = Vec3(1, (std::max)(0.4f, squash), 1);
+      const float wobble = 1 + (spring.ball ? 0.16f : 1.4f) * spring.kick * std::sin(spring.kick * 9);
+      if (spring.ball)
+        spring.model->scale = Vec3(1.5f, 1.5f, 1.5f) * wobble;
+      else
+        spring.model->scale = Vec3(1, (std::max)(0.4f, wobble), 1);
+    }
+    for (Halo &one : halos) {
+      one.rest = (std::max)(0.0f, one.rest - seconds * 0.5f);
+      const Vec3 d = feet + Vec3(0, 0.9f, 0) - one.ring.position;
+      if (state != State::PLAY || one.rest > 0 || lengthOf(d) > 1.5f)
+        continue;
+      one.rest = 1;
+      usedSecond = false; // được nhảy thêm một lần nữa
+      firework(one.ring.position, rainbow(one.hue + clock * 0.1f), 0.8f);
+      engine->audio.play(flagSound, {.volume = 0.45f, .pitch = 1.5f});
     }
   }
 
@@ -964,6 +1271,81 @@ private:
       blob.put(below->point, Vec3(0, 1, 0), 1.0f, 0, 0.8f);
   }
 
+  // những thứ chỉ để ngắm: cầu lơ lửng, vòng sáng, đèn lồng, đèn quét, pháo hoa, cực quang
+  void updateShow(float seconds) {
+    const float night = smoothStep((hour - 18.4f) / 1.6f), dusk = smoothStep((hour - 16) / 1.2f);
+    for (size_t i = 0; i < floaters.size(); i++) {
+      auto &[model, home, pace] = floaters[i];
+      model->position = home + Vec3(0, 0.45f * std::sin(clock * 0.8f + home.z), 0);
+      if (pace < 0)
+        model->orientation = Quat::around(Vec3(0, 1, 0), clock * 0.5f + home.z) * Quat::around(Vec3(1, 0, 0), 1.15f + 0.25f * std::sin(clock * 0.6f + home.x));
+    }
+    for (Halo &one : halos) {
+      one.ring.color = rainbow(one.hue + clock * 0.1f, 0.05f);
+      one.ring.glow = 0.25f + 0.85f * (1 - one.rest);
+      const float size = 1 + 0.05f * std::sin(clock * 3 + one.hue * 20) + one.rest * 0.4f;
+      one.ring.scale = Vec3(size, size, size);
+    }
+    for (size_t i = 0; i < lanterns.size(); i++) {
+      const float lane = i * 0.618f - std::floor(i * 0.618f), rise = std::fmod(clock * 0.028f + i * 0.271f, 1.0f);
+      const Vec3 along = blend(Vec3(0, 4, -86), Vec3(46, 26, -262), static_cast<float>(i) / lanterns.size());
+      lanterns[i].visible = dusk > 0.05f;
+      lanterns[i].glow = 0.9f * dusk;
+      lanterns[i].position = along + Vec3((lane - 0.5f) * 58 + std::sin(clock * 0.3f + i) * 1.5f, -14 + rise * 44, std::sin(i * 2.4f) * 14);
+      lanterns[i].orientation = Quat::around(Vec3(0, 1, 0), clock * 0.3f + i) * Quat::around(Vec3(1, 0, 0), 0.12f * std::sin(clock + i));
+    }
+    for (Torch &one : torches) {
+      one.fire.emitting = dusk > 0.1f;
+      one.fire.update(seconds);
+      PointLight &light = lamps[one.lamp];
+      light.setIntensity(light.getIntensity() * (0.9f + 0.12f * std::sin(clock * 17 + one.lamp) + 0.08f * std::sin(clock * 31)));
+    }
+    for (size_t i = 0; i < beams.size(); i++) {
+      const float angle = clock * 0.9f + i * PI / 2;
+      const Vec3 aim = Vec3(std::sin(angle), -1.15f - 0.3f * std::sin(clock * 0.7f + i), std::cos(angle)).normalize();
+      beams[i].setAim(aim);
+      beams[i].setIntensity(night * 3.2f);
+      const Vec3 up = aim * -1, side = (Vec3(0, 1, 0) * up).normalize();
+      shafts[i].visible = night > 0.05f;
+      shafts[i].glow = night * 1.3f;
+      shafts[i].position = beams[i].getPosition();
+      shafts[i].orientation = Quat::fromAxes(side, up, side * up);
+    }
+    // gần tới đích thì pháo hoa nổ sẵn trên trời mà đón
+    untilFirework -= seconds;
+    if (untilFirework < 0 && (state == State::DONE || (night > 0.5f && flagNow >= 3))) {
+      untilFirework = state == State::DONE ? 0.45f : 1.3f;
+      const float spin = clock * 7.3f;
+      firework(finish + Vec3(std::sin(spin) * 15, 9 + 5 * std::sin(spin * 1.7f), -6 + std::cos(spin * 1.3f) * 10), rainbow(spin * 0.21f), 1.5f);
+    }
+    for (Firework &one : fireworks) {
+      one.flash = (std::max)(0.0f, one.flash - seconds * 1.4f);
+      one.light.setIntensity(one.flash * one.flash * 2.2f);
+      one.sparks.update(seconds);
+    }
+    for (size_t i = 0; i < aurora.size(); i++) {
+      static const Color CURTAIN[] = {{40, 255, 150}, {60, 220, 255}, {120, 110, 255}, {255, 80, 200}, {60, 255, 190}};
+      const float t = i / 4.0f - 0.5f;
+      aurora[i].settings.colorStart = CURTAIN[i];
+      aurora[i].settings.colorEnd = CURTAIN[(i + 1) % 5];
+      aurora[i].settings.rate = night * 3.2f;
+      aurora[i].position = camera.pos + camera.getForward() * 84 + camera.getRight() * (t * 125 + 14 * std::sin(clock * 0.11f + i)) + Vec3(0, 34 + 6 * std::sin(clock * 0.17f + i * 1.7f), 0);
+      aurora[i].update(seconds);
+    }
+    // nhân vật kéo theo một vệt màu, chạy càng nhanh càng dày
+    const float pace = state == State::PLAY && !returning ? lengthOf(player->getVelocity()) : 0;
+    trail.settings.colorStart = rainbow(clock * 0.35f);
+    trail.settings.colorEnd = rainbow(clock * 0.35f + 0.2f);
+    trail.settings.rate = pace > 2 ? 24 + pace * (airTime > 0.1f ? 7 : 3.5f) : 0;
+    trail.position = player->getPosition() + Vec3(0, 0.55f, 0);
+    trail.update(seconds);
+    motes.settings.colorStart = night > 0.5f ? rainbow(0.5f + 0.25f * std::sin(clock * 0.4f)) : dusk > 0.5f ? Color{255, 150, 60} : Color{255, 244, 190};
+    motes.settings.colorEnd = motes.settings.colorStart;
+    motes.settings.rate = 16 + dusk * 14;
+    motes.position = player->getPosition() + Vec3(0, 2, 0);
+    motes.update(seconds);
+  }
+
   void setTime(float seconds) {
     // trời đi dần theo quãng đường: từ cờ này sang cờ kế
     float goal = flags[flagNow].hour;
@@ -978,6 +1360,10 @@ private:
     const float night = smoothStep((hour - 17.0f) / 1.4f);
     FragmentShader &shader = engine->render.getShader();
     shader.getDistantLight().setIntensity(1 + night * 2.2f);
+    Sky sky = engine->render.getSky(); // trời đêm tím xanh chứ không đen, để cầu kim loại còn có cái mà soi
+    sky.horizon = mixColor(sky.horizon, {78, 54, 146}, night * 0.7f);
+    sky.zenith = mixColor(sky.zenith, {14, 20, 70}, night * 0.7f);
+    engine->render.setSky(sky);
     const float lift = 1 + night * 0.9f;
     shader.setAmbientLight(AmbientLight(shader.ambient(Vec3(0, 1, 0)) * lift, shader.ambient(Vec3(0, -1, 0)) * lift));
     for (size_t i = 0; i < lamps.size(); i++)
@@ -1022,6 +1408,9 @@ public:
     flagSound = tune({{0, 72}, {0.1f, 76}, {0.2f, 79}, {0.3f, 84}}, 1.6f);
     winSound = tune({{0, 72}, {0.15f, 76}, {0.3f, 79}, {0.45f, 84}, {0.75f, 79}, {0.9f, 84}, {1.1f, 88}, {1.1f, 91}}, 3.4f);
 
+    // cầu thủy tinh, cầu kim loại phải dò tia mới ra hết vẻ. Máy không có card thì tự về cách vẽ thường.
+    if (!engine.option("--thuong"))
+      engine.settings.rayTraced = true;
     engine.render.setFog(55, 190);
     engine.render.setBounce(0.6f);
     engine.render.setShadows(1024, 26);
@@ -1128,6 +1517,7 @@ public:
       advance(seconds);
     dressKnight(seconds);
     setTime(seconds);
+    updateShow(seconds);
     noticeLeft -= seconds;
     for (Flag &one : flags)
       one.gem.orientation = Quat::around(Vec3(0, 1, 0), clock * 1.4f);

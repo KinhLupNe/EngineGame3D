@@ -185,7 +185,7 @@ Cảnh vật lý: chạy `out\build\x64-release\games\physics_demo\physics_demo.
 
 ### Leo Mây
 
-`games\leo_may\leo_may.exe`. Tới cổng vàng càng nhanh càng tốt, nhặt xu dọc đường. Rơi thì về cờ gần nhất.
+`games\leo_may\leo_may.exe`. Tới cổng vàng càng nhanh càng tốt, nhặt xu dọc đường. Rơi thì về cờ gần nhất. Chui qua vòng sáng thì được nhảy thêm một lần giữa trời. Bật sẵn path tracing cho cầu thủy tinh, cầu kim loại, thêm `--thuong` để vẽ kiểu thường.
 
 | Phím | Việc |
 |---|---|
@@ -199,7 +199,7 @@ Cảnh vật lý: chạy `out\build\x64-release\games\physics_demo\physics_demo.
 
 ### Khúc phim phô diễn
 
-`games\showcase\showcase.exe`, dài hơn một phút rồi chiếu lại. Bật sẵn path tracing, bấm `F6` để so với cách vẽ thường, hoặc mở bằng `--thuong`. `C` cầm camera tự bay, `P` dừng, `R` chiếu lại, `H` ẩn chú thích. `--tu=40` xem từ giây 40.
+`games\showcase\showcase.exe`, dài hơn một phút rồi chiếu lại. Bấm `W A S D` lúc nào cũng được để cầm hiệp sĩ: `dấu cách` nhảy, `Ctrl` chạy, chuột trái chém. Lại gần khối pha lê mà chém thì tượng thức dậy và tường nổ. `Enter` xem phim tiếp. Bật sẵn path tracing, bấm `F6` để so với cách vẽ thường, hoặc mở bằng `--thuong`. `C` cầm camera tự bay, `P` dừng, `R` chiếu lại, `H` ẩn chú thích. `--tu=40` xem từ giây 40.
 
 ### Cửa sổ Log
 
@@ -320,7 +320,7 @@ Trong code: `model.gloss = 1` là kim loại soi gương, `model.refraction = 1.
 
 ### Path tracing ngay lúc chơi
 
-Bấm `F6`, hoặc chọn trong bảng Cài đặt. Game vẫn chạy bình thường, camera vẫn theo nhân vật, chỉ khác là hình được dò tia: gương, thủy tinh, bóng mềm, sáng hắt thật. Cần card màn hình hỗ trợ Direct3D 11. Máy tự chỉnh số tia để giữ 60 hình/giây.
+Bấm `F6`, hoặc chọn trong bảng Cài đặt. Game vẫn chạy bình thường, camera vẫn theo nhân vật, chỉ khác là hình được dò tia: gương, thủy tinh, bóng mềm, sáng hắt thật. Cần card màn hình hỗ trợ Direct3D 11. Máy tự chỉnh số tia để giữ 60 hình/giây. Card đuối thì mỗi khung chỉ dò một nửa số điểm ảnh, xen kẽ như bàn cờ, rồi mới bớt số lần nảy.
 
 Cảnh nằm trong `engine/render/GpuWorld`: mọi tam giác chung một cây hộp bao, vật nào động đậy thì chỉ sửa hộp của nó, còn dựng lại cây cho gọn thì một luồng khác làm ngầm.
 

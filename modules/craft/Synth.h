@@ -45,6 +45,9 @@ public:
   // Nén: chỗ nhỏ to lên, chỗ to thì ghìm lại, cả bài nghe đầy hơn. force: chỗ to nhất được đẩy lên mấy lần.
   void press(float force);
 
+  // Cho bài lặp: khúc vang quá giây thứ seconds được gập về đầu bài, nên chỗ nối không bị cụt.
+  void wrap(float seconds);
+
   // cân cho chỗ to nhất vừa bằng peak. mono: một kênh, để phát từ một chỗ trong thế giới.
   std::shared_ptr<const Sound> finish(float peak = 0.8f, bool mono = false);
 };

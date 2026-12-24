@@ -163,6 +163,15 @@ void Synth::press(float force) {
       sample = std::tanh(sample / top * force) / full;
 }
 
+void Synth::wrap(float seconds) {
+  const size_t whole = static_cast<size_t>(seconds * rate);
+  for (std::vector<float> *side : {&left, &right}) {
+    for (size_t i = whole; i < side->size(); i++)
+      (*side)[i % whole] += (*side)[i];
+    side->resize((std::min)(side->size(), whole));
+  }
+}
+
 std::shared_ptr<const Sound> Synth::finish(float peak, bool mono) {
   float top = 1e-6f;
   for (size_t i = 0; i < left.size(); i++) {

@@ -1,6 +1,8 @@
 /**
  * Khúc phim ngắn phô diễn engine: ngôi đền trên biển, từ hoàng hôn tới đêm trăng.
  * Camera tự bay, hết phim thì chiếu lại. Bật sẵn path tracing, F6 để so với cách vẽ thường.
+ * Bấm W A S D bất cứ lúc nào là cầm được hiệp sĩ: Space nhảy, Ctrl chạy, chuột trái hay F chém. Chém vào khối
+ * pha lê thì tượng thức dậy và tường nổ. Enter để xem phim tiếp.
  * C cầm camera tự bay (W A S D, Space lên, Shift xuống, Ctrl nhanh), bấm C lần nữa thì phim chạy tiếp.
  * R chiếu lại từ đầu, H ẩn hiện chú thích, P dừng phim.
  */
@@ -9,6 +11,7 @@
 #include "engine/physics/Physics.h"
 #include "engine/platform/ImageFile.h"
 #include "engine/render/DayCycle.h"
+#include "engine/scene/CameraRig.h"
 #include "engine/scene/Particles.h"
 #include "modules/craft/Shapes.h"
 #include "modules/craft/Synth.h"
@@ -70,10 +73,10 @@ static const std::vector<Shot> &film() {
       {"", 0,
        {{39.4f, Vec3(2.7f, FLOOR + 0.45f, 0.6f), Vec3(0, FLOOR + 4.4f, -14), 1.15f},
         {43.4f, Vec3(1.5f, FLOOR + 0.7f, -0.8f), Vec3(0, FLOOR + 4.8f, -16), 1.05f}}},
-      {"vật lý, quay chậm", 0.03f,
+      {"vật lý, quay chậm", 0,
        {{43.4f, Vec3(-6.5f, FLOOR + 1.0f, -45), Vec3(0, FLOOR + 5.2f, -25), 0.8f},
         {47.6f, Vec3(-3.4f, FLOOR + 1.6f, -41.5f), Vec3(0.4f, FLOOR + 4.6f, -25), 0.86f}}},
-      {"trăng soi qua lỗ thủng", 0.05f,
+      {"trăng soi qua lỗ thủng", 0,
        {{47.6f, Vec3(-1.4f, FLOOR + 2.4f, 1.5f), Vec3(0, FLOOR + 5, -20), 1.05f},
         {51, Vec3(1.6f, FLOOR + 7.8f, -9), Vec3(1, FLOOR + 5.5f, -40), 1.1f},
         {55, Vec3(2.0f, FLOOR + 9.6f, -22), Vec3(4, FLOOR + 3.5f, -56), 1.15f}}},
@@ -139,6 +142,42 @@ static std::shared_ptr<const Sound> compose() {
   return tune.finish(0.85f);
 }
 
+// Nhạc nền lúc người xem cầm hiệp sĩ, lặp mãi. grand: sau khi tường đã nổ.
+static std::shared_ptr<const Sound> composeLoop(bool grand) {
+  static const int CALM[4][4] = {{38, 57, 62, 65}, {34, 58, 62, 65}, {41, 57, 60, 65}, {36, 55, 60, 64}};
+  static const int GRAND[4][4] = {{38, 57, 62, 66}, {33, 57, 61, 64}, {35, 59, 62, 66}, {31, 59, 62, 67}};
+  Synth tune(27);
+  for (int i = 0; i < 4; i++) {
+    const int(&chord)[4] = (grand ? GRAND : CALM)[i];
+    const float at = i * 6.0f;
+    tune.add(Synth::BASS, at, 6.2f, static_cast<float>(chord[0]), 0.45f);
+    for (int k = 1; k < 4; k++) {
+      tune.add(Synth::PAD, at, 6.6f, static_cast<float>(chord[k]), 0.17f, (k - 2) * 0.55f);
+      tune.add(Synth::CHOIR, at, 6.6f, static_cast<float>(chord[k] + (grand ? 12 : 0)), grand ? 0.16f : 0.07f, (2 - k) * 0.55f);
+    }
+    for (int k = 0; k < 15; k++)
+      tune.add(grand ? Synth::BELL : Synth::PLUCK, at + k * 0.4f, 1.6f, static_cast<float>(chord[1 + (k * 2 + k / 3) % 3] + (grand ? 24 : 12)),
+               grand ? 0.07f : 0.11f, k % 2 ? 0.5f : -0.5f);
+  }
+  tune.echo(0.4f, 2.6f);
+  tune.wrap(24);
+  tune.press(1.8f);
+  return tune.finish(0.7f);
+}
+
+// từ lúc kiếm chạm pha lê tới lúc tường nổ
+static std::shared_ptr<const Sound> composeStrike(float seconds) {
+  Synth tune(seconds + 5);
+  tune.add(Synth::BELL, 0, 3, 74, 0.6f);
+  tune.add(Synth::BELL, 0.05f, 3, 81, 0.4f);
+  tune.add(Synth::RISE, 0.3f, seconds - 0.4f, 45, 0.7f);
+  for (float t = 0.4f, gap = 0.6f; t < seconds - 0.4f; t += gap, gap = (std::max)(0.18f, gap * 0.88f))
+    tune.add(Synth::BOOM, t, 0.6f, 31, 0.3f + t * 0.08f);
+  tune.echo(0.3f, 2.4f);
+  tune.add(Synth::BOOM, seconds, 4.5f, 24, 1.6f);
+  return tune.finish(0.95f);
+}
+
 class Showcase : public Game {
 private:
   Engine *engine = nullptr;
@@ -183,6 +222,17 @@ private:
   PointLight heartLight{HEART, 24, Vec3(0.45f, 0.85f, 1), 1.2f};
   Particles motes, sparks{Particles::sparks()}, dust{Particles::dust()}, spray, gather;
   std::unique_ptr<AnimatedModel> knight;
+
+  // người xem cầm hiệp sĩ. player phải mất trước thế giới vật lý nên khai sau nó.
+  static constexpr float WAITING = 36, SETTLED = 59; // đồng hồ của cảnh đứng chờ ở đây trước khi chém, và sau khi mọi thứ xong
+  bool playing = false, awake = false, swordLanded = true;
+  std::unique_ptr<Character> player;
+  CameraRig rig;
+  Vec3 walk;
+  float facing = 0, airTime = 0, viewDistance = 4.4f, sink = 0, skyTime = 0;
+  std::future<std::array<std::shared_ptr<const Sound>, 3>> extras;
+  std::array<std::shared_ptr<const Sound>, 3> tracks; // êm, hào hùng, cú đánh
+  VoiceId music = NO_VOICE;
   std::array<std::unique_ptr<AnimatedModel>, 2> giants;
   std::shared_ptr<Material> gold;
   std::deque<PointLight> footlights; // rọi tượng từ dưới lên
@@ -198,6 +248,13 @@ private:
     BodySettings settings;
     settings.motion = Motion::FIXED;
     physics->add(Shape::box(size), center, {}, settings);
+  }
+
+  // người đi không xuyên qua được: va chạm theo đúng từng tam giác, nên chui được qua cửa sổ
+  void makeSolid(const Model &model) {
+    BodySettings settings;
+    settings.motion = Motion::FIXED;
+    physics->add(Shape::triangles(*model.mesh), Vec3(), {}, settings);
   }
 
   // ---------------------------- dựng cảnh ----------------------------
@@ -236,7 +293,9 @@ private:
       const float angle = 0.4f + i * 0.52f, away = dice.between(120, 190), wide = dice.between(18, 46);
       rocks.rock(Vec3(std::sin(angle) * away, -2, std::cos(angle) * away), Vec3(wide, dice.between(12, 44), wide * 0.8f), 90 + i, 8);
     }
-    put(rocks.build(onePicture(paintGround({205, 195, 182}, 5)))).name = "đảo đá";
+    Model &island = put(rocks.build(onePicture(paintGround({205, 195, 182}, 5))));
+    island.name = "đảo đá";
+    makeSolid(island);
   }
 
   void buildTemple() {
@@ -261,7 +320,9 @@ private:
     base.box(Vec3(0, FLOOR - 0.01f, 24.5f), Vec3(20, 0.1f, 1));
     for (int i = 0; i < 8; i++) // bậc thềm xuống tận mặt nước
       base.box(Vec3(0, FLOOR - 0.3f - i * 0.3f - 0.75f, 25.4f + i * 0.8f), Vec3(13 + i * 0.7f, 1.5f, 0.8f));
-    put(base.build(pictures)).name = "nền đền";
+    Model &ground = put(base.build(pictures));
+    ground.name = "nền đền";
+    makeSolid(ground);
 
     // hai hàng cột, vài cây phía trước đã gãy
     Dice dice(21);
@@ -288,7 +349,9 @@ private:
         if (i < 8 && !nextBroken)
           row.box(Vec3(x, FLOOR + tall + 1.15f, z - 2), Vec3(1.1f, 0.8f, 4.02f));
       }
-      put(row.build(pictures)).name = "hàng cột";
+      Model &columns = put(row.build(pictures));
+      columns.name = "hàng cột";
+      makeSolid(columns);
     }
 
     // sườn mái vòm chỉ còn trơ xương, nhìn thấy trời
@@ -319,7 +382,9 @@ private:
           wall.box(Vec3(x, FLOOR + 8.5f, z - 2), Vec3(0.8f, 1.4f, 2.52f));
         }
       }
-      put(wall.build(pictures)).name = "tường";
+      Model &windows = put(wall.build(pictures));
+      windows.name = "tường";
+      makeSolid(windows);
     }
 
     // bệ tròn ba bậc đỡ khối pha lê
@@ -328,12 +393,12 @@ private:
     dais.picture = PLAIN;
     for (int i = 0; i < 3; i++)
       dais.tube(Vec3(HEART.x, FLOOR + i * 0.3f, HEART.z), 4.6f - i * 0.8f, 4.5f - i * 0.8f, 0.3f, 36);
-    put(dais.build(pictures)).name = "bệ";
+    Model &steps = put(dais.build(pictures));
+    steps.name = "bệ";
+    makeSolid(steps);
 
     addFixed(Vec3(0, FLOOR - 1.5f, -1), Vec3(24, 3, 52));
     addFixed(Vec3(0, -6, 0), Vec3(200, 1, 200)); // đáy biển
-    addFixed(Vec3(-10.3f, FLOOR + 5, 0), Vec3(1, 10, 40));
-    addFixed(Vec3(10.3f, FLOOR + 5, 0), Vec3(1, 10, 40));
   }
 
   void buildHeart() {
@@ -446,6 +511,7 @@ private:
     Model &model = put(bowls.build());
     model.gloss = 0.4f;
     model.name = "chậu lửa";
+    makeSolid(model);
   }
 
   void buildPeople() {
@@ -473,6 +539,9 @@ private:
       giant.orientation = Quat::around(Vec3(0, 1, 0), i ? -0.75f : 0.75f);
       giant.setMaterial(gold);
       giant.addTo(*scene);
+      BodySettings still;
+      still.motion = Motion::FIXED;
+      physics->add(Shape::capsule(1.3f, 7), giant.position + Vec3(0, 3.5f, 0), {}, still);
       giant.showAt("2H_Melee_Idle", 0.2f);
       giant.update(0);
       footlights.emplace_back(Vec3(i ? 4.6f : -4.6f, FLOOR + 1.2f, -13.6f), 13.0f, Vec3(1, 0.62f, 0.28f), 0.0f);
@@ -559,6 +628,9 @@ private:
   // ---------------------------- diễn ----------------------------
 
   void setSky() {
+    // chém sớm thì đồng hồ của cảnh nhảy vọt tới đêm, trời đuổi theo dần cho êm
+    skyTime = playing ? (std::min)(time, skyTime + 0.12f) : time;
+    const float time = skyTime;
     const float hour = time < 11.6f ? 16.9f + time * 0.045f
                        : time < 24  ? 16.9f + (time - 11.6f) * 0.03f
                        : time < 35.6f ? 17.3f + smoothStep((time - 24) / 9.5f) * 3.36f
@@ -600,9 +672,8 @@ private:
     }
   }
 
-  void act(float real) {
-    const float step = engine->step;
-    // hiệp sĩ đi dọc điện, tới trước bệ thì dừng
+  // trong phim: hiệp sĩ đi dọc điện, tới trước bệ thì dừng
+  void actKnight(float step) {
     const float walked = std::clamp((time - 10.5f) / 13.5f, 0.0f, 1.0f);
     const float z = 17 - 22 * walked;
     knight->position = Vec3(0, FLOOR, z);
@@ -622,7 +693,12 @@ private:
     knight->update(step);
     if (knight->passedMark("chân") && walked < 1)
       engine->audio.playAt(stone, knight->position, {0.35f, 0.8f});
+  }
 
+  void act(float real) {
+    const float step = engine->step;
+    if (!playing)
+      actKnight(step);
     // tượng thức dậy, giơ kiếm rồi bổ xuống đúng lúc nổ
     if (time > 39.6f && !struck) {
       struck = true;
@@ -741,13 +817,155 @@ private:
     camera.pos = camera.pos + way * ((input.isDown(Key::Ctrl) ? 26.0f : 8.0f) * real);
   }
 
+  // ---------------------------- cầm hiệp sĩ ----------------------------
+
+  bool wantsKnight() const {
+    const Input &input = engine->input;
+    for (const Key key : {Key::W, Key::A, Key::S, Key::D, Key::Space})
+      if (input.wasPressed(key))
+        return true;
+    return false;
+  }
+
+  void playTrack(const std::shared_ptr<const Sound> &track, float volume) {
+    engine->audio.stop(music, 1.5f);
+    music = track ? engine->audio.play(track, {.volume = volume, .loop = true, .priority = 1, .group = "nhạc"}) : NO_VOICE;
+  }
+
+  void takeKnight() {
+    playing = true;
+    free = false;
+    awake = time > WAITING + 0.2f;
+    skyTime = time;
+    player = std::make_unique<Character>(*physics, knight->position + Vec3(0, 0.05f, 0));
+    walk = Vec3();
+    facing = airTime = sink = 0;
+    rig = CameraRig();
+    rig.pitch = -0.14f;
+    camera.roll = 0;
+    playTrack(tracks[blasted ? 1 : 0], 0.5f);
+  }
+
+  void leaveKnight() { // phim chạy tiếp từ giây đang đứng
+    playing = false;
+    player.reset();
+    swung = swung || blasted;
+  }
+
+  void goHome() {
+    player->teleport(Vec3(0, FLOOR + 0.1f, 22));
+    walk = Vec3();
+    facing = rig.yaw = 0;
+    rig.pitch = -0.14f;
+    rig.cut();
+  }
+
+  bool nearHeart() const {
+    const Vec3 d = player->getPosition() - HEART;
+    return d.x * d.x + d.z * d.z < 36 && d.y < 1;
+  }
+
+  void swing() {
+    const Input &input = engine->input;
+    if ((input.wasPressed(Key::MouseLeft) || input.wasPressed(Key::F)) && !knight->isPlayingOver()) {
+      const Vec3 aim = camera.getForward();
+      facing = std::atan2(-aim.x, -aim.z);
+      knight->playOver("1H_Melee_Attack_Slice_Diagonal", "spine", 1.4f);
+      swordLanded = false;
+      engine->audio.play(whoosh, {0.45f, 1.5f});
+    }
+    if (swordLanded || !knight->passedMark("kiếm trúng"))
+      return;
+    swordLanded = true;
+    const Vec3 forward(-std::sin(facing), 0, -std::cos(facing)), chest = player->getPosition() + Vec3(0, 0.9f, 0);
+    bool hit = false;
+    for (const Block &block : blocks) {
+      const Vec3 way = physics->getPosition(block.body) - chest;
+      const float distance = lengthOf(way);
+      if (!blasted || distance > 2.3f || Vec3::multi(way, forward) < distance * 0.3f)
+        continue;
+      physics->setVelocity(block.body, forward * 8 + Vec3(0, 3, 0));
+      hit = true;
+    }
+    if (nearHeart() && !awake) { // đánh thức cả ngôi đền
+      awake = hit = true;
+      time = 39.55f;
+      flash = 0.35f;
+      rig.shake(0.5f);
+      playTrack(nullptr, 0);
+      engine->audio.play(tracks[2], {.volume = 0.9f, .priority = 2});
+    }
+    if (hit) {
+      sparks.position = knight->getBonePosition("handslot.r") + forward * 0.7f;
+      sparks.direction = forward * -1 + Vec3(0, 0.8f, 0);
+      sparks.burst(40);
+      engine->audio.play(clank, {0.6f});
+    }
+  }
+
+  void control(float real) {
+    const Input &input = engine->input;
+    const float step = engine->step;
+    const auto axis = [&](Key positive, Key negative) { return static_cast<float>(input.isDown(positive) - input.isDown(negative)); };
+    rig.turn(-axis(Key::Right, Key::Left) * 0.035f - input.getMouseX() * 0.003f, axis(Key::Up, Key::Down) * 0.025f - input.getMouseY() * 0.003f);
+    const Vec3 forward(-std::sin(rig.yaw), 0, -std::cos(rig.yaw)), right(std::cos(rig.yaw), 0, -std::sin(rig.yaw));
+    const Vec3 wanted = (forward * axis(Key::W, Key::S) + right * axis(Key::D, Key::A)).normalize() * (input.isDown(Key::Ctrl) ? 7.5f : 4.5f);
+    walk = walk + (wanted - walk) * (player->isOnGround() ? 0.25f : 0.05f);
+    player->move(walk, input.isDown(Key::Space) ? 5.2f : 0, step);
+
+    const Vec3 speed = player->getVelocity() - player->getGroundVelocity();
+    const float pace = std::sqrt(speed.x * speed.x + speed.z * speed.z);
+    if (lengthOf(walk) > 1)
+      facing += std::remainder(std::atan2(-walk.x, -walk.z) - facing, 2 * PI) * (std::min)(1.0f, step * 12);
+    airTime = player->isOnGround() ? 0 : airTime + step;
+    if (airTime > 0.15f)
+      knight->play("Jump_Idle", 0.12f);
+    else
+      knight->playMix({{"Idle", 0}, {"Walking_A", 1.4f}, {"Running_A", 3.6f}}, pace, 0.15f);
+    knight->position = player->getPosition();
+    knight->orientation = Quat::around(Vec3(0, 1, 0), facing + PI);
+    knight->setVisible(rig.getShownDistance() > 0.9f);
+    knight->update(step);
+    if (knight->passedMark("chân") && player->isOnGround() && pace > 0.5f)
+      engine->audio.playAt(stone, knight->position, {0.3f, 0.8f});
+    swing();
+
+    // rơi xuống biển thì tóe nước, rồi về lại thềm đền
+    if (sink == 0 && player->getPosition().y < -0.7f) {
+      sink = 0.001f;
+      spray.position = Vec3(player->getPosition().x, 0.1f, player->getPosition().z);
+      spray.burst(60);
+      engine->audio.play(splash, {0.8f});
+    }
+    if (sink > 0) {
+      sink += real * 1.6f;
+      if (sink >= 1) {
+        sink = 0;
+        goHome();
+      }
+    }
+
+    viewDistance = std::clamp(viewDistance - input.getWheel() * 0.6f, 1.8f, 14.0f);
+    rig.distance = viewDistance;
+    rig.shoulder = Vec3(0.4f, 0.25f, 0);
+    const BodyId self = player->getBody();
+    rig.update(camera, player->getPosition() + Vec3(0, 1.55f, 0), real, [&](const Vec3 &from, const Vec3 &direction, float distance) {
+      const auto wall = physics->castSphere(from, direction, 0.2f, distance, self, true);
+      return wall ? wall->distance : distance;
+    });
+    // nhìn từ sau lưng thì ít tia nắng hơn phim, đỡ nặng máy
+    engine->render.setMist(skyTime < 24 ? 0.08f : 0);
+  }
+
 public:
   void start(Engine &engine) override {
     this->engine = &engine;
     scene = &engine.render.getScene();
-    engine.shortcuts = {{"C", "cầm camera tự bay, bấm lần nữa thì phim chạy tiếp"}, {"R", "chiếu lại từ đầu"},
+    engine.shortcuts = {{"W A S D", "cầm hiệp sĩ, đi lại"}, {"Dấu cách", "nhảy"}, {"Ctrl", "chạy nhanh"},
+                        {"Chuột trái, F", "chém, thử chém vào khối pha lê"}, {"Enter", "trả hiệp sĩ lại, xem phim tiếp"}, {"C", "cầm camera tự bay, bấm lần nữa thì phim chạy tiếp"}, {"R", "chiếu lại từ đầu"},
                         {"H", "ẩn hiện chú thích"}, {"P", "dừng phim"}};
     composing = std::async(std::launch::async, compose);
+    extras = std::async(std::launch::async, [] { return std::array{composeLoop(false), composeLoop(true), composeStrike(BLAST - 39.55f)}; });
     small = engine.assets.font("tahoma.ttf", 10);
     big = engine.assets.font("tahomabd.ttf", 26);
     stone = soundOf(Synth::HIT, 0.4f, 45, 0.3f);
@@ -759,7 +977,7 @@ public:
       engine.settings.rayTraced = true;
     engine.render.setShadows(1024, 34);
     engine.render.setBounce(1);
-        engine.render.setFog(110, 330);
+    engine.render.setFog(110, 330);
     camera.aspect = engine.getAspect();
     camera.zFar = 460;
     scene->set_camera(&camera);
@@ -782,15 +1000,23 @@ public:
 
   // phim và thế giới cùng đi thêm một bước
   void advance(float real) {
-    time += real;
-    // quay chậm lúc tường đổ
-    engine->speed = time > BLAST + 0.12f && time < BLAST + 9
+    // đang cầm hiệp sĩ thì cảnh chờ người chơi ra tay, rồi nổ xong thì đứng lại ở đêm trăng
+    const float limit = !playing ? ENDING + 1 : awake ? SETTLED : WAITING;
+    time = (std::max)(time, (std::min)(limit, time + real));
+    // quay chậm lúc tường đổ, đang chơi thì chậm vừa phải cho khỏi ì
+    engine->speed = playing ? (time > BLAST + 0.12f && time < BLAST + 3.2f ? 0.45f : 1)
+                    : time > BLAST + 0.12f && time < BLAST + 9
                         ? 0.24f + 0.76f * smoothStep((time - BLAST - 4.6f) / 2.5f)
                         : 1;
     engine->step = real * engine->speed;
     world += engine->step;
-    if (time >= BLAST && !blasted)
+    if (time >= BLAST && !blasted) {
       blast();
+      if (playing) {
+        playTrack(tracks[1], 0.5f);
+        rig.shake(0.45f);
+      }
+    }
     physics->step(engine->step);
     act(real);
   }
@@ -801,8 +1027,9 @@ public:
       if (composing.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
         return;
       started = true;
+      tracks = extras.get();
       if (time < 0.1f)
-        engine.audio.play(composing.get(), {.volume = 0.6f, .priority = 1, .group = "nhạc"});
+        music = engine.audio.play(composing.get(), {.volume = 0.6f, .priority = 1, .group = "nhạc"});
       engine.audio.play(soundOfSea(), {.volume = 0.22f, .loop = true, .priority = 1});
     }
     const Input &input = engine.input;
@@ -816,8 +1043,15 @@ public:
       stopped = !stopped;
       engine.audio.setPaused(stopped);
     }
-    if (input.wasPressed(Key::C))
+    if (input.wasPressed(Key::C)) {
+      if (playing)
+        leaveKnight();
       free = !free;
+    }
+    if (playing && input.wasPressed(Key::Enter))
+      leaveKnight();
+    else if (!playing && !free && !stopped && wantsKnight())
+      takeKnight();
     // tự cầm camera thì phim đứng ở giây đó, nhưng thế giới vẫn sống
     if (free) {
       fly(real);
@@ -832,7 +1066,10 @@ public:
       return;
     advance(real);
     setSky();
-    follow();
+    if (playing)
+      control(real);
+    else
+      follow();
     engine.stats.set("giây trong phim", time);
     engine.stats.set("vật đang chuyển động", physics->getAwakeCount());
   }
@@ -847,6 +1084,13 @@ public:
     const float dark = (std::max)(1 - smoothStep((time - 0.2f) / 1.8f), smoothStep((time - ENDING + 2) / 1.7f));
     if (dark > 0)
       canvas.fillRect({0, 0, width, height}, {0, 0, 0}, dark);
+    if (playing) {
+      if (sink > 0)
+        canvas.fillRect({0, 0, width, height}, {10, 26, 40}, smoothStep(sink));
+      if (!awake && nearHeart())
+        canvas.drawText(*small, "chuột trái: chém vào pha lê", width / 2, height - 24, {{190, 235, 255}, 1, true, Align::CENTER});
+      return;
+    }
     const int bar = height / 12;
     canvas.fillRect({0, 0, width, bar}, {0, 0, 0});
     canvas.fillRect({0, height - bar, width, bar}, {0, 0, 0});
@@ -856,8 +1100,9 @@ public:
     if (captions) {
       const Shot &now = shot();
       const float since = time - now.keys.front().time, left = now.keys.back().time - time;
-      const float seen = smoothStep((since - 0.6f) / 0.8f) * smoothStep(left / 0.6f);
-      canvas.drawText(*small, now.caption, width / 2, height - bar + (bar - small->getLineHeight()) / 2,
+      const float seen = smoothStep((since - 0.6f) / 0.8f) * smoothStep(left / 0.6f) * smoothStep(std::abs(time - 7) / 0.5f);
+      // đầu phim thì mách cho người xem biết là chơi được
+      canvas.drawText(*small, time < 7 ? "bấm W A S D để cầm hiệp sĩ" : now.caption, width / 2, height - bar + (bar - small->getLineHeight()) / 2,
                       {{214, 206, 190}, seen, false, Align::CENTER});
     }
     if (const auto folder = engine.option("--anh")) { // chụp mỗi nửa giây một tấm, để xem lại cả phim
