@@ -518,12 +518,14 @@ static void play(const GameConfig &config, Engine &engine, std::unique_ptr<Game>
           engine.assets.noteSaved(tuningFile);
         });
       std::wstring hint = hasMouse() ? L"Esc thả chuột" : L"bấm chuột để nhìn quanh";
+      hint += std::wstring(terminal ? L" - F1 chuyển sang ký tự" : L"") + L" - F2 đổi độ phân giải" +
+              (tools ? L" - F3 mở bảng log" : L"") + L" - F4 chụp ảnh - F6 bật tắt path tracing";
       if (const PathTracer *tracer = engine.render.getPhoto())
         hint = L"Chụp ảnh, lượt " + std::to_wstring(tracer->getPasses()) + L", F4 thoát";
       for (Display *display : displays)
         display->setTitle(config.title + L" " + std::to_wstring(frame.getWidth()) + L"x" +
                           std::to_wstring(frame.getHeight()) + L" - " + std::to_wstring(display->takeShownFrames()) +
-                          L" hình/giây - " + hint + (tools ? L" - F3 thông số, F12 biên tập" : L""));
+                          L" hình/giây - " + hint);
       titleTime = currentTime;
     }
   }
