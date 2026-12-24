@@ -73,22 +73,68 @@ Console vẽ chữ bằng GPU, `OpenConsole.exe` trong thư mục `gpu-console` 
 
 ## Bài báo và ý tưởng cho phần dò tia
 
-Engine mượn ý tưởng chứ không chép mã. Mỗi mục ghi bài nói gì, và engine dùng tới đâu.
+Engine mượn ý tưởng chứ không chép mã. Trước khi sửa, bật path tracing lên trông xấu hơn lúc tắt: gương và thủy tinh nhòe, vệt đèn trên sàn biến mất, hình lấm tấm.
 
-- **Combining Analytic Direct Illumination and Stochastic Shadows** (Heitz, Hill, McGuire, 2018): https://research.nvidia.com/publication/2018-05_Combining-Analytic-Direct
-  - Ý chính: ánh sáng chưa tính bóng thì dùng công thức nên không nhiễu, chỉ phần bóng mới bắn tia ngẫu nhiên và làm mịn.
-  - Engine: lúc chơi, mọi ngọn đèn đều cộng bằng công thức. Tia bóng chỉ bắn cho mặt trời và ngọn đèn mạnh nhất tại điểm đó, các đèn khác không có bóng. Không dùng phép chia tỉ lệ như trong bài.
-- **Rendering Perfect Reflections and Refractions in Path-Traced Games** (NVIDIA, primary surface replacement): https://developer.nvidia.com/blog/rendering-perfect-reflections-and-refractions-in-path-traced-games
-  - Ý chính: gặp gương thì đi tiếp tới vật được soi, rồi coi vật đó là bề mặt chính khi chiếu sáng và khử nhiễu.
-  - Engine: làm vậy với gương và thủy tinh. Thủy tinh đi cả nhánh dội lẫn nhánh xuyên, phần này tự làm.
-- **Spatiotemporal Variance-Guided Filtering, SVGF** (Schied và các tác giả khác, 2017): https://cg.ivd.kit.edu/publications/2017/svgf/svgf_preprint.pdf
-  - Ý chính: dồn nhiều khung hình, đo chỗ nào còn nhiễu thì mới làm mịn mạnh, tách màu bề mặt ra trước để không nhòe hoa văn.
-  - Engine: là khung của bước Gather và Smooth. Lúc chơi chỉ làm mịn bóng mềm và ánh sáng hắt.
-- **Path tracing trong Quake II** (NVIDIA): https://developer.nvidia.com/blog/path-tracing-quake-ii
-  - Engine: bỏ bớt ánh sáng cũ khi cảnh động đậy, để bóng không kéo vệt.
-- **Dynamic Diffuse Global Illumination with Ray-Traced Irradiance Fields, DDGI** (Majercik và các tác giả khác, 2019): https://research.nvidia.com/publication/2019-05_dynamic-diffuse-global-illumination-ray-traced-irradiance-fields
-  - Ý chính: đặt một lưới điểm đo ánh sáng hắt trong cảnh, cập nhật dần.
-  - Engine: path tracing không có lưới này. Chỉ mượn nhận xét rằng ánh sáng hắt mềm và đổi chậm, nên khi card đuối thì dò cho một nửa hay một phần tư số điểm ảnh.
-- **Efficient Incoherent Ray Traversal on GPUs Through Compressed Wide BVHs** (Ylitie, Karras, Laine, 2017): https://research.nvidia.com/publication/2017-07_efficient-incoherent-ray-traversal-gpus-through-compressed-wide-bvhs
-  - Ý chính: cây hộp bao mỗi nút 8 con, nén nhỏ lại, dò tia tản mác nhanh gần gấp đôi.
-  - Engine: chưa làm, để dành khi cần nhanh hơn nữa.
+Trái là trước khi sửa, phải là sau khi sửa, cùng một chỗ trong game Leo Mây:
+
+![Trước và sau khi sửa path tracing](./assets/path-tracing-truoc-sau.png)
+
+### 1. Đèn nhiều mà không nhiễu
+
+[Combining Analytic Direct Illumination and Stochastic Shadows](https://research.nvidia.com/publication/2018-05_Combining-Analytic-Direct), Heitz, Hill, McGuire, 2018
+
+- **Mình vướng:** cảnh có mấy chục ngọn đèn, mỗi tia chỉ kịp hỏi một ngọn chọn ngẫu nhiên. Chọn trượt nhiều nên hình lấm tấm, làm mịn xong thì chỗ được đèn rọi nhạt và loang lổ.
+- **Ý của họ:** ánh sáng khi chưa kể bóng thì tính thẳng bằng công thức, không có gì ngẫu nhiên. Chỉ phần bóng mới phải bắn tia, và chỉ phần bóng mới cần làm mịn.
+- **Họ được:** mặt sáng sạch nhiễu, hoa văn giữ nguyên nét. Làm mịn mạnh tay thì cũng chỉ nhòe bóng.
+- **Mình được:** ánh đèn màu đều và rực, hình hết lấm tấm, không phải bỏ bớt ngọn đèn nào.
+- **Khác bài gốc:** mình chỉ hỏi bóng cho mặt trời và ngọn đèn mạnh nhất tại từng điểm, các đèn còn lại không có bóng. Họ nhân ánh sáng với tỉ lệ bóng, mình thì cộng.
+
+### 2. Gương và thủy tinh nét
+
+[Rendering Perfect Reflections and Refractions in Path-Traced Games](https://developer.nvidia.com/blog/rendering-perfect-reflections-and-refractions-in-path-traced-games), NVIDIA, 2020, dùng trong Quake II RTX
+
+- **Mình vướng:** bước làm mịn coi mặt gương như mặt tường, nên trộn luôn hình trong gương thành một vũng mờ.
+- **Ý của họ:** gặp gương thì đi tiếp tới vật được soi, rồi coi chính vật đó là thứ đang nhìn thấy.
+- **Họ được:** hình trong gương và sau lớp kính được khử nhiễu tử tế như cảnh nhìn trực tiếp, gần như không tốn thêm.
+- **Mình được:** gương phẳng, gương lồi lõm, cầu vàng, cầu thủy tinh đều nét, soi được cả gương trong gương.
+- **Khác bài gốc:** gặp thủy tinh, họ chia điểm ảnh ra, nửa đi nhánh dội lại, nửa đi nhánh xuyên qua. Mình đi cả hai nhánh ở mỗi điểm ảnh.
+
+### 3. Chỉ làm mịn chỗ cần
+
+[Spatiotemporal Variance-Guided Filtering, SVGF](https://cg.ivd.kit.edu/publications/2017/svgf/svgf_preprint.pdf), Schied và các tác giả khác, 2017
+
+- **Mình vướng:** mỗi khung hình chỉ kịp bắn vài tia mỗi điểm ảnh, để nguyên thì đầy hạt.
+- **Ý của họ:** dồn kết quả của các khung trước, đo xem chỗ nào còn nhiễu rồi mới làm mịn mạnh ở đó, và tách màu bề mặt ra trước để không nhòe hoa văn.
+- **Họ được:** từ một tia mỗi điểm ảnh vẫn ra hình mượt, ít nhấp nháy hơn hẳn các cách trước đó, chạy kịp thời gian thực.
+- **Mình được:** bóng mềm và ánh sáng hắt mịn, vân gạch, vân gỗ vẫn rõ.
+- **Khác bài gốc:** phần đèn và gương đã sạch sẵn nhờ hai bài trên, nên mình chỉ làm mịn bóng mềm và ánh sáng hắt.
+
+### 4. Bóng không kéo vệt
+
+[Path Tracing for Quake II](https://developer.nvidia.com/blog/path-tracing-quake-ii), Schied, NVIDIA, 2019
+
+- **Mình vướng:** dồn khung cũ thì khi vật chạy, bóng cũ còn đọng lại phía sau.
+- **Ý của họ:** chỗ nào ánh sáng vừa đổi thì bỏ bớt phần cũ ở đúng chỗ đó.
+- **Họ được:** Quake II chơi được bằng path tracing, bóng bám sát vật.
+- **Mình được:** bóng đi theo nhân vật và mấy quả cầu lăn, không để lại vệt.
+- **Khác bài gốc:** họ dò lại vài điểm của khung trước để biết chỗ nào đổi. Mình làm đơn giản hơn: ánh sáng cũ mà lệch quá xa các điểm xung quanh thì kéo về.
+
+### 5. Mới mượn một nhận xét
+
+[Dynamic Diffuse Global Illumination, DDGI](https://research.nvidia.com/publication/2019-05_dynamic-diffuse-global-illumination-ray-traced-irradiance-fields), Majercik và các tác giả khác, 2019
+
+- **Ý của họ:** đặt một lưới điểm đo ánh sáng hắt trong cảnh rồi cập nhật dần, dùng được cả khi vật và đèn đều động đậy.
+- **Mình dùng tới đâu:** path tracing của mình không có lưới này. Chỉ mượn ý ánh sáng hắt vốn mềm nên không cần tính cho mọi điểm ảnh: card đuối thì chỉ dò một nửa hay một phần tư số điểm, phần còn lại mượn của điểm bên cạnh.
+
+### 6. Đã đọc, chưa làm
+
+[Efficient Incoherent Ray Traversal on GPUs Through Compressed Wide BVHs](https://research.nvidia.com/publication/2017-07_efficient-incoherent-ray-traversal-gpus-through-compressed-wide-bvhs), Ylitie, Karras, Laine, 2017
+
+- **Ý của họ:** nén gọn cấu trúc tìm vật để tia đi nhanh hơn. Họ đạt gần gấp đôi tốc độ.
+- **Mình:** để dành khi cần nhanh hơn nữa.
+
+### Phần tự tìm ra, không nhờ bài báo nào
+
+Cú khựng lúc chơi là lỗi của chính engine. Vật nằm chồng một chỗ rồi nhảy đi xa làm cấu trúc tìm vật phình ra khắp màn, tia nào cũng chậm theo. Giờ vật nào đi xa thì tách riêng ra, và engine không còn dừng cả khung hình để dựng lại cấu trúc đó nữa.
+
+Vệt đèn quét trên sàn đêm (hàng dưới của ảnh) mất là do lỗi của game: quả cầu gương nhấp nhô nên có lúc nuốt luôn ngọn đèn treo dưới nó. Giờ đèn đi theo quả cầu.
