@@ -2278,6 +2278,15 @@ static int crashOnPurpose(const std::string &kind, const std::filesystem::path &
     return fallForever(0);
   if (kind == "abort")
     std::abort();
+  if (kind == "twice") {
+    int *number = new int[64];
+    delete[] number;
+    delete[] number;
+  }
+  if (kind == "outside") {
+    std::vector<int> three(3);
+    return three[folder.string().size()]; // số phần tử tính lúc chạy, để trình biên dịch không biết trước
+  }
   if (kind == "thread")
     std::thread([] { throw std::runtime_error("lỗi ở luồng phụ"); }).join();
   throw std::runtime_error("không ai bắt tôi");
@@ -2337,6 +2346,8 @@ static void testCrash() {
                                                   crash("thread").find("lỗi ở luồng phụ") != std::string::npos);
   check("tràn ngăn xếp và tự dừng cũng ghi được",
         crash("stack").find("fallForever") != std::string::npos && crash("abort").find("tự dừng") != std::string::npos);
+  check("xóa một thứ hai lần cũng ghi được", crash("twice").find("GAME SẬP: bộ nhớ bị ghi đè") != std::string::npos);
+  check("đọc quá cuối danh sách thì dừng ngay, chỉ đúng hàm", crash("outside").find("crashOnPurpose  engine_tests.cpp:") != std::string::npos);
 }
 
 static void testMaterials() {

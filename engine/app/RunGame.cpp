@@ -62,7 +62,13 @@ void Engine::resume(const Data &progress) {
 
 // thay cho màn không mở được, để cửa sổ công cụ còn sống mà xem lỗi
 class BrokenGame : public Game {
-  void start(Engine &) override {}
+  Camera camera;
+
+  void start(Engine &engine) override {
+    engine.render.getScene().set_camera(&camera);
+    engine.render.setBackground({40, 0, 40});
+  }
+
   void update(Engine &) override {}
 };
 
@@ -318,6 +324,7 @@ static void play(const GameConfig &config, Engine &engine, std::unique_ptr<Game>
     if (!guarded("start", [&] { game->start(engine); })) { // mới dựng dở, không chơi tiếp được
       cleanUp();
       game = std::make_unique<BrokenGame>();
+      game->start(engine);
     }
     engine.assets.releaseUnused();
   };

@@ -507,6 +507,34 @@ static void testMirror() {
             outward(R"("matrix":[-1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1])"));
 }
 
+static void testSmokeBehindGlass() {
+  Render render(64, 36);
+  render.setBackground({0, 0, 0});
+  Camera eye(Vec3(0, 0, 5), 0, 0, 0.1f, 100, 16 / 9.0f);
+  render.getScene().set_camera(&eye);
+  Model pane(Vec3(0, 0, 2), std::make_shared<Mesh>(Mesh::createQuad(8, 8)));
+  pane.mesh->textures = std::make_shared<std::vector<Texture>>(1, Texture(1, {Texel{{40, 80, 255}, 230}}));
+  pane.glow = 1;
+  Particles::Settings puff = Particles::smoke();
+  puff.colorStart = puff.colorEnd = {255, 0, 0};
+  puff.glow = 1;
+  puff.alphaStart = puff.alphaEnd = 1;
+  puff.fadeIn = 0;
+  puff.sizeStart = puff.sizeEnd = 1.5f;
+  Particles smoke(puff);
+  render.getScene().addModel(&pane);
+  render.getScene().addParticles(&smoke);
+  const auto middle = [&](float z) {
+    smoke = Particles(puff);
+    smoke.position = Vec3(0, 0, z);
+    smoke.burst(20);
+    render.drawFrame();
+    return render.getFrameBuffer().at(32, 18);
+  };
+  const Pixel behind = middle(-3), front = middle(3.5f);
+  check("vẽ: khói sau tấm kính thì nằm sau, khói trước kính thì nằm trước", behind.b > 200 && behind.r < 160 && front.r > 200 && front.b < 160);
+}
+
 static void testTuning() {
   Tuning tuning;
   const float first = tuning.get("lực nhảy", 5, 0, 15);
@@ -601,7 +629,7 @@ int main() {
   const std::pair<const char *, void (*)()> TESTS[] = {
       {"vật lý", testPhysicsEdges}, {"nhân vật", testCharacter}, {"màn chuyển động", testStageMotion}, {"hành vi", testBehaviors},
       {"ván lưu", testProgress}, {"phím", testInput}, {"tiếng", testVoices}, {"động tác đè", testOverlay},
-      {"lật gương", testMirror}, {"chỉnh số", testTuning}, {"cùng ánh sáng", testSameLight}};
+      {"lật gương", testMirror}, {"chỉnh số", testTuning}, {"cùng ánh sáng", testSameLight}, {"khói và kính", testSmokeBehindGlass}};
   for (const auto &[name, test] : TESTS)
     try {
       test();

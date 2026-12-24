@@ -1,4 +1,5 @@
 #include "engine/anim/AnimatedModel.h"
+#include "engine/platform/Assert.h"
 #include "engine/platform/Parallel.h"
 #include <algorithm>
 #include <cstring>
@@ -389,6 +390,7 @@ void AnimatedModel::update(float seconds) {
         pose[i] = mixPose(overBefore[i], pose[i], t);
   }
 
+  ASSERT(pose.size() == bones.size() && pose.size() == file->bones.size(), "số xương không khớp với file mô hình");
   // cha đứng trước con nên một lượt là đủ
   for (size_t i = 0; i < pose.size(); i++) {
     const int parent = file->bones[i].parent;

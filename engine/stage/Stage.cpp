@@ -1,4 +1,5 @@
 #include "engine/stage/Stage.h"
+#include "engine/platform/Assert.h"
 #include "engine/platform/Log.h"
 #include "engine/render/DayCycle.h"
 #include <algorithm>
@@ -45,6 +46,7 @@ StageObject &Stage::make(StageKind kind, int id) {
   static const int BORN_IN_PLAY = 1'000'000;
   if (inStep && id == lastId + 1)
     id = (std::max)(id, BORN_IN_PLAY);
+  ASSERT(!findAny(id), "hai vật trong màn trùng số " + std::to_string(id));
   auto fresh = std::make_unique<StageObject>();
   StageObject &object = *fresh;
   object.id = id;
@@ -860,7 +862,7 @@ StageObject &Stage::build(const Data &item) {
   const std::string name = item["prefab"].text();
   const auto idFor = [&](const Data &wanted) {
     const int id = wanted.whole();
-    return id > 0 && !find(id) ? id : lastId + 1;
+    return id > 0 && !findAny(id) ? id : lastId + 1;
   };
   const auto found = prefabs.find(name);
   if (found == prefabs.end()) {

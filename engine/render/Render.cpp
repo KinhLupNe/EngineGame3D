@@ -988,12 +988,11 @@ Render::Glow Render::shade(int x, int y, const Surface &surface, const View &vie
     // phần dưới chân trời lấy áng chừng.
     const float mirrored = LightMath::mirrorShare(-Vec3::multi(way, normal), look.gloss);
     const Vec3 back = way - normal * (2 * Vec3::multi(way, normal));
-    Vec3 around = LightMath::linearLight(shader.ambient(back));
-    if (back.y > 0)
-      around = around + (LightMath::linearOf(sky.hazeAt(back)) - around) * look.gloss;
-    else
-      around = around + sunLight * 0.25f;
-    around = around * open;
+    const Vec3 glowing = LightMath::linearLight(shader.ambient(back));
+    const float above = std::clamp(back.y * 5 + 0.5f, 0.0f, 1.0f); // chân trời nhòe một chút
+    const Vec3 high = sky.hasSun ? glowing + (LightMath::linearOf(sky.hazeAt(back)) - glowing) * look.gloss : glowing;
+    const Vec3 low = glowing + sunLight * 0.25f;
+    Vec3 around = (low + (high - low) * above) * open;
     if (bounceStrength > 0)
       around = around + bounce.at(position, back) * bounced;
     const Vec3 seen = (shine + around) * (mirrored * corner);

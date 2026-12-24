@@ -93,8 +93,10 @@ https://github.com/user-attachments/assets/3aa335b5-0aa1-4bc7-b1d4-7adcd95303ec
 6. **Rasterization** – tô tam giác bằng số nguyên, các mặt khít nhau không hở.
 7. **Texture mapping** – dán ảnh lên mặt, đúng phối cảnh, có bản thu nhỏ (mipmap) cho mặt ở xa, có lá đục lỗ và kính trong.
 8. **Bóng đổ** – vẽ cảnh thêm một lần từ phía mặt trời để biết chỗ nào bị che nắng.
-9. **Chiếu sáng** – chỉ tính cho điểm ảnh nhìn thấy được: nắng hoặc trăng theo giờ trong ngày, đuốc và đèn nón có bóng đổ, ánh sáng hắt giữa các vật, ánh sáng nền, bóng đổ, góc khuất, đốm loáng, sương mù.
-10. **Hiện hình** – cửa sổ và terminal cùng đọc một `FrameBuffer`.
+9. **Chiếu sáng** – chỉ tính cho điểm ảnh nhìn thấy được: nắng hoặc trăng theo giờ trong ngày, đuốc và đèn nón có bóng đổ, ánh sáng hắt giữa các vật, ánh sáng nền (chỗ nào không thấy trời thì tối), đốm loáng, sương mù. Cộng trộn theo lượng ánh sáng thật bằng số thực.
+10. **Kính, nước, khói, lửa** – vẽ chung một lượt từ xa tới gần.
+11. **Đổi ra màu màn hình** – đúng một lần, chỗ quá sáng thì dịu về trắng. Cách vẽ này và path tracing dùng chung công thức (`engine/render/LightMath.h`) nên hai bên ra cùng một cảnh.
+12. **Hiện hình** – cửa sổ và terminal cùng đọc một `FrameBuffer`.
 
 ## Cấu trúc thư mục
 
@@ -179,6 +181,7 @@ Bấm `F3` ở bất kỳ game nào. Cửa sổ này đứng riêng, không vẽ
 | Khung hình | hình/giây, 1% khung chậm nhất, biểu đồ từng khung. Rê chuột vào một cột để xem khung đó tốn vào đâu |
 | Phần việc | mỗi phần tốn mấy ms, trung bình và lúc nặng nhất |
 | Của game | thông số do game tự khai |
+| Chỉnh số | kéo thanh trượt để đổi tốc độ chạy, lực nhảy... ngay lúc đang chơi, tự lưu |
 | Cảnh và máy | số vật, tam giác, đèn, bộ nhớ, CPU, card |
 | Nhật ký | lỗi, nhắc nhở, tin, kèm file và dòng code. Khung hình nào khựng cũng được ghi lại |
 
@@ -188,6 +191,12 @@ Muốn xem một số trong game của bạn thì gọi mỗi bước:
 
 ```cpp
 engine.stats.set("tốc độ", speed);
+```
+
+Muốn một con số chỉnh được bằng thanh trượt thì hỏi nó qua `tune` thay vì viết chết trong code. Số đã kéo lưu ở `assets/chinh-so.json`, bản đóng gói cũng dùng:
+
+```cpp
+const float jump = engine.tune("lực nhảy", 5, 0, 15); // bình thường là 5, kéo được từ 0 tới 15
 ```
 
 ### Cửa sổ biên tập
@@ -225,14 +234,48 @@ bodies.update(*physics, engine.stage); // StageBodies: cho vật của màn tham
 Mỗi vật có phần `Ghi chú cho game` ở cuối bảng Thuộc tính, gõ gì vào đó cũng được và code đọc ra, khỏi phải mã hóa vào tên:
 
 ```cpp
-engine.stage.load(door->notes["sang màn"].text());
+engine.open(door->note("sang màn").text());
+```
+
+**Hành vi:** viết một lớp, khai tên một lần, rồi chọn loại đó cho bao nhiêu vật cũng được. Vật nào có một bản riêng của nó, kể cả vật thêm giữa lúc chơi và bản sao của vật mẫu:
+
+```cpp
+class Coin : public Behavior {
+  void update(Engine &engine) override { self->model.rotation.y += engine.step * 3; }
+
+  void visited(Engine &engine, const Visit &visit) override { // có gì đi vào vùng cảm ứng của nó
+    if (visit.entered && visit.name == "người chơi") {
+      engine.stage.sendAll("nhặt xu", self->note("giá"));
+      engine.stage.remove(self->id);
+    }
+  }
+};
+
+engine.stage.behave<Coin>("xu", {{"giá", 1}});  // trong start, trước stage.load. "giá" hiện sẵn trong bảng Thuộc tính
+```
+
+`studio` có sẵn ba loại để xem mẫu: `xoay`, `thang máy`, `cửa sang màn`. Muốn hành vi biết ai vào vùng thì sau `physics->step` gọi `bodies.tellZones(*physics, engine.stage)`, và đặt tên cho người chơi bằng `bodies.setName(player->getBody(), "người chơi")`.
+
+**Thang máy, cửa trượt:** chọn kiểu vật lý "code lái, chở được đồ" rồi cứ dời `model.position`, người và thùng đứng trên sẽ đi theo.
+
+**Sang màn, lưu ván:** `engine.open("man2.json")` đợi xong bước đang chạy rồi mới đổi. `engine.stage.progress()` chỉ lấy chỗ khác so với màn gốc (xu nào mất, cửa nào mở, hành vi nhớ gì), mở lại bằng `engine.resume(...)`. Sau này sửa màn thì ván cũ vẫn dùng được:
+
+```cpp
+Data save;
+save["màn"] = engine.stage.progress();
+save["chỗ đứng"] = player->getPosition();
+saveData(savePath("van1.json"), save);
 ```
 
 Thêm bớt vật giữa lúc chơi (`stage.add`, `stage.remove`, `stage.addPrefab`) thì `StageBodies` chỉ đụng tới đúng vật đó, những vật khác vẫn lăn tiếp. `stage.getRun()` đổi khi mở màn hay bấm Chạy, lúc đó game mới cần đưa người chơi về chỗ xuất phát.
 
+**Bản nháp:** chỗ chưa lưu được ghi riêng ra. Lỡ mở màn khác, tắt nhầm hay game sập thì lần sau mở cửa sổ biên tập sẽ hỏi có lấy lại không.
+
 **Lưu không làm mất đồ cũ:** đang chơi mà bấm lưu thì ghi màn như lúc dựng, không ghi đống thùng đã đổ. File hỏng, hay file của màn khác trùng tên, thì được cất thành `man1.json.cu` trước khi ghi đè.
 
 ### Nhật ký và báo lỗi
+
+`ASSERT(điều phải đúng, "vì sao")` trong `engine/platform/Assert.h` để dừng ngay khi mã sai, kể cả bản chạy nhanh.
 
 `Log::info`, `Log::warn`, `Log::error` tự ghi kèm file và dòng. Nhật ký nằm ở `%APPDATA%\EngineGame3D\<tên game>\log.txt`, lần chạy trước là `log-truoc.txt`.
 
@@ -266,6 +309,7 @@ knight.addTo(scene);
 knight.position = ...;
 knight.play("Walking_A");              // đổi động tác thì tự pha cho mượt
 knight.playOver("1H_Melee_Attack_Chop", "spine"); // vừa đi vừa chém
+knight.playOver("Blocking", "spine", 1, true);    // vừa đi vừa giơ khiên, giữ tới khi gọi stopOver
 knight.update(engine.step);
 ```
 
@@ -318,6 +362,7 @@ canvas.drawImage(*icon, {10, 30, 16, 16});                    // icon = engine.a
 // tiếng
 engine.audio.playAt(engine.assets.sound("boom.wav"), position);
 engine.audio.playMusic(engine.assets.path("nhac.mp3"), 0.6f);
+engine.audio.play(line, {.priority = 1, .group = "lời thoại"}); // không bị tiếng khác chen mất, chỉnh âm lượng riêng
 
 // hẹn giờ, quay chậm, tạm dừng, chuyển màn
 engine.timers.after(2, [this] { openDoor(); });
@@ -364,8 +409,7 @@ public:
 };
 
 int main(int argc, char **argv) {
-  MyGame game;
-  return runGame(argc, argv, GameConfig{L"Game của tôi"}, game);
+  return runGame(argc, argv, GameConfig{L"Game của tôi"}, std::make_unique<MyGame>());
 }
 ```
 

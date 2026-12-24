@@ -4,11 +4,58 @@
  *
  * Vật có kiểu vật lý thì chắn đường hoặc rơi được. Đặt một vật tên "người chơi" ở đâu thì vào
  * game đứng ở đó. --stage=ten.json để mở màn khác.
+ *
+ * Có sẵn ba hành vi để dùng thử, chọn ở mục Hành vi cuối bảng Thuộc tính. Xem engine/stage/Behavior.h.
  */
 #include "engine/app/Game.h"
 #include "engine/physics/StageBodies.h"
 #include "engine/platform/Log.h"
 #include "engine/scene/CameraRig.h"
+
+// quay tròn tại chỗ, như đồng xu
+class Spinner : public Behavior {
+  void update(Engine &engine) override {
+    self->model.orientation = Quat::around(Vec3(0, 1, 0), self->note("vòng mỗi giây").number() * 6.2831853f * engine.step) *
+                              self->model.orientation;
+  }
+};
+
+// Lên xuống đều đều. Vật phải chọn kiểu vật lý "code lái" thì mới chở được người.
+class Lift : public Behavior {
+  Vec3 home;
+  float time = 0;
+
+  void start(Engine &) override { home = self->model.position; }
+
+  void update(Engine &engine) override {
+    time += engine.step;
+    const float half = (std::max)(0.1f, self->note("giây mỗi lượt").number());
+    const float t = std::abs(std::remainder(time / half, 2.0f)); // 0 lên 1 rồi về 0
+    self->model.position = home + Vec3(0, self->note("cao").number() * t * t * (3 - 2 * t), 0);
+  }
+
+  // chỗ xuất phát lấy theo ván lưu, vì lúc lưu có thể nó đang lơ lửng giữa chừng
+  Data save() const override {
+    Data data;
+    data["home"] = home;
+    data["time"] = time;
+    return data;
+  }
+
+  void load(const Data &data) override {
+    home = data["home"].vec3(home);
+    time = data["time"].number();
+  }
+};
+
+// vùng cảm ứng: bước vào thì sang màn khác
+class Door : public Behavior {
+  void visited(Engine &engine, const Visit &visit) override {
+    const std::string stage = self->note("sang màn").text();
+    if (visit.entered && visit.name == "người chơi" && !stage.empty())
+      engine.open(stage);
+  }
+};
 
 class Studio : public Game {
 private:
@@ -29,6 +76,7 @@ private:
     bodies = StageBodies();
     physics = std::make_unique<PhysicsWorld>();
     player = std::make_unique<Character>(*physics, startPlace(engine));
+    bodies.setName(player->getBody(), "người chơi");
     walk = Vec3();
     eyes.yaw = 0;
     eyes.pitch = -0.1f;
@@ -45,6 +93,9 @@ public:
     engine.actions.add("sang phải", {Key::D});
     engine.actions.add("chạy", {Key::Ctrl});
     engine.actions.add("nhảy", {Key::Space});
+    engine.stage.behave<Spinner>("xoay", {{"vòng mỗi giây", 0.5f}});
+    engine.stage.behave<Lift>("thang máy", {{"cao", 4}, {"giây mỗi lượt", 3}});
+    engine.stage.behave<Door>("cửa sang màn", {{"sang màn", ""}});
     engine.stage.load(engine.option("--stage").value_or("man1.json"));
     camera = Camera(startPlace(engine) + Vec3(0, 1.62f, 0), 0, -0.1f, 0.1f, 200, engine.getAspect(), 3.14159f / 3);
     engine.render.getScene().set_camera(&camera);
@@ -66,15 +117,19 @@ public:
               axis(Key::Up, Key::Down) * 0.03f - input.getMouseY() * 0.003f);
     const Vec3 forward(-std::sin(eyes.yaw), 0, -std::cos(eyes.yaw));
     const Vec3 right(std::cos(eyes.yaw), 0, -std::sin(eyes.yaw));
+    // kéo được bằng thanh trượt trong cửa sổ Log, thẻ Chỉnh số
+    const float walkSpeed = engine.tune("tốc độ đi", 4.5f, 1, 20), runSpeed = engine.tune("tốc độ chạy", 7.5f, 1, 20);
+    const float jump = engine.tune("lực nhảy", 5, 0, 15);
     const Vec3 wanted = (forward * actions.axis("tới trước", "lùi lại") +
-                         right * actions.axis("sang phải", "sang trái")).normalize() * (actions.isDown("chạy") ? engine.tune("tốc độ chạy", 7.5f, 1, 20) : engine.tune("tốc độ đi", 4.5f, 1, 20));
+                         right * actions.axis("sang phải", "sang trái")).normalize() * (actions.isDown("chạy") ? runSpeed : walkSpeed);
     walk = walk + (wanted - walk) * 0.25f;
-    player->move(walk, actions.isDown("nhảy") ? engine.tune("lực nhảy", 5, 0, 15) : 0, engine.step);
+    player->move(walk, actions.isDown("nhảy") ? jump : 0, engine.step);
     if (player->getPosition().y < -30) {
       Log::info("Người chơi rơi ra ngoài màn, đưa về chỗ bắt đầu");
       player->teleport(startPlace(engine));
     }
     physics->step(engine.step);
+    bodies.tellZones(*physics, engine.stage);
     // vùng cảm ứng của màn: ghi lại để người dựng màn thấy nó có chạy không
     for (const PhysicsWorld::ZoneEvent &event : physics->getZoneEvents())
       if (const StageObject *zone = bodies.find(engine.stage, event.zone)) {
