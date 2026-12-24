@@ -83,6 +83,8 @@ Trái là trước khi sửa, phải là sau khi sửa, cùng một chỗ trong 
 
 [Combining Analytic Direct Illumination and Stochastic Shadows](https://research.nvidia.com/publication/2018-05_Combining-Analytic-Direct), Heitz, Hill, McGuire, 2018
 
+Bộ ba Heitz – Hill – McGuire toàn mấy ông chuyên săn những mánh toán ngắn mà hiệu quả thực chiến cực cao (Eric Heitz cũng là người làm ra chính kỹ thuật LTC dùng làm nền trong bài này).
+
 - **Mình vướng:** cảnh có mấy chục ngọn đèn, mỗi tia chỉ kịp hỏi một ngọn chọn ngẫu nhiên. Chọn trượt nhiều nên hình lấm tấm, làm mịn xong thì chỗ được đèn rọi nhạt và loang lổ.
 - **Ý của họ:** ánh sáng khi chưa kể bóng thì tính thẳng bằng công thức, không có gì ngẫu nhiên. Chỉ phần bóng mới phải bắn tia, và chỉ phần bóng mới cần làm mịn.
 - **Họ được:** mặt sáng sạch nhiễu, hoa văn giữ nguyên nét. Làm mịn mạnh tay thì cũng chỉ nhòe bóng.
