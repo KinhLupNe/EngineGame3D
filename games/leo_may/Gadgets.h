@@ -31,6 +31,9 @@ public:
   // chạm vào người đứng ở feet lúc clock không
   virtual Knock touch(float, const Vec3 &) const { return std::nullopt; }
 
+  // nằm ở đâu, để ở xa quá thì khỏi chạy. Không trả lời là lúc nào cũng phải chạy.
+  virtual const Vec3 *where() const { return nullptr; }
+
   // để máy tự chơi biết đường: món này nhảy qua được không, hay phải đứng chờ
   virtual bool canJumpOver() const { return false; }
 };
@@ -54,6 +57,7 @@ public:
     scene.addModel(&model);
   }
 
+  const Vec3 *where() const override { return &model.position; }
   void update(float clock, float, const Runner &) override { model.position = path(clock); }
 };
 
@@ -74,7 +78,10 @@ private:
 public:
   static constexpr float HOLD = 0.75f, GONE = 3.2f;
   Model model;
-  bool justFell = false;
+  bool justFell = false; // bước này vừa vỡ, để game rắc mảnh ra
+
+  const Vec3 &getHome() const { return home; }
+  const Vec3 &getSize() const { return size; }
 
   Crumble(Scene &scene, PhysicsWorld &world, std::shared_ptr<Mesh> mesh, const Vec3 &center, const Vec3 &size)
     : world(world), home(center), size(size), model(center, std::move(mesh)) {
@@ -166,6 +173,7 @@ public:
 // ---------------------------- thứ cản đường ----------------------------
 
 // Thanh gỗ quay quanh cột, nhảy qua
+// Cũng là một vật thật nên hất văng mọi quả cầu trên sân, còn người thì tính riêng bằng touch
 class Spinner : public Gadget {
 private:
   Vec3 center; // giữa thanh
@@ -176,12 +184,17 @@ private:
 public:
   Model model;
 
-  Spinner(Scene &scene, std::shared_ptr<Mesh> mesh, const Vec3 &center, float length, float speed, float start = 0)
+  Spinner(Scene &scene, PhysicsWorld &world, std::shared_ptr<Mesh> mesh, const Vec3 &center, float length, float speed, float start = 0)
     : center(center), length(length), speed(speed), start(start), model(center, std::move(mesh)) {
     model.name = "thanh quay";
     scene.addModel(&model);
+    BodySettings settings;
+    settings.motion = Motion::GUIDED;
+    settings.group = "thanh quay";
+    world.attach(world.add(Shape::box(Vec3(length, 0.34f, 0.34f)), center, {}, settings), model);
   }
 
+  const Vec3 *where() const override { return &center; }
   void update(float clock, float, const Runner &) override { model.orientation = Quat::around(Vec3(0, 1, 0), angle(clock)); }
 
   Knock touch(float clock, const Vec3 &feet) const override {
@@ -221,6 +234,7 @@ public:
 
   Vec3 ball(float clock) const { return pivot + Vec3(std::sin(angle(clock)), -std::cos(angle(clock)), 0) * length; }
 
+  const Vec3 *where() const override { return &pivot; }
   void update(float clock, float, const Runner &) override { model.orientation = Quat::around(Vec3(0, 0, 1), angle(clock)); }
 
   Knock touch(float clock, const Vec3 &feet) const override {

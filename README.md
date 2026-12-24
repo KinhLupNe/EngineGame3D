@@ -10,9 +10,9 @@ Lời nhắn : Dự án code chay lớn nhất mà tôi từng code, từ lượ
 
 ## Demo
 
-Khúc phim phô diễn, path tracing lúc chạy (`showcase.exe`):
+Sân chơi phô diễn, path tracing lúc chạy (`showcase.exe`):
 
-![Khúc phim phô diễn](./assets/demo-phim.png)
+![Sân chơi phô diễn](./assets/demo-phim.png)
 
 Leo Mây, game vượt chướng ngại vật (`leo_may.exe`):
 
@@ -130,7 +130,7 @@ games/        Mỗi game một thư mục, có assets riêng
   hust/       Chữ HUST bằng khối, đi lại, đập và đặt khối
   physics_demo/  Cảnh thử vật lý: kim tự tháp thùng, domino, dốc, cửa, bắn bóng
   leo_may/    Leo Mây: game vượt chướng ngại vật trên các đảo bay, ba chặng từ sáng tới đêm
-  showcase/   Khúc phim ngắn phô diễn engine, camera tự bay
+  showcase/   Sân chơi phô diễn engine: đền trong hang bên bờ biển, thứ gì cũng xô, chém, ném được
 third_party/  Mã của bên khác, giấy phép xem THIRD_PARTY.md
 tests/        Bài thử cho engine, chạy bằng build.cmd test
 ```
@@ -199,7 +199,7 @@ Cảnh vật lý: chạy `out\build\x64-release\games\physics_demo\physics_demo.
 
 ### Leo Mây
 
-`games\leo_may\leo_may.exe`. Tới cổng vàng càng nhanh càng tốt, nhặt xu dọc đường. Rơi thì về cờ gần nhất. Chui qua vòng sáng thì được nhảy thêm một lần giữa trời. Bật sẵn path tracing cho cầu thủy tinh, cầu kim loại, thêm `--thuong` để vẽ kiểu thường.
+`games\leo_may\leo_may.exe`. Tới cổng vàng càng nhanh càng tốt, nhặt xu dọc đường. Rơi thì về cờ gần nhất. Đường đi có hồ nước với bè nổi, cầu treo, sân đầy cầu kim loại và thủy tinh, tường gạch húc đổ được, bậc kính giẫm là vỡ, trụ đá đẩy đổ làm cầu, cầu trượt vàng. Chui qua vòng sáng thì được nhảy thêm một lần giữa trời. Bật sẵn path tracing cho cầu thủy tinh, cầu kim loại, thêm `--thuong` để vẽ kiểu thường.
 
 | Phím | Việc |
 |---|---|
@@ -211,9 +211,19 @@ Cảnh vật lý: chạy `out\build\x64-release\games\physics_demo\physics_demo.
 
 `--co=3` bắt đầu từ cờ số 3. `--may` cho máy tự chơi, `--may=30` thì tua nhanh 30 lần, `build.cmd test` dùng nó để biết đường còn đi được tới đích.
 
-### Khúc phim phô diễn
+### Sân chơi phô diễn
 
-`games\showcase\showcase.exe`, dài hơn một phút rồi chiếu lại. Bấm `W A S D` lúc nào cũng được để cầm hiệp sĩ: `dấu cách` nhảy, `Ctrl` chạy, chuột trái chém. Lại gần khối pha lê mà chém thì tượng thức dậy và tường nổ. `Enter` xem phim tiếp. Bật sẵn path tracing, bấm `F6` để so với cách vẽ thường, hoặc mở bằng `--thuong`. `C` cầm camera tự bay, `P` dừng, `R` chiếu lại, `H` ẩn chú thích. `--tu=40` xem từ giây 40.
+`games\showcase\showcase.exe`. Vào là cầm hiệp sĩ luôn. Thùng gỗ, cầu kim loại, cầu thủy tinh, cờ đô mi nô, trụ đá, thùng nổ, đèn treo, chuông vàng, quả tạ, đồ nổi trên biển đều xô, chém, ném được.
+
+| Phím | Việc |
+|---|---|
+| `W A S D`, `Ctrl` | đi, chạy |
+| `dấu cách` | nhảy, dưới nước thì ngoi lên |
+| chuột trái, `F` | chém. Chém khối pha lê thì tượng thức dậy và tường nổ |
+| chuột phải, `E` | ném cầu, lần lượt bạc, thủy tinh, vàng, cầu sáng |
+| `C`, `R` | cầm camera bay tự do, làm lại từ đầu |
+
+Bật sẵn path tracing, bấm `F6` để so với cách vẽ thường, hoặc mở bằng `--thuong`.
 
 ### Cửa sổ Log
 
@@ -387,6 +397,12 @@ const BodyId door = physics->addZone(Shape::box({2, 2, 2}), position);
 for (const auto &event : physics->getZoneEvents())            // sau mỗi step
   if (event.zone == door && event.entered) openDoor();
 
+// nước: đồ nhẹ thì nổi, nặng thì chìm, Character tự biết bơi. Mặt nước nhìn thấy thì tự đặt một Model
+physics->addWater(position, size, flow);                      // flow là dòng chảy, bỏ trống thì đứng yên
+
+// màn chơi dài: cho đồ ở xa ngủ cho nhẹ
+physics->setAwake(crate, false);
+
 // vết dán
 Decal &hole = holes.emplace_back(engine.assets.texture("vet-dan.png"));
 hole.put(hit->point, hit->normal, 0.3f);                      // hit lấy từ castRay
@@ -464,7 +480,7 @@ int main(int argc, char **argv) {
 .\build.cmd pack physics_demo
 ```
 
-Ra `out\pack\physics_demo.zip`, giải nén ở máy nào cũng chạy được, không phải cài thêm gì (Windows 10 bản 1903 trở lên). Trong bản này `F3` và `F12` tắt sẵn, mở lại bằng `--tools` hoặc `config.playerTools = true`. Không muốn mở kèm terminal thì đặt `config.terminal = false`.
+Ra `out\pack\physics_demo.zip`, giải nén ở máy nào cũng chạy được, không phải cài thêm gì (Windows 10 bản 1903 trở lên). Trong bản này tiêu đề cửa sổ chỉ ghi `F1`, `F2`, `F6`, còn `F3` và `F12` tắt sẵn, mở lại bằng `--tools` hoặc `config.playerTools = true`. Không muốn mở kèm terminal thì đặt `config.terminal = false`.
 
 File `out\pack\physics_demo.pdb` đừng gửi đi mà giữ lại: người chơi gửi `sap.dmp` về thì cần nó để biết sập ở dòng nào.
 

@@ -527,15 +527,17 @@ static void play(const GameConfig &config, Engine &engine, std::unique_ptr<Game>
           saveData(tuningFile, engine.tuning.toData());
           engine.assets.noteSaved(tuningFile);
         });
-      std::wstring hint = hasMouse() ? L"Esc thả chuột" : L"bấm chuột để nhìn quanh";
-      hint += std::wstring(terminal ? L" - F1 chuyển sang ký tự" : L"") + L" - F2 đổi độ phân giải" +
-              (tools ? L" - F3 mở bảng log" : L"") + L" - F4 chụp ảnh - F6 bật tắt path tracing";
+      std::wstring keys = std::wstring(terminal ? L"F1 đổi sang ký tự - " : L"") + L"F2 đổi độ phân giải - F6 bật tắt path tracing";
+      if (tools)
+        keys = (hasMouse() ? L"Esc thả chuột - " : L"bấm chuột để nhìn quanh - ") + keys + L" - F3 mở bảng log - F4 chụp ảnh";
       if (const PathTracer *tracer = engine.render.getPhoto())
-        hint = L"Chụp ảnh, lượt " + std::to_wstring(tracer->getPasses()) + L", F4 thoát";
-      for (Display *display : displays)
-        display->setTitle(config.title + L" " + std::to_wstring(frame.getWidth()) + L"x" +
-                          std::to_wstring(frame.getHeight()) + L" - " + std::to_wstring(display->takeShownFrames()) +
-                          L" hình/giây - " + hint);
+        keys = L"Chụp ảnh, lượt " + std::to_wstring(tracer->getPasses()) + L", F4 thoát";
+      for (Display *display : displays) {
+        const int fps = display->takeShownFrames();
+        // người chơi chỉ cần biết ba phím, còn cỡ hình với tốc độ là chuyện của người làm game
+        const std::wstring size = L" " + std::to_wstring(frame.getWidth()) + L"x" + std::to_wstring(frame.getHeight()) + L" - " + std::to_wstring(fps) + L" hình/giây";
+        display->setTitle(config.title + (tools ? size : L"") + L" - " + keys);
+      }
       titleTime = currentTime;
     }
   }

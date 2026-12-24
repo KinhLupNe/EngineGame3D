@@ -17,6 +17,7 @@
 #include <array>
 #include <deque>
 #include <future>
+#include <unordered_map>
 
 static const float RUN = 6.4f, JUMP = 8.4f, SECOND_JUMP = 7.6f, GRAVITY = 20;
 
@@ -71,6 +72,7 @@ static std::shared_ptr<const Sound> composeSong() {
 class LeoMay : public Game {
 private:
   enum class State { TITLE, PLAY, DONE };
+  enum class Stuff { GLASS, CHROME, GOLD, COPPER, WOOD, STONE };
 
   struct Coin {
     Model model;
@@ -83,6 +85,7 @@ private:
     PointLight light{Vec3(), 9, Vec3(0.4f, 1, 0.6f), 0};
     size_t step = 0; // chặng đường của máy tự chơi tiếp từ đây
     float hour = 8;  // tới đây thì trời là mấy giờ
+    float drop = 9;  // rơi xuống dưới cờ chừng này mét thì coi như ngã
   };
 
   // một điểm trên đường đi, cho máy tự chơi
@@ -110,7 +113,7 @@ private:
   float noticeLeft = 0;
 
   std::shared_ptr<const Font> small, middle, large, big;
-  std::shared_ptr<const Sound> jumpSound, flipSound, landSound, coinSound, flagSound, hitSound, fallSound, winSound, springSound;
+  std::shared_ptr<const Sound> jumpSound, flipSound, landSound, coinSound, flagSound, hitSound, fallSound, winSound, springSound, glassSound, metalSound, woodSound, splashSound;
   std::future<std::shared_ptr<const Sound>> song;
 
   std::unique_ptr<PhysicsWorld> physics;
@@ -135,6 +138,34 @@ private:
     float hue = 0, rest = 0; // rest: vừa chui qua thì mờ đi một lúc
   };
   std::deque<Halo> halos;
+
+  // đồ rời nằm ngay trên đường chạy: cầu, gạch, bè. Rơi mất thì mọc lại chỗ cũ.
+  struct Loose {
+    Model model;
+    BodyId body = NO_BODY;
+    Vec3 home;
+    Quat turn;
+    Stuff stuff = Stuff::WOOD;
+    bool wet = false;
+    bool resting = false; // ở xa nên đang cho ngủ
+  };
+  std::deque<Loose> loose;
+  std::unordered_map<BodyId, Loose *> looseOf;
+
+  struct Shard { // mảnh vỡ, sống vài giây
+    Model model;
+    BodyId body = NO_BODY;
+    float left = 0;
+  };
+  std::deque<Shard> shards;
+
+  std::vector<Model *> waters;
+  bool swam = false;
+  BodyId pillar = NO_BODY; // trụ đá đẩy đổ thành cầu
+  Vec3 pillarHome;
+  Vec3 slideTop, slideBottom;
+  float slide = 0; // đang trượt nhanh cỡ nào
+  Particles splash;
 
   struct Firework {
     Particles sparks;
@@ -295,8 +326,6 @@ private:
 
   // ---------------------------- đồ trưng: thủy tinh, kim loại, ánh sáng ----------------------------
 
-  enum class Stuff { GLASS, CHROME, GOLD, COPPER };
-
   Model &ball(const Vec3 &center, float radius, Stuff stuff, const Color &tint = {235, 248, 255}, bool solid = true) {
     Model &one = fixed.emplace_back(center, ballMesh);
     one.scale = Vec3(radius, radius, radius);
@@ -309,6 +338,156 @@ private:
     }
     return one;
   }
+
+  Loose &addLoose(Stuff stuff, std::shared_ptr<Mesh> mesh, const Shape &shape, const Vec3 &scale, const Vec3 &place, float mass, const Quat &turn = {}) {
+    Loose &one = loose.emplace_back();
+    one.model.mesh = std::move(mesh);
+    one.model.scale = scale;
+    one.home = place;
+    one.turn = turn;
+    one.stuff = stuff;
+    BodySettings settings;
+    settings.mass = mass;
+    settings.friction = stuff == Stuff::WOOD || stuff == Stuff::STONE ? 0.7f : 0.35f;
+    settings.bounce = stuff == Stuff::GLASS ? 0.45f : 0.2f;
+    one.body = physics->add(shape, place, turn, settings);
+    physics->attach(one.body, one.model);
+    looseOf[one.body] = &one;
+    scene->addModel(&one.model);
+    return one;
+  }
+
+  // cầu lăn được, nằm ngay trên lối chạy
+  Loose &roller(const Vec3 &center, float radius, Stuff stuff, const Color &tint = {235, 248, 255}) {
+    Loose &one = addLoose(stuff, smallBall, Shape::sphere(radius), Vec3(radius, radius, radius), center, 60 * radius * radius * (stuff == Stuff::GLASS ? 0.7f : 1.3f));
+    dress(one.model, stuff, tint);
+    return one;
+  }
+
+  // rải cầu kính, bạc, vàng, đồng quanh một sân
+  void scatter(const Vec3 &middle, float wide, float deep, int count, uint32_t seed) {
+    static const struct {
+      Stuff stuff;
+      Color tint;
+    } LOOKS[] = {{Stuff::CHROME, {}}, {Stuff::GLASS, {236, 248, 255}}, {Stuff::GOLD, {}}, {Stuff::GLASS, {255, 200, 226}}, {Stuff::COPPER, {}}, {Stuff::GLASS, {190, 255, 214}}};
+    Dice dice(seed);
+    for (int i = 0; i < count; i++) {
+      const float radius = dice.between(0.3f, 0.52f);
+      roller(middle + Vec3(dice.between(-0.5f, 0.5f) * wide, radius + 0.05f + (i % 3) * 0.3f, dice.between(-0.5f, 0.5f) * deep), radius, LOOKS[i % 6].stuff, LOOKS[i % 6].tint);
+    }
+  }
+
+  // mặt nước gợn sóng, và khối nước thật bên dưới để đồ nổi, người bơi
+  void pool(const Vec3 &surface, float wide, float deep, float depth) {
+    physics->addWater(surface - Vec3(0, depth / 2, 0), Vec3(wide, depth, deep));
+    Model &water = fixed.emplace_back(surface, waterMesh);
+    water.scale = Vec3(wide / 10, 1, deep / 10);
+    water.color = {150, 222, 240};
+    water.refraction = 1.33f;
+    water.matter = Matter::WATER;
+    water.castsShadow = false;
+    water.name = "mặt nước";
+    scene->addModel(&water);
+    waters.push_back(&water);
+    waterLevel.push_back(surface.y);
+  }
+  std::shared_ptr<Mesh> waterMesh, crateMesh, brickMesh;
+
+  // Hồ nước trên đảo: bờ cỏ, đáy đá, bè gỗ và cầu nổi để nhảy qua, lỡ rơi thì bơi
+  void buildLake() {
+    const float wide = 13, deep = 13.4f, z = -14.7f, rim = 1.1f, level = -0.02f;
+    for (const float side : {-1.0f, 1.0f}) {
+      const Vec3 long_(side * (wide - rim) / 2, -1.1f, z), across(0, -1.1f, z + side * (deep - rim) / 2);
+      grass.box(long_, Vec3(rim, 2.8f, deep));
+      solid(long_, Vec3(rim, 2.8f, deep));
+      grass.box(across, Vec3(wide - rim * 2, 2.8f, rim));
+      solid(across, Vec3(wide - rim * 2, 2.8f, rim));
+    }
+    stone.box(Vec3(0, -2.4f, z), Vec3(wide - rim, 0.6f, deep - rim));
+    solid(Vec3(0, -2.4f, z), Vec3(wide - rim, 0.6f, deep - rim));
+    dark.color = {150, 122, 96};
+    dark.tube(Vec3(0, -9, z), 0.4f, 5.6f, 6.4f, 10);
+    pool(Vec3(0, level, z), wide - rim * 2, deep - rim * 2, 2.1f);
+    const Vec3 size(2.2f, 0.36f, 2.0f);
+    for (const Vec3 &place : {Vec3(-0.4f, 0.1f, -10.6f), Vec3(1.2f, 0.1f, -13.4f), Vec3(-0.8f, 0.1f, -16.2f), Vec3(0.6f, 0.1f, -18.8f)}) {
+      addLoose(Stuff::WOOD, crateMesh, Shape::box(size), size, place, 420);
+      coin(place + Vec3(0, 0.3f, 0));
+    }
+    roller(Vec3(3.4f, 0.4f, -12), 0.55f, Stuff::GLASS, {255, 190, 220});
+    roller(Vec3(-3.6f, 0.4f, -14), 0.6f, Stuff::GLASS, {190, 255, 220});
+    roller(Vec3(3.6f, 0.4f, -17.4f), 0.5f, Stuff::GLASS, {255, 236, 170});
+    coin(Vec3(-3.4f, -1.9f, -17));
+    coin(Vec3(3.6f, -1.9f, -14.6f));
+    step(Vec3(0, 0.3f, -8.5f));
+    step(Vec3(-0.4f, 0.3f, -20.8f));
+  }
+
+  // Cầu treo: từng tấm ván là một vật, nối nhau bằng khớp, đi lên thì võng và đung đưa
+  void hangingBridge(const Vec3 &from, const Vec3 &to, int count, float sag) {
+    const auto at = [&](int i) {
+      const float t = static_cast<float>(i) / count;
+      return blend(from, to, t) - Vec3(0, sag * 4 * t * (1 - t), 0);
+    };
+    BodyId before = NO_BODY;
+    for (int i = 0; i < count; i++) {
+      const Vec3 a = at(i), b = at(i + 1), way = (b - a).normalize(), side = (way * Vec3(0, 1, 0)).normalize();
+      const Vec3 size(1.9f, 0.14f, lengthOf(b - a) - 0.08f);
+      Loose &plank = addLoose(Stuff::WOOD, crateMesh, Shape::box(size), size, (a + b) * 0.5f, 45, Quat::fromAxes(side, side * way, way * -1));
+      for (const float edge : {-0.85f, 0.85f}) {
+        physics->addBallJoint(before, plank.body, a + side * edge);
+        if (i == count - 1)
+          physics->addBallJoint(NO_BODY, plank.body, b + side * edge);
+      }
+      before = plank.body;
+      if (i % 3 == 1)
+        coin((a + b) * 0.5f + Vec3(0, 0.15f, 0));
+    }
+    dark.color = {112, 80, 54};
+    for (const Vec3 &end : {from, to})
+      for (const float edge : {-1.1f, 1.1f})
+        dark.tube(end + Vec3(edge, -0.4f, 0), 0.12f, 0.1f, 1.7f, 7);
+  }
+
+  // tường gạch xếp rời, cứ chạy thẳng vào mà húc
+  void brickWall(const Vec3 &foot, int across, int rows) {
+    const Vec3 size(1.0f, 0.52f, 0.42f);
+    for (int row = 0; row < rows; row++)
+      for (int i = 0; i < across - row % 2; i++) {
+        Loose &brick = addLoose(Stuff::STONE, brickMesh, Shape::box(size), size * 0.98f,
+                                foot + Vec3((i - (across - 1 - row % 2) / 2.0f) * 1.01f, 0.26f + row * 0.525f, 0), 5);
+        brick.model.color = (row + i) % 3 ? Color{255, 176, 130} : Color{255, 214, 170};
+      }
+  }
+
+  // rắc mảnh vỡ của một tấm vừa sập
+  void shatter(const Crumble &tile) {
+    const bool glass = tile.model.refraction > 0;
+    Dice dice(static_cast<uint32_t>(clock * 60) + 1);
+    const Vec3 size = tile.getSize();
+    for (int i = 0; i < (glass ? 9 : 5); i++) {
+      Shard &shard = shards.emplace_back();
+      const Vec3 piece = glass ? Vec3(dice.between(0.3f, 0.75f), 0.1f, dice.between(0.3f, 0.75f)) : Vec3(dice.between(0.4f, 0.8f), 0.35f, dice.between(0.4f, 0.8f));
+      shard.model.mesh = glass ? plainMesh : brickMesh;
+      shard.model.scale = piece;
+      shard.model.color = tile.model.color;
+      shard.model.refraction = tile.model.refraction;
+      shard.model.name = "mảnh vỡ";
+      BodySettings settings;
+      settings.mass = 3;
+      settings.group = "mảnh vỡ";
+      shard.body = physics->add(Shape::box(piece), tile.getHome() + Vec3(dice.between(-0.4f, 0.4f) * size.x, 0, dice.between(-0.4f, 0.4f) * size.z),
+                                Quat::around(Vec3(0, 1, 0), dice.between(0, 3)), settings);
+      physics->setVelocity(shard.body, Vec3(dice.between(-2, 2), dice.between(0, 2.5f), dice.between(-2, 2)));
+      physics->attach(shard.body, shard.model);
+      shard.left = 2.6f;
+      scene->addModel(&shard.model);
+    }
+    engine->audio.playAt(glass ? glassSound : woodSound, tile.getHome(), {0.8f, glass ? 0.8f : 0.6f});
+    sparkle.position = tile.getHome();
+    if (glass)
+      sparkle.burst(20);
+  }
+  std::shared_ptr<Mesh> plainMesh, smallBall;
 
   static void dress(Model &one, Stuff stuff, const Color &tint = {235, 248, 255}) {
     if (stuff == Stuff::GLASS) {
@@ -326,7 +505,7 @@ private:
   void planet(const Vec3 &center, float radius, Stuff stuff, const Color &tint = {235, 248, 255}) {
     Model &globe = ball(center, radius, stuff, tint, false);
     floaters.emplace_back(&globe, center, radius);
-    Model &ring = fixed.emplace_back(center, makeRing(radius * 1.55f, radius * 0.06f, 44, 6));
+    Model &ring = fixed.emplace_back(center, makeRing(radius * 1.55f, radius * 0.06f, 32, 5));
     dress(ring, stuff == Stuff::GOLD ? Stuff::CHROME : Stuff::GOLD);
     ring.name = "vòng quanh cầu";
     scene->addModel(&ring);
@@ -437,43 +616,21 @@ private:
     tree(Vec3(4.9f, 0, 0.4f), 1.0f, 2);
     tree(Vec3(3.9f, 0, 4.2f), 1.5f, 3);
     flag(Vec3(0, 0, 2.4f), 8);
-    ball(Vec3(-3.7f, 0.95f, -3.7f), 0.95f, Stuff::GLASS);
-    ball(Vec3(3.6f, 0.75f, -4.1f), 0.75f, Stuff::GOLD);
-    ball(Vec3(-5.4f, 0.45f, -2.0f), 0.45f, Stuff::CHROME);
+    roller(Vec3(-1.7f, 0.85f, -2.4f), 0.8f, Stuff::GLASS);
+    roller(Vec3(1.6f, 0.65f, -3.4f), 0.6f, Stuff::GOLD);
+    roller(Vec3(-0.2f, 0.45f, -4.4f), 0.4f, Stuff::CHROME);
     planet(Vec3(-10, 4.5f, -17), 1.9f, Stuff::CHROME);
     planet(Vec3(8.5f, 7, -37), 2.2f, Stuff::GLASS, {200, 240, 255});
     planet(Vec3(-9.5f, 11, -62), 2.0f, Stuff::GOLD);
 
-    // ba đảo nhỏ, tập nhảy
-    coinArc(Vec3(0, 0.1f, -5.2f), Vec3(0, 0.3f, -9.2f), 3, 0.7f);
-    isle(Vec3(0, 0.3f, -11), 5, 5, 2);
-    step(Vec3(0, 0.3f, -11));
-    coinArc(Vec3(0.8f, 0.4f, -13), Vec3(2.6f, 0.9f, -16.6f), 3, 0.7f);
-    isle(Vec3(3, 0.9f, -18), 4.4f, 4.4f, 3);
-    step(Vec3(3, 0.9f, -18));
+    // hồ nước: nhảy bè, hoặc bơi
+    buildLake();
     isle(Vec3(-1, 1.6f, -24.5f), 4.4f, 4.4f, 4);
     coin(Vec3(-1, 1.6f, -24.5f));
-    halo(Vec3(1.1f, 2.9f, -21.2f), 0.55f);
+    halo(Vec3(-0.6f, 2.7f, -21.6f));
     step(Vec3(-1, 1.6f, -24.5f));
 
-    // cầu ván hẹp, vài tấm đã mất
-    for (int i = 0; i < 9; i++) {
-      if (i == 3 || i == 6)
-        continue;
-      const Vec3 center(-1, 1.5f, -28.2f - i * 1.35f);
-      Model &plank = fixed.emplace_back(center, nullptr);
-      Builder shape;
-      shape.tile = 1.6f;
-      shape.box(Vec3(), Vec3(1.7f, 0.2f, 1.2f));
-      plank.mesh = shape.build(planks);
-      plank.name = "ván cầu";
-      scene->addModel(&plank);
-      solid(center, Vec3(1.7f, 0.2f, 1.35f));
-      if (i % 2 == 0)
-        coin(center + Vec3(0, 0.1f, 0));
-    }
-    step(Vec3(-1, 1.6f, -31));
-    step(Vec3(-1, 1.6f, -35));
+    hangingBridge(Vec3(-1, 1.55f, -26.8f), Vec3(-1, 1.55f, -39.9f), 11, 1.0f);
 
     // bệ nhún lên đảo cao
     isle(Vec3(-1, 1.6f, -43.5f), 6.4f, 7, 5);
@@ -484,7 +641,8 @@ private:
     halo(Vec3(-1, 7.6f, -46.8f));
     isle(Vec3(-1, 6.6f, -53.5f), 7.5f, 7, 7);
     tree(Vec3(1.8f, 6.6f, -51.6f), 1.2f, 8);
-    ball(Vec3(-3.6f, 7.6f, -55.4f), 1.0f, Stuff::GLASS, {255, 214, 232});
+    roller(Vec3(-2.4f, 7.5f, -54.6f), 0.85f, Stuff::GLASS, {255, 214, 232});
+    roller(Vec3(0.6f, 7.3f, -55.6f), 0.6f, Stuff::CHROME);
     step(Vec3(-1, 6.6f, -53.5f));
 
     // bệ di động đầu tiên
@@ -495,8 +653,8 @@ private:
     coin(Vec3(-1, 6.6f, -63.6f));
     halo(Vec3(-1, 8, -69));
     isle(Vec3(-1, 6.6f, -74), 8, 8, 9);
-    ball(Vec3(2.0f, 7.3f, -76.8f), 0.7f, Stuff::COPPER);
-    ball(Vec3(1.9f, 7.1f, -71.6f), 0.5f, Stuff::GLASS, {200, 255, 214});
+    roller(Vec3(1.0f, 7.4f, -73.6f), 0.7f, Stuff::COPPER);
+    roller(Vec3(-2.6f, 7.2f, -72.6f), 0.5f, Stuff::GLASS, {200, 255, 214});
     tree(Vec3(-4, 6.6f, -76.4f), 1.4f, 10);
     step(Vec3(-1, 6.6f, -72), within(Vec3(-1, 6.6f, -70.5f), 5.2f));
   }
@@ -527,7 +685,7 @@ private:
         column(Vec3(-1 + x, 6.6f, -87 + z), x * z > 0 ? 3.4f : 2.0f);
     stone.tube(Vec3(-1, 6.6f, -87), 0.6f, 0.5f, 1.5f, 12);
     solid(Vec3(-1, 7.4f, -87), Vec3(0.9f, 1.6f, 0.9f));
-    gadgets.push_back(std::make_unique<Spinner>(*scene, barMesh(9.6f), Vec3(-1, 7.1f, -87), 9.6f, 1.5f));
+    gadgets.push_back(std::make_unique<Spinner>(*scene, *physics, barMesh(9.6f), Vec3(-1, 7.1f, -87), 9.6f, 1.5f));
     for (int i = 0; i < 6; i++) {
       const float angle = i * PI / 3;
       coin(Vec3(-1 + std::sin(angle) * 3.4f, 6.6f, -87 + std::cos(angle) * 3.4f));
@@ -538,8 +696,8 @@ private:
 
     planet(Vec3(9.5f, 11, -98), 2.1f, Stuff::COPPER);
     planet(Vec3(-10.5f, 13, -118), 2.4f, Stuff::GLASS, {255, 226, 190});
-    ball(Vec3(4.0f, 7.2f, -83.2f), 0.6f, Stuff::GOLD);
-    ball(Vec3(-5.6f, 7.4f, -91.2f), 0.8f, Stuff::GLASS, {255, 220, 180});
+    scatter(Vec3(-1, 6.7f, -84.4f), 8, 3, 9, 51); // thanh quay hất cầu bay tứ tung
+    scatter(Vec3(-1, 6.7f, -89.6f), 8, 3, 9, 52);
     halo(Vec3(-0.6f, 9.3f, -102.9f), 0.7f);
     halo(Vec3(1, 10.2f, -112.9f));
 
@@ -595,8 +753,9 @@ private:
       coin(Vec3(0, 8.6f, z));
     }
     isle(Vec3(0, 8.6f, -141.5f), 8, 8, 13, true);
-    column(Vec3(-3.2f, 8.6f, -138.4f), 2.6f);
+    column(Vec3(3.3f, 8.6f, -144.6f), 2.6f);
     column(Vec3(-3.2f, 8.6f, -144.6f), 4.2f);
+    brickWall(Vec3(0, 8.6f, -138.9f), 7, 5);
     step(Vec3(0, 8.6f, -141));
   }
 
@@ -639,7 +798,13 @@ private:
     isle(Vec3(45.4f, 23.4f, -141.5f), 10, 9, 15, true);
     column(Vec3(49, 23.4f, -138.6f), 3.6f);
     planet(Vec3(28, 28, -151), 2.6f, Stuff::CHROME);
-    ball(Vec3(48.8f, 24.4f, -141.8f), 1.0f, Stuff::GLASS, {214, 214, 255});
+    // tháp khối vàng bạc chắn ngay đầu dốc
+    for (int row = 0; row < 3; row++)
+      for (int i = 0; i < 3 - row; i++) {
+        const Vec3 size(0.8f, 0.8f, 0.8f);
+        Loose &cube = addLoose(row % 2 ? Stuff::CHROME : Stuff::GOLD, plainMesh, Shape::box(size), size, Vec3(42.4f, 23.82f + row * 0.81f, -141.5f + (i - (2 - row) / 2.0f) * 0.84f), 9);
+        dress(cube.model, row % 2 ? Stuff::CHROME : Stuff::GOLD);
+      }
     step(Vec3(43.5f, 23.4f, -141.5f));
   }
 
@@ -674,7 +839,9 @@ private:
     crystal(Vec3(50.6f, 26.8f, -186.4f), 1.3f, GREEN, GREEN_LIGHT);
     stone.tube(Vec3(46, 26.8f, -182), 0.6f, 0.5f, 1.4f, 12);
     solid(Vec3(46, 27.6f, -182), Vec3(0.9f, 1.6f, 0.9f));
-    gadgets.push_back(std::make_unique<Spinner>(*scene, barMesh(9.4f), Vec3(46, 27.3f, -182), 9.4f, -1.25f));
+    gadgets.push_back(std::make_unique<Spinner>(*scene, *physics, barMesh(9.4f), Vec3(46, 27.3f, -182), 9.4f, -1.25f));
+    scatter(Vec3(46, 26.9f, -179.4f), 8, 3, 8, 53);
+    scatter(Vec3(46, 26.9f, -184.6f), 8, 3, 7, 54);
     for (int i = 0; i < 5; i++)
       coin(Vec3(46 + std::sin(i * 1.2566f) * 3.6f, 26.8f, -182 + std::cos(i * 1.2566f) * 3.6f));
     step(Vec3(47.6f, 26.8f, -178));
@@ -756,17 +923,17 @@ private:
     planet(Vec3(56, 38, -222), 2.2f, Stuff::GLASS, {255, 206, 236});
     planet(Vec3(35, 37, -232), 2.4f, Stuff::COPPER);
 
-    // bậc thang sụp lên đích
+    // bậc thang kính: giẫm lên là nứt, rồi vỡ thành mảnh
     Builder tileShape;
-    tileShape.tile = 2;
-    const Vec3 slab(2.4f, 0.45f, 2.2f);
+    const Vec3 slab(2.4f, 0.3f, 2.2f);
     tileShape.box(Vec3(), slab);
-    const auto slabMesh = tileShape.build(stoneSet);
+    const auto slabMesh = tileShape.build();
     for (int i = 0; i < 6; i++) {
       const Vec3 place(46 + std::sin(i * 1.3f) * 1.8f, 34.0f + i * 0.95f, -233.4f - i * 3.0f);
       auto one = std::make_unique<Crumble>(*scene, *physics, slabMesh, place - Vec3(0, slab.y / 2, 0), slab);
-      one->model.color = {176, 196, 255};
-      one->model.glow = 0.06f;
+      one->model.color = {206, 236, 255};
+      one->model.refraction = 1.12f;
+      rim(one->model, slab, rainbow(i / 6.0f), 0.9f);
       Crumble *raw = one.get();
       gadgets.push_back(std::move(one));
       step(place, [raw] { return raw->isWhole(); });
@@ -775,9 +942,82 @@ private:
         lamp(place + Vec3(0, 2, 0), i % 4 == 1 ? GREEN_LIGHT : VIOLET_LIGHT, 9);
     }
 
+    // đảo có trụ đá: đẩy cho đổ thành cầu bắc sang hồ gương
+    const float high = 39.4f;
+    isle(Vec3(46, high, -255.6f), 9, 9, 18, true);
+    crystal(Vec3(42.4f, high, -258.6f), 1.0f, PINK, PINK_LIGHT);
+    crystal(Vec3(49.6f, high, -258.6f), 1.0f, CYAN, CYAN_LIGHT);
+    flag(Vec3(46, high, -253.4f), 21.8f);
+    flags.back().drop = 26; // cầu trượt phía sau xuống rất thấp
+    const Vec3 tall(2.2f, 7.4f, 0.6f);
+    pillarHome = Vec3(46, high + tall.y / 2 + 0.03f, -259.0f);
+    Loose &post = addLoose(Stuff::STONE, brickMesh, Shape::box(tall), tall, pillarHome, 24);
+    post.model.color = {196, 200, 255};
+    pillar = post.body;
+    physics->addHinge(NO_BODY, pillar, Vec3(46, high + 0.05f, -259.3f), Vec3(1, 0, 0));
+    for (const float x : {-1.0f, 1.0f}) { // hai cọc chặn phía sau, để trụ chỉ đổ về trước
+      stone.box(Vec3(46 + x, high + 0.8f, -258.52f), Vec3(0.3f, 1.6f, 0.3f));
+      solid(Vec3(46 + x, high + 0.8f, -258.52f), Vec3(0.3f, 1.6f, 0.3f));
+    }
+    step(Vec3(46, high, -257));
+
+    // hồ gương: nước xâm xấp mắt cá, soi cả cực quang
+    isle(Vec3(46, high - 0.42f, -271), 11, 11, 19, true);
+    for (const float side : {-1.0f, 1.0f}) {
+      stone.box(Vec3(46 + side * 5.2f, high - 0.3f, -271), Vec3(0.7f, 0.7f, 11));
+      solid(Vec3(46 + side * 5.2f, high - 0.3f, -271), Vec3(0.7f, 0.7f, 11));
+    }
+    stone.box(Vec3(46, high - 0.32f, -265.85f), Vec3(10, 0.6f, 0.7f));
+    solid(Vec3(46, high - 0.32f, -265.85f), Vec3(10, 0.6f, 0.7f));
+    pool(Vec3(46, high - 0.12f, -271), 9.8f, 9.8f, 0.4f);
+    static const Color LOTUS[] = {PINK, CYAN, GREEN, VIOLET, AMBER};
+    for (int i = 0; i < 5; i++) { // hoa đăng thả trên mặt nước
+      const Vec3 place(46 + std::sin(i * 1.2566f) * 3.4f, high - 0.05f, -271 + std::cos(i * 1.2566f) * 3.4f);
+      Loose &lotus = addLoose(Stuff::GLASS, gemMesh, Shape::sphere(0.3f), Vec3(0.5f, 0.35f, 0.5f), place, 8);
+      lotus.model.color = LOTUS[i];
+      lotus.model.glow = 1;
+      lotus.model.castsShadow = false;
+      lamp(place + Vec3(0, 0.8f, 0), lightOf(LOTUS[i]), 7);
+      coin(place + Vec3(0, 0.1f, 0));
+    }
+    step(Vec3(46, high - 0.42f, -270), [this] { return true; });
+    planet(Vec3(56.5f, 45, -268), 2.4f, Stuff::CHROME);
+    planet(Vec3(35, 44, -276), 2.2f, Stuff::GLASS, {255, 220, 190});
+
+    // cầu trượt vàng: trơn tuột, lao thẳng xuống đích
+    slideTop = Vec3(46, high, -276.2f);
+    slideBottom = Vec3(46, high - 12, -308);
+    const Vec3 way = (slideBottom - slideTop).normalize();
+    const Quat tilt = Quat::around(Vec3(1, 0, 0), std::asin(way.y));
+    const float length = lengthOf(slideBottom - slideTop);
+    const Vec3 up = tilt.rotate(Vec3(0, 1, 0)), centre = (slideTop + slideBottom) * 0.5f - up * 0.2f;
+    Builder chute;
+    chute.box(Vec3(), Vec3(5, 0.4f, length));
+    for (const float side : {-1.0f, 1.0f})
+      chute.box(Vec3(side * 2.6f, 0.3f, 0), Vec3(0.3f, 1.0f, length));
+    Model &gold = fixed.emplace_back(centre, chute.build());
+    dress(gold, Stuff::GOLD);
+    gold.gloss = 0.94f;
+    gold.orientation = tilt;
+    gold.name = "cầu trượt vàng";
+    scene->addModel(&gold);
+    solid(centre, Vec3(5, 0.4f, length), tilt);
+    for (const float side : {-1.0f, 1.0f})
+      solid(centre + tilt.rotate(Vec3(side * 2.6f, 0.3f, 0)), Vec3(0.3f, 1.0f, length), tilt);
+    for (int i = 0; i < 7; i++) {
+      const float t = 0.12f + i * 0.13f;
+      coin(blend(slideTop, slideBottom, t) + Vec3(std::sin(i * 1.7f) * 1.5f, 0, 0));
+      if (i % 2)
+        lamp(blend(slideTop, slideBottom, t) + Vec3(i % 4 == 1 ? -2.2f : 2.2f, 1.6f, 0), lightOf(rainbow(i / 7.0f)), 8);
+    }
+    halo(blend(slideTop, slideBottom, 0.3f) + Vec3(0, 1.2f, 0));
+    halo(blend(slideTop, slideBottom, 0.75f) + Vec3(0, 1.2f, 0));
+    step(Vec3(46, high, -276.4f));
+    step(slideBottom);
+
     // đích
-    finish = Vec3(46, 39.5f, -257.4f);
-    isle(finish, 14, 13, 18, true);
+    finish = Vec3(46, high - 13, -318);
+    isle(finish, 14, 14, 20, true);
     crystal(finish + Vec3(-5.4f, 0, 4.6f), 1.3f, CYAN, CYAN_LIGHT);
     crystal(finish + Vec3(5.4f, 0, 4.6f), 1.3f, PINK, PINK_LIGHT);
     crystal(finish + Vec3(-5.4f, 0, -4.6f), 1.5f, GREEN, GREEN_LIGHT);
@@ -800,8 +1040,7 @@ private:
       scene->addModel(&finishRings[i]);
     }
     lamp(finish + Vec3(0, 3.4f, 1.6f), Vec3(1, 0.8f, 0.45f), 15);
-    ball(finish + Vec3(-3.4f, 1.1f, 4.4f), 1.1f, Stuff::GOLD);
-    ball(finish + Vec3(3.4f, 1.1f, 4.4f), 1.1f, Stuff::GLASS);
+    scatter(finish + Vec3(0, 0.1f, 4.4f), 8, 2.4f, 10, 55); // lao xuống húc tung đống cầu
     step(finish + Vec3(0, 0, 4));
     step(finish + Vec3(0, 0.25f, 0));
   }
@@ -813,9 +1052,9 @@ private:
   void buildScenery() {
     Builder clouds;
     Dice dice(3);
-    for (int i = 0; i < 150; i++) {
+    for (int i = 0; i < 180; i++) {
       const float t = dice.next();
-      const Vec3 near = blend(Vec3(0, 0, 10), Vec3(46, 22, -260), t);
+      const Vec3 near = blend(Vec3(0, 0, 10), Vec3(46, 26, -325), t);
       const float wide = dice.between(9, 26);
       clouds.color = shade({255, 255, 255}, dice.between(0.93f, 1));
       clouds.rock(Vec3(near.x + dice.between(-90, 90), near.y - 17 + dice.between(-3, 2), near.z + dice.between(-30, 30)), Vec3(wide, wide * 0.32f, wide * 0.75f), 900 + i, 9);
@@ -828,7 +1067,7 @@ private:
     scene->addModel(&sea);
     for (int i = 0; i < 16; i++) {
       const float t = i / 16.0f, side = i % 2 ? 1.0f : -1.0f;
-      const Vec3 near = blend(Vec3(0, 0, 0), Vec3(46, 36, -260), t);
+      const Vec3 near = blend(Vec3(0, 0, 0), Vec3(46, 36, -325), t);
       const Vec3 top = near + Vec3(side * dice.between(24, 52), dice.between(-6, 14), dice.between(-12, 12));
       const float wide = dice.between(5, 13);
       Builder &skin = i > 8 ? stone : grass;
@@ -924,8 +1163,14 @@ private:
     coinMesh = shape.build();
     gemMesh = makeCrystal(0.42f, 1.9f);
     ballMesh = std::make_shared<Mesh>(Mesh::createSphere(1, 22));
-    ballMesh->textures = nullptr;
-    haloMesh = makeRing(1.35f, 0.075f, 36, 6);
+    smallBall = std::make_shared<Mesh>(Mesh::createSphere(1, 14)); // cầu nhỏ thì ít mặt cho nhẹ
+    plainMesh = std::make_shared<Mesh>(Mesh::createBox(Vec3(1, 1, 1)));
+    crateMesh = std::make_shared<Mesh>(Mesh::createBox(Vec3(1, 1, 1)));
+    crateMesh->textures = planks;
+    brickMesh = std::make_shared<Mesh>(Mesh::createBox(Vec3(1, 1, 1)));
+    brickMesh->textures = onePicture(paintGround({226, 210, 190}, 12));
+    waterMesh = makeWater(10, 26, 5, 0.035f);
+    haloMesh = makeRing(1.35f, 0.075f, 28, 5);
     buildMorning();
     buildEvening();
     buildDusk();
@@ -949,7 +1194,7 @@ private:
   void sendHome() {
     const Flag &home = flags[flagNow];
     walk = shove = Vec3();
-    stun = 0;
+    stun = slide = 0;
     usedSecond = false;
     const Vec3 next = route[(std::min)(home.step + 1, route.size() - 1)].place() - home.place;
     player->teleport(home.place + Vec3(next.x, 0, next.z).normalize() * 1.3f + Vec3(0, 0.1f, 0)); // đứng trước cột cờ
@@ -976,6 +1221,11 @@ private:
       one.light.setIntensity(0);
     }
     light(flags[0]);
+    for (Loose &one : loose) { // dựng lại tường gạch, trụ đá, xếp cầu về chỗ cũ
+      physics->setPosition(one.body, one.home, one.turn);
+      physics->setVelocity(one.body, Vec3());
+    }
+    slide = 0;
     sendHome();
     say("Chặng 1: Đồi Sáng");
   }
@@ -998,15 +1248,15 @@ private:
       sparkle.burst(40);
       for (int k = 0; k < 3; k++)
         firework(flags[i].gem.position + Vec3((k - 1) * 3.0f, 2.5f + k % 2 * 1.5f, 0), rainbow(k / 3.0f + i * 0.2f));
-      static const char *NAMES[] = {"", "Chặng 2: Tàn Tích Chiều", "Dốc đá lăn", "Chặng 3: Đêm Pha Lê", "Sắp tới rồi!"};
-      say(NAMES[(std::min)(i, size_t{4})]);
+      static const char *NAMES[] = {"", "Chặng 2: Tàn Tích Chiều", "Dốc đá lăn", "Chặng 3: Đêm Pha Lê", "Cầu kính", "Đẩy trụ đá làm cầu"};
+      say(NAMES[(std::min)(i, size_t{5})]);
     }
   }
 
   void updateCoins() {
     for (size_t i = 0; i < coins.size(); i++) {
       Coin &one = coins[i];
-      if (one.taken)
+      if (one.taken || !isNear(one.model.position, 45))
         continue;
       one.model.orientation = Quat::around(Vec3(0, 1, 0), clock * 3 + i * 0.4f);
       const Vec3 d = player->getPosition() + Vec3(0, 0.95f, 0) - one.model.position;
@@ -1052,6 +1302,8 @@ private:
           for (float soon = 0.16f; soon < 0.3f; soon += 0.03f)
             dodge = dodge || gadget->touch(clock + soon, feet + wanted * soon);
       jump = dodge || (!under && far > 0.9f) || (way.y > 0.55f && far < 2.4f);
+    } else if (player->isSwimming()) {
+      jump = far < 2.0f || std::abs(player->getVelocity().z) + std::abs(player->getVelocity().x) < 0.6f; // tới bờ thì bật lên
     } else if (!usedSecond && airTime > 0.2f) {
       const float rise = player->getVelocity().y;
       // còn rơi được bao lâu nữa thì ngang tầm đích, và trong lúc đó bay được bao xa
@@ -1125,7 +1377,12 @@ private:
       player->launch(rise * 0.5f);
       holding = false;
     }
-    player->move(walk + shove, 0, seconds);
+    const bool swimming = player->isSwimming();
+    if (swimming) { // dưới nước thì nhảy lúc nào cũng được
+      airTime = 0;
+      usedSecond = holding = false;
+    }
+    player->move(walk + shove + (slide > 0 ? (slideBottom - slideTop).normalize() * slide : Vec3()), swimming && jumpHeld && !robot ? 1.0f : 0.0f, seconds);
 
     const bool now = player->isOnGround();
     if (now && airTime > 0.25f) {
@@ -1199,8 +1456,87 @@ private:
     }
   }
 
+  // đồ rời và mảnh vỡ: tiếng va, nước bắn, rơi mất thì trả về chỗ cũ
+  void updateLoose(float seconds) {
+    int heard = 0;
+    for (const PhysicsWorld::Contact &contact : physics->getContacts()) {
+      if (contact.speed < 1.4f || heard >= 4)
+        break; // xếp sẵn từ mạnh tới nhẹ
+      const auto a = looseOf.find(contact.a), b = looseOf.find(contact.b);
+      if (a == looseOf.end() && b == looseOf.end())
+        continue;
+      heard++;
+      const Stuff stuff = a != looseOf.end() ? a->second->stuff : b->second->stuff;
+      const auto &sound = stuff == Stuff::GLASS ? glassSound : stuff == Stuff::WOOD || stuff == Stuff::STONE ? woodSound : metalSound;
+      engine->audio.playAt(sound, contact.point, {std::clamp(contact.speed / 14, 0.05f, 0.7f), 0.9f + 0.08f * heard, false, 4, 32});
+      if (contact.speed > 5 && sound == metalSound) {
+        sparkle.position = contact.point;
+        sparkle.burst(6);
+      }
+    }
+    for (Loose &one : loose) {
+      const Vec3 &place = one.model.position;
+      if (const bool far = !isNear(one.home, 60) && !isNear(place, 60); far || one.resting) {
+        if (one.resting != far || (far && physics->isAwake(one.body)))
+          physics->setAwake(one.body, !far);
+        one.resting = far;
+        if (far)
+          continue;
+      }
+      if (place.y < one.home.y - 14) {
+        physics->setPosition(one.body, one.home + Vec3(0, 0.4f, 0), one.turn);
+        physics->setVelocity(one.body, Vec3());
+      }
+      const bool wet = physics->getWaterDepth(place) > 0;
+      if (wet && !one.wet && lengthOf(physics->getVelocity(one.body)) > 2.5f) {
+        splash.position = place;
+        splash.burst(10);
+      }
+      one.wet = wet;
+    }
+    for (const auto &gadget : gadgets)
+      if (const auto *tile = dynamic_cast<const Crumble *>(gadget.get()); tile && tile->justFell)
+        shatter(*tile);
+    for (Shard &shard : shards)
+      shard.left -= seconds;
+    while (!shards.empty() && shards.front().left <= 0) {
+      scene->removeModel(&shards.front().model);
+      physics->remove(shards.front().body);
+      shards.pop_front();
+    }
+    // nước trôi nhẹ. Lưới lặp sau mỗi 5 mét nên chỉ cần lắc quanh chỗ cũ
+    for (size_t i = 0; i < waters.size(); i++)
+      if (isNear(waters[i]->position, 40))
+        waters[i]->position.y = waterLevel[i] + 0.02f * std::sin(clock * 1.7f + i);
+
+    const bool swimming = player->isSwimming();
+    if (swimming != swam) {
+      swam = swimming;
+      splash.position = player->getPosition() + Vec3(0, 1.4f, 0);
+      splash.burst(swimming ? 40 : 16);
+      engine->audio.play(splashSound, {.volume = swimming ? 0.6f : 0.3f});
+    }
+    splash.update(seconds);
+  }
+  std::vector<float> waterLevel;
+
+  // đang trên cầu trượt vàng thì tuột xuống càng lúc càng nhanh
+  void updateSlide(float seconds) {
+    const Vec3 feet = player->getPosition();
+    const bool on = feet.z < slideTop.z - 0.4f && feet.z > slideBottom.z - 1 && std::abs(feet.x - slideTop.x) < 2.6f && feet.y < slideTop.y + 0.6f;
+    if (on && player->isOnGround())
+      slide = (std::min)(15.0f, slide + seconds * 11);
+    else if (!on)
+      slide = (std::max)(0.0f, slide - seconds * 14);
+    if (slide > 5 && on) {
+      sparkle.position = feet + Vec3(0, 0.1f, 0);
+      sparkle.direction = Vec3(0, 0.6f, 1);
+      sparkle.burst(1);
+    }
+  }
+
   void updateFall(float seconds) {
-    if (!returning && state == State::PLAY && player->getPosition().y < flags[flagNow].place.y - 9) {
+    if (!returning && state == State::PLAY && player->getPosition().y < flags[flagNow].place.y - flags[flagNow].drop) {
       returning = true;
       falls++;
       if (robot)
@@ -1250,6 +1586,10 @@ private:
       knight->play("Cheer", 0.3f);
     else if (stun > 0)
       knight->play("Hit_A", 0.08f, false);
+    else if (slide > 4)
+      knight->play("Sit_Floor_Idle", 0.15f);
+    else if (player->isSwimming())
+      knight->play("Walking_B", 0.25f, true, 0.8f);
     else if (airTime > 0.1f)
       knight->play("Jump_Idle", 0.12f);
     else
@@ -1272,16 +1612,26 @@ private:
       blob.put(below->point, Vec3(0, 1, 0), 1.0f, 0, 0.8f);
   }
 
+  // Đường dài hơn ba trăm mét. Thứ ở xa thì để yên, vì vật nào nhúc nhích là phải gửi lại cho card.
+  bool isNear(const Vec3 &place, float reach = 62) const {
+    const Vec3 d = place - camera.pos;
+    return d.x * d.x + d.z * d.z < reach * reach;
+  }
+
   // những thứ chỉ để ngắm: cầu lơ lửng, vòng sáng, đèn lồng, đèn quét, pháo hoa, cực quang
   void updateShow(float seconds) {
     const float night = smoothStep((hour - 18.4f) / 1.6f), dusk = smoothStep((hour - 16) / 1.2f);
     for (size_t i = 0; i < floaters.size(); i++) {
       auto &[model, home, pace] = floaters[i];
+      if (!isNear(home))
+        continue;
       model->position = home + Vec3(0, 0.45f * std::sin(clock * 0.8f + home.z), 0);
       if (pace < 0)
         model->orientation = Quat::around(Vec3(0, 1, 0), clock * 0.5f + home.z) * Quat::around(Vec3(1, 0, 0), 1.15f + 0.25f * std::sin(clock * 0.6f + home.x));
     }
     for (Halo &one : halos) {
+      if (!isNear(one.ring.position))
+        continue;
       one.ring.color = rainbow(one.hue + clock * 0.1f, 0.05f);
       one.ring.glow = 0.25f + 0.85f * (1 - one.rest);
       const float size = 1 + 0.05f * std::sin(clock * 3 + one.hue * 20) + one.rest * 0.4f;
@@ -1289,8 +1639,10 @@ private:
     }
     for (size_t i = 0; i < lanterns.size(); i++) {
       const float lane = i * 0.618f - std::floor(i * 0.618f), rise = std::fmod(clock * 0.028f + i * 0.271f, 1.0f);
-      const Vec3 along = blend(Vec3(0, 4, -86), Vec3(46, 26, -262), static_cast<float>(i) / lanterns.size());
+      const Vec3 along = blend(Vec3(0, 4, -86), Vec3(46, 28, -322), static_cast<float>(i) / lanterns.size());
       lanterns[i].visible = dusk > 0.05f;
+      if (!isNear(along, 75))
+        continue;
       lanterns[i].glow = 0.9f * dusk;
       lanterns[i].position = along + Vec3((lane - 0.5f) * 58 + std::sin(clock * 0.3f + i) * 1.5f, -14 + rise * 44, std::sin(i * 2.4f) * 14);
       lanterns[i].orientation = Quat::around(Vec3(0, 1, 0), clock * 0.3f + i) * Quat::around(Vec3(1, 0, 0), 0.12f * std::sin(clock + i));
@@ -1399,6 +1751,10 @@ public:
     struct Note {
       float at, pitch;
     };
+    glassSound = soundOf(Synth::BELL, 0.9f, 98);
+    metalSound = soundOf(Synth::BELL, 0.8f, 82);
+    woodSound = soundOf(Synth::HIT, 0.25f, 55);
+    splashSound = soundOf(Synth::WIND, 0.6f, 80);
     const auto tune = [](std::initializer_list<Note> notes, float seconds) {
       Synth synth(seconds);
       for (const auto &[at, pitch] : notes)
@@ -1420,7 +1776,12 @@ public:
     scene->set_camera(&camera);
     physics = std::make_unique<PhysicsWorld>(Vec3(0, -GRAVITY, 0));
     buildCourse();
-    player = std::make_unique<Character>(*physics, flags[0].place + Vec3(0, 0.2f, 0));
+    physics->setCollision("thanh quay", "người", false);
+    physics->setCollision("mảnh vỡ", "người", false);
+    Character::Settings body;
+    body.group = "người";
+    body.strength = 900; // húc được tường gạch, xô đổ được trụ đá
+    player = std::make_unique<Character>(*physics, flags[0].place + Vec3(0, 0.2f, 0), body);
     knight = std::make_unique<AnimatedModel>(engine.assets.model("knight.glb"));
     knight->scale = 0.78f;
     for (const char *spare : {"1H_Sword_Offhand", "2H_Sword", "Badge_Shield", "Rectangle_Shield", "Spike_Shield", "Round_Shield", "1H_Sword"})
@@ -1439,6 +1800,14 @@ public:
     for (Model &part : knight->getParts())
       part.takesDecals = false;
 
+    splash.settings = Particles::dust();
+    splash.settings.colorStart = splash.settings.colorEnd = {214, 240, 255};
+    splash.settings.speed = {1.5f, 4.5f};
+    splash.settings.spread = 0.7f;
+    splash.settings.gravity = Vec3(0, -9, 0);
+    splash.settings.life = {0.4f, 0.9f};
+    splash.settings.alphaStart = 0.8f;
+    scene->addParticles(&splash);
     sparkle.settings.colorStart = {255, 236, 140};
     sparkle.settings.colorEnd = {255, 190, 60};
     confetti.settings.life = {1.6f, 3};
@@ -1485,11 +1854,15 @@ public:
     if (state == State::PLAY && !returning)
       raceTime += seconds;
     const Runner runner{player->getPosition(), player->isOnGround()};
+    // món máy chạy lại trước (80 mét) rồi đồ rời quanh nó mới dậy (60 mét), kẻo thanh quay nhảy cóc hất tung cả sân
     for (const auto &gadget : gadgets)
-      gadget->update(clock, seconds, runner);
+      if (const Vec3 *place = gadget->where(); !place || isNear(*place, 80))
+        gadget->update(clock, seconds, runner);
     physics->step(seconds);
     movePlayer(seconds);
     meetGadgets(seconds);
+    updateSlide(seconds);
+    updateLoose(seconds);
     updateFlags();
     updateCoins();
     updateFall(seconds);
@@ -1521,7 +1894,8 @@ public:
     updateShow(seconds);
     noticeLeft -= seconds;
     for (Flag &one : flags)
-      one.gem.orientation = Quat::around(Vec3(0, 1, 0), clock * 1.4f);
+      if (isNear(one.place))
+        one.gem.orientation = Quat::around(Vec3(0, 1, 0), clock * 1.4f);
     finishGem.position = finish + Vec3(0, 2.9f + 0.2f * std::sin(clock * 1.6f), 0);
     finishGem.orientation = Quat::around(Vec3(0, 1, 0), clock);
     for (int i = 0; i < 2; i++) {

@@ -628,6 +628,57 @@ static void testSameLight() {
   });
 }
 
+// Hồ nước sâu 4 mét: gỗ nổi, thép chìm, người bơi, nước chảy thì cuốn đồ theo
+static void testWater() {
+  PhysicsWorld world;
+  addFloor(world);
+  world.addWater(Vec3(0, 2, 0), Vec3(30, 4, 30));
+  world.addWater(Vec3(40, 2, 0), Vec3(20, 4, 30), Vec3(1.5f, 0, 0));
+  const auto drop = [&](float mass, const Vec3 &at, float floats = 1) {
+    BodySettings settings = moving(Motion::FREE);
+    settings.mass = mass;
+    settings.floats = floats;
+    return world.add(Shape::box(Vec3(1, 1, 1)), at, {}, settings);
+  };
+  const BodyId wood = drop(400, Vec3(-3, 6, 0)), steel = drop(4000, Vec3(3, 6, 0)), forced = drop(400, Vec3(6, 6, 0), 0), drifting = drop(400, Vec3(36, 5, 0));
+  Character swimmer(world, Vec3(0, 1, 6));
+  for (int i = 0; i < 60 * 8; i++) {
+    swimmer.move(Vec3(), 0, STEP);
+    world.step(STEP);
+  }
+  check("nước: gỗ nổi, chìm chừng bốn phần mười", near(world.getPosition(wood).y, 4.1f, 0.12f));
+  check("nước: thép chìm xuống đáy", world.getPosition(steel).y < 0.6f);
+  check("nước: floats = 0 thì nhẹ mấy cũng chìm", world.getPosition(forced).y < 0.6f);
+  check("nước: chảy thì cuốn đồ theo", world.getPosition(drifting).x > 40);
+  check("nước: người tự nổi, đầu trên mặt nước", swimmer.isSwimming() && near(swimmer.getPosition().y, 4 - 1.8f * 0.74f, 0.15f));
+  check("nước: hỏi độ sâu", near(world.getWaterDepth(Vec3(0, 1, 0)), 3, 1e-3f) && world.getWaterDepth(Vec3(0, 5, 0)) == 0 && world.getWaterDepth(Vec3(20, 1, 0)) == 0);
+  world.setAwake(drifting, false); // cho ngủ thì nước cũng để yên, gọi dậy thì lại trôi
+  const float place = world.getPosition(drifting).x;
+  for (int i = 0; i < 30; i++)
+    world.step(STEP);
+  const bool still = !world.isAwake(drifting) && world.getPosition(drifting).x == place;
+  world.setAwake(drifting, true);
+  for (int i = 0; i < 30; i++)
+    world.step(STEP);
+  check("cho vật ngủ thì đứng yên, gọi dậy thì chạy tiếp", still && world.getPosition(drifting).x > place + 0.05f);
+  const float before = swimmer.getPosition().x;
+  for (int i = 0; i < 60; i++) {
+    swimmer.move(Vec3(4, 0, 0), 0, STEP);
+    world.step(STEP);
+  }
+  check("nước: bơi chậm hơn chạy", near(swimmer.getPosition().x - before, 2.4f, 0.3f));
+  world.add(Shape::box(Vec3(4, 4.3f, 4)), Vec3(0, 2.15f, 12), {}, moving(Motion::FIXED)); // bờ cao hơn mặt nước ba tấc
+  world.add(Shape::box(Vec3(4, 6, 4)), Vec3(-10, 3, 12), {}, moving(Motion::FIXED));      // bờ cao hai mét
+  Character climber(world, Vec3(0, 2.7f, 7)), blocked(world, Vec3(-10, 2.7f, 7));
+  for (int i = 0; i < 60 * 3; i++) {
+    climber.move(Vec3(0, 0, i < 120 ? 4.0f : 0.0f), 0, STEP);
+    blocked.move(Vec3(0, 0, i < 120 ? 4.0f : 0.0f), 0, STEP);
+    world.step(STEP);
+  }
+  check("nước: bơi vào bờ thấp thì tự trèo lên", climber.isOnGround() && !climber.isSwimming() && near(climber.getPosition().y, 4.3f, 0.06f));
+  check("nước: bờ cao thì không trèo được", blocked.isSwimming() && blocked.getPosition().y < 3.5f);
+}
+
 // Bóng của đèn đứng yên được giữ lại qua các khung. Vật quanh nó nhúc nhích thì phải tính lại, ra đúng như
 // một bộ vẽ mới tinh.
 static void testLampShadowReuse() {
@@ -711,7 +762,7 @@ int main() {
       {"vật lý", testPhysicsEdges}, {"nhân vật", testCharacter}, {"màn chuyển động", testStageMotion}, {"hành vi", testBehaviors},
       {"ván lưu", testProgress}, {"phím", testInput}, {"tiếng", testVoices}, {"động tác đè", testOverlay},
       {"lật gương", testMirror}, {"chỉnh số", testTuning}, {"cùng ánh sáng", testSameLight}, {"khói và kính", testSmokeBehindGlass},
-      {"bóng đèn", testLampShadowReuse}, {"cửa sổ công cụ", testToolWindows}};
+      {"nước", testWater}, {"bóng đèn", testLampShadowReuse}, {"cửa sổ công cụ", testToolWindows}};
   for (const auto &[name, test] : TESTS)
     try {
       test();

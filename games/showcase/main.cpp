@@ -1,10 +1,9 @@
 /**
- * Khúc phim ngắn phô diễn engine: ngôi đền trên biển, từ hoàng hôn tới đêm trăng.
- * Camera tự bay, hết phim thì chiếu lại. Bật sẵn path tracing, F6 để so với cách vẽ thường.
- * Bấm W A S D bất cứ lúc nào là cầm được hiệp sĩ: Space nhảy, Ctrl chạy, chuột trái hay F chém. Chém vào khối
- * pha lê thì tượng thức dậy và tường nổ. Enter để xem phim tiếp.
- * C cầm camera tự bay (W A S D, Space lên, Shift xuống, Ctrl nhanh), bấm C lần nữa thì phim chạy tiếp.
- * R chiếu lại từ đầu, H ẩn hiện chú thích, P dừng phim.
+ * Sân chơi phô diễn engine: ngôi đền trên biển, chiều xuống dần thành đêm trăng. Vào là cầm hiệp sĩ luôn.
+ * W A S D đi, Space nhảy và bơi, Ctrl chạy, chuột trái hay F chém, chuột phải hay E ném cầu.
+ * Thùng, cầu kính, cầu kim loại, chuông, đèn treo, quả tạ, hàng đá đổ... cái gì cũng xô, chém, ném trúng được.
+ * Thùng đỏ thì nổ. Chém vào khối pha lê thì tượng thức dậy và phá tung bức tường cuối đền.
+ * C bay camera tự do, R làm lại từ đầu. Bật sẵn path tracing, F6 để so với cách vẽ thường.
  */
 #include "engine/anim/AnimatedModel.h"
 #include "engine/app/Game.h"
@@ -18,131 +17,14 @@
 #include <array>
 #include <deque>
 #include <future>
+#include <unordered_map>
 
 static const float PI = 3.14159265f;
 static const float FLOOR = 2.5f;                  // nền đền cao hơn mặt biển chừng này
 static const Vec3 HEART(0, FLOOR + 4.6f, -16);    // tâm khối pha lê
-static const float BLAST = 43.5f, ENDING = 69;    // giây thứ mấy trong phim
+static const float BLAST = 43.5f; // đồng hồ của ngôi đền chỉ tới đây thì tường nổ
 
-struct View {
-  float time;
-  Vec3 place, look;
-  float lens = 1.0f; // góc nhìn dọc, radian
-};
-
-// một cảnh quay liền mạch, sang cảnh kế thì cắt
-struct Shot {
-  std::string caption;
-  float mist; // sương dày cỡ nào: trong đền cần để thấy tia nắng, ngoài trời thì loãng cho nét
-  std::vector<View> keys;
-
-  static Vec3 curve(const Vec3 &a, const Vec3 &b, const Vec3 &c, const Vec3 &d, float t) {
-    return (b * 2 + (c - a) * t + (a * 2 - b * 5 + c * 4 - d) * (t * t) + (b * 3 - a - c * 3 + d) * (t * t * t)) * 0.5f;
-  }
-
-  View at(float time) const {
-    size_t i = 0;
-    while (i + 2 < keys.size() && keys[i + 1].time < time)
-      i++;
-    const View &b = keys[i], &c = keys[i + 1], &a = keys[i ? i - 1 : 0], &d = keys[(std::min)(i + 2, keys.size() - 1)];
-    const float t = std::clamp((time - b.time) / (c.time - b.time), 0.0f, 1.0f);
-    return {time, curve(a.place, b.place, c.place, d.place, t), curve(a.look, b.look, c.look, d.look, t), b.lens + (c.lens - b.lens) * smoothStep(t)};
-  }
-};
-
-static const std::vector<Shot> &film() {
-  static const std::vector<Shot> shots = {
-      {"mặt nước soi bóng", 0,
-       {{0, Vec3(-46, 1.2f, 46), Vec3(-90, 9, 30), 0.95f},
-        {4, Vec3(-34, 1.5f, 47), Vec3(-30, 7, 0), 0.95f},
-        {8, Vec3(-16, 2.6f, 46), Vec3(-3, 8, 0), 0.95f},
-        {11.6f, Vec3(-1, 5, 36), Vec3(0, 8, -6), 1.0f}}},
-      {"tia nắng qua khe cửa", 0.13f,
-       {{11.6f, Vec3(2.6f, FLOOR + 1.1f, 23), Vec3(0, FLOOR + 3, 8), 1.05f},
-        {16, Vec3(-2.4f, FLOOR + 1.7f, 15.5f), Vec3(0.4f, FLOOR + 2.6f, 2), 1.05f},
-        {20, Vec3(2.2f, FLOOR + 2.0f, 7.5f), Vec3(0, FLOOR + 3.2f, -8), 1.05f},
-        {24, Vec3(0.6f, FLOOR + 2.4f, 1.5f), Vec3(0, FLOOR + 4.2f, -16), 1.0f}}},
-      {"vàng, pha lê, ngày sang đêm", 0,
-       {{24, HEART + Vec3(-4.3f, -2.6f, 6.2f), HEART, 0.95f},
-        {27.5f, HEART + Vec3(-2.4f, -1.6f, 7.2f), HEART + Vec3(0, 0.2f, 0), 0.9f},
-        {31.5f, HEART + Vec3(2.2f, 0.6f, 7.0f), HEART, 0.85f},
-        {35.6f, HEART + Vec3(4.3f, 2.4f, 5.6f), HEART, 0.8f}}},
-      {"nhân vật có xương, lửa thật", 0,
-       {{35.6f, Vec3(-1.9f, FLOOR + 1.0f, -8.4f), Vec3(0.1f, FLOOR + 1.35f, -5), 0.85f},
-        {39.4f, Vec3(-1.0f, FLOOR + 1.35f, -7.9f), Vec3(0, FLOOR + 1.45f, -5), 0.8f}}},
-      {"", 0,
-       {{39.4f, Vec3(2.7f, FLOOR + 0.45f, 0.6f), Vec3(0, FLOOR + 4.4f, -14), 1.15f},
-        {43.4f, Vec3(1.5f, FLOOR + 0.7f, -0.8f), Vec3(0, FLOOR + 4.8f, -16), 1.05f}}},
-      {"vật lý, quay chậm", 0,
-       {{43.4f, Vec3(-6.5f, FLOOR + 1.0f, -45), Vec3(0, FLOOR + 5.2f, -25), 0.8f},
-        {47.6f, Vec3(-3.4f, FLOOR + 1.6f, -41.5f), Vec3(0.4f, FLOOR + 4.6f, -25), 0.86f}}},
-      {"trăng soi qua lỗ thủng", 0,
-       {{47.6f, Vec3(-1.4f, FLOOR + 2.4f, 1.5f), Vec3(0, FLOOR + 5, -20), 1.05f},
-        {51, Vec3(1.6f, FLOOR + 7.8f, -9), Vec3(1, FLOOR + 5.5f, -40), 1.1f},
-        {55, Vec3(2.0f, FLOOR + 9.6f, -22), Vec3(4, FLOOR + 3.5f, -56), 1.15f}}},
-      {"đèn, trăng và biển đêm", 0,
-       {{55, Vec3(-22, 2.6f, -48), Vec3(-2, 7.5f, -16), 0.95f},
-        {59.5f, Vec3(2, 5.5f, -53), Vec3(0, 8.5f, -14), 0.95f},
-        {64, Vec3(27, 9.5f, -44), Vec3(0, 9.5f, -10), 0.95f},
-        {ENDING, Vec3(40, 14, -30), Vec3(0, 10.5f, -8), 0.95f}}},
-  };
-  return shots;
-}
-
-// nhạc cả phim, tính bằng công thức, các mốc khớp với chỗ cắt cảnh
-static std::shared_ptr<const Sound> compose() {
-  Synth tune(ENDING + 1.5f);
-  struct Chord {
-    float start, end;
-    std::array<int, 4> notes; // nốt đầu là bè trầm
-  };
-  static const Chord CHORDS[] = {
-      {0, 6.2f, {38, 57, 62, 65}},      {5.8f, 12, {34, 58, 62, 65}},     {11.6f, 15.2f, {41, 57, 60, 65}},
-      {14.7f, 18.3f, {36, 55, 60, 64}}, {17.8f, 21.4f, {38, 57, 62, 65}}, {20.9f, 24.6f, {34, 58, 62, 65}},
-      {24, 27.5f, {43, 58, 62, 67}},    {27, 30.5f, {41, 57, 62, 65}},    {30, 33.2f, {39, 58, 63, 67}},
-      {32.7f, 36, {33, 57, 61, 64}},    {35.6f, 39.8f, {38, 57, 62, 65}}, {39.4f, 43.4f, {33, 57, 61, 67}},
-      {45.6f, 48.8f, {34, 58, 62, 65}}, {48.3f, 51.5f, {36, 60, 64, 67}}, {51, 55.4f, {38, 62, 66, 69}},
-      {55, 58.6f, {38, 57, 62, 66}},    {58.2f, 61.8f, {33, 57, 61, 64}}, {61.4f, 65, {35, 59, 62, 66}},
-      {64.6f, 70, {31, 59, 62, 67}},
-  };
-  for (const Chord &chord : CHORDS) {
-    const float length = chord.end - chord.start;
-    const bool grand = chord.start > 45;
-    tune.add(Synth::BASS, chord.start, length + 0.5f, static_cast<float>(chord.notes[0]), 0.5f);
-    for (int i = 1; i < 4; i++) {
-      const float side = (i - 2) * 0.55f;
-      tune.add(Synth::PAD, chord.start, length + 0.6f, static_cast<float>(chord.notes[i]), 0.17f, side);
-      if (chord.start >= 24)
-        tune.add(Synth::CHOIR, chord.start, length + 0.6f, static_cast<float>(chord.notes[i] + (grand ? 12 : 0)), grand ? 0.2f : 0.12f, -side);
-    }
-    // đàn gảy rải từng nốt của hợp âm
-    if (chord.start > 11 && chord.start < 35) {
-      static const int WALK[] = {1, 2, 3, 2, 1, 3, 2, 3};
-      int k = 0;
-      for (float t = chord.start; t < chord.end - 0.5f; t += 0.3875f, k++)
-        tune.add(Synth::PLUCK, t, 1.4f, static_cast<float>(chord.notes[WALK[k % 8]] + 12), 0.13f, k % 2 ? 0.5f : -0.5f);
-    }
-    if (grand) {
-      int k = 0;
-      for (float t = chord.start; t < chord.end - 0.6f; t += 0.45f, k++)
-        tune.add(Synth::BELL, t, 2.4f, static_cast<float>(chord.notes[1 + (k * 2) % 3] + 24), 0.07f, std::sin(k * 1.3f) * 0.7f);
-    }
-  }
-  for (const auto &[start, note] : {std::pair(1.0f, 81), std::pair(2.6f, 77), std::pair(4.4f, 74), std::pair(7.0f, 77), std::pair(9.0f, 74)})
-    tune.add(Synth::BELL, start, 3, static_cast<float>(note), 0.14f, 0.3f);
-  // trống dồn trước lúc nổ
-  for (float t = 35.6f, gap = 0.775f; t < 42.7f; t += gap, gap = (std::max)(0.19f, gap * 0.92f))
-    tune.add(Synth::BOOM, t, 0.7f, 31, 0.3f + (t - 35.6f) * 0.03f);
-  tune.add(Synth::RISE, 38.6f, BLAST - 38.6f - 0.15f, 45, 0.55f);
-  tune.echo(0.42f, 2.8f);
-  tune.press(2.6f);
-  tune.add(Synth::BOOM, BLAST, 4, 24, 0.9f);
-  tune.add(Synth::BOOM, 51, 2.5f, 26, 0.6f);
-  tune.add(Synth::BOOM, 55, 2.5f, 26, 0.5f);
-  return tune.finish(0.85f);
-}
-
-// Nhạc nền lúc người xem cầm hiệp sĩ, lặp mãi. grand: sau khi tường đã nổ.
+// Nhạc nền, lặp mãi. grand: sau khi tường đã nổ.
 static std::shared_ptr<const Sound> composeLoop(bool grand) {
   static const int CALM[4][4] = {{38, 57, 62, 65}, {34, 58, 62, 65}, {41, 57, 60, 65}, {36, 55, 60, 64}};
   static const int GRAND[4][4] = {{38, 57, 62, 66}, {33, 57, 61, 64}, {35, 59, 62, 66}, {31, 59, 62, 67}};
@@ -183,20 +65,32 @@ private:
   Engine *engine = nullptr;
   Scene *scene = nullptr;
   Camera camera;
-  std::future<std::shared_ptr<const Sound>> composing;
-  bool started = false, free = false, captions = true, stopped = false;
+  bool started = false, free = false;
   int lastPicture = -1;
-  float time = 0;      // giây trong phim
+  float time = 12;     // đồng hồ của ngôi đền: chiều, tối, thức dậy, nổ
   float world = 0;     // giây trong thế giới, quay chậm thì trôi chậm
   float flash = 0, shake = 0, power = 0;
-  bool blasted = false, struck = false, swung = false;
-  std::shared_ptr<const Font> small, big;
-  std::shared_ptr<const Sound> stone, splash, clank, whoosh;
+  bool blasted = false, struck = false;
+  std::shared_ptr<const Font> small;
+  std::shared_ptr<const Sound> stone, splash, clank, whoosh, wood, glass, bell, boom;
 
-  struct Block {
+  enum class Kind { STONE, WOOD, METAL, GLASS, LAMP, BARREL, BELL };
+
+  // một món rời: xô, chém, ném trúng thì văng
+  struct Toy {
     Model model;
     BodyId body = NO_BODY;
-    bool wet = false;
+    Kind kind = Kind::WOOD;
+    bool wall = false;            // viên đá của bức tường cuối đền, chưa nổ thì chưa đụng được
+    bool wet = false, gone = false;
+    PointLight *light = nullptr;  // đèn treo, cầu sáng thì mang theo ánh sáng
+  };
+
+  struct Rope { // dây treo từ một điểm cố định xuống một món
+    Vec3 top;
+    Toy *toy;
+    Vec3 hook; // chỗ buộc dây trên món đó
+    Model model;
   };
 
   struct Brazier {
@@ -214,7 +108,13 @@ private:
 
   std::unique_ptr<PhysicsWorld> physics;
   std::deque<Model> fixed;
-  std::deque<Block> blocks;
+  std::deque<Toy> toys;
+  std::deque<Rope> ropes;
+  std::deque<PointLight> toyLights;
+  std::unordered_map<BodyId, Toy *> toyOf;
+  std::vector<Toy *> thrown; // cầu đã ném, nhiều quá thì cất quả cũ nhất
+  int throws = 0;
+  std::shared_ptr<Mesh> ballMesh, boxMesh, drumMesh, barrelMesh;
   std::deque<Brazier> braziers;
   std::deque<Shard> shards;
   std::array<Model, 3> rings;
@@ -223,13 +123,14 @@ private:
   Particles motes, sparks{Particles::sparks()}, dust{Particles::dust()}, spray, gather;
   std::unique_ptr<AnimatedModel> knight;
 
-  // người xem cầm hiệp sĩ. player phải mất trước thế giới vật lý nên khai sau nó.
+  // player phải mất trước thế giới vật lý nên khai sau nó
   static constexpr float WAITING = 36, SETTLED = 59; // đồng hồ của cảnh đứng chờ ở đây trước khi chém, và sau khi mọi thứ xong
-  bool playing = false, awake = false, swordLanded = true;
+  bool awake = false, swordLanded = true;
   std::unique_ptr<Character> player;
   CameraRig rig;
   Vec3 walk;
-  float facing = 0, airTime = 0, viewDistance = 4.4f, sink = 0, skyTime = 0;
+  bool swam = false;
+  float facing = 0, airTime = 0, viewDistance = 4.6f, skyTime = 12, hint = 9;
   std::future<std::array<std::shared_ptr<const Sound>, 3>> extras;
   std::array<std::shared_ptr<const Sound>, 3> tracks; // êm, hào hùng, cú đánh
   VoiceId music = NO_VOICE;
@@ -288,8 +189,11 @@ private:
     Dice dice(11);
     for (int i = 0; i < 34; i++) {
       const float angle = i * 0.1848f + dice.between(-0.05f, 0.05f), wide = dice.between(2, 5.5f);
-      rocks.rock(Vec3(std::sin(angle) * dice.between(15.5f, 19), dice.between(-0.6f, 0.6f), std::cos(angle) * dice.between(29, 35)),
-                 Vec3(wide, dice.between(1.6f, 4), wide * dice.between(0.7f, 1.2f)), 40 + i);
+      const Vec3 place(std::sin(angle) * dice.between(15.5f, 19), dice.between(-0.6f, 0.6f), std::cos(angle) * dice.between(29, 35));
+      const Vec3 size(wide, dice.between(1.6f, 4), wide * dice.between(0.7f, 1.2f));
+      if (place.z > 0 && std::abs(place.x) < 11.5f)
+        continue; // chừa bậc thềm cho người bơi leo lên
+      rocks.rock(place, size, 40 + i);
     }
     for (int i = 0; i < 12; i++) {
       const float angle = 0.4f + i * 0.52f, away = dice.between(120, 190), wide = dice.between(18, 46);
@@ -551,14 +455,160 @@ private:
     }
   }
 
+  // ---------------------------- đồ để nghịch ----------------------------
+
+  Toy &addToy(Kind kind, std::shared_ptr<Mesh> mesh, const Shape &shape, const Vec3 &scale, const Color &color, const Vec3 &place, float mass,
+              const Quat &turn = {}) {
+    Toy &toy = toys.emplace_back();
+    toy.kind = kind;
+    toy.model.mesh = std::move(mesh);
+    toy.model.scale = scale;
+    toy.model.color = color;
+    static const char *NAMES[] = {"đá", "thùng gỗ", "cầu kim loại", "cầu thủy tinh", "đèn", "thùng nổ", "chuông"};
+    toy.model.name = NAMES[static_cast<int>(kind)];
+    BodySettings settings;
+    settings.mass = mass;
+    settings.friction = kind == Kind::STONE ? 0.9f : 0.55f;
+    settings.bounce = kind == Kind::GLASS ? 0.45f : kind == Kind::METAL ? 0.25f : 0.05f;
+    settings.floats = kind == Kind::STONE ? 0.0f : 1.0f; // tường nhẹ cho dễ bay, nhưng rơi xuống biển thì phải chìm
+    toy.body = physics->add(shape, place, turn, settings);
+    physics->attach(toy.body, toy.model);
+    toyOf[toy.body] = &toy;
+    scene->addModel(&toy.model);
+    return toy;
+  }
+
+  Toy &addBall(Kind kind, float radius, const Vec3 &place, const Color &color = {226, 232, 240}) {
+    const float volume = 4.19f * radius * radius * radius;
+    Toy &toy = addToy(kind, ballMesh, Shape::sphere(radius), Vec3(radius, radius, radius), color, place, volume * (kind == Kind::METAL ? 1400 : 500));
+    if (kind == Kind::METAL)
+      toy.model.gloss = 1;
+    else if (kind == Kind::GLASS)
+      toy.model.refraction = 1.5f;
+    return toy;
+  }
+
+  PointLight &giveLight(Toy &toy, const Color &color, float radius, float power, bool shadows = false) {
+    PointLight &light = toyLights.emplace_back(toy.model.position, radius, Vec3(color.r / 255.0f, color.g / 255.0f, color.b / 255.0f), power);
+    light.setShadows(shadows);
+    scene->addLight(&light);
+    toy.light = &light;
+    toy.model.castsShadow = false;
+    return light;
+  }
+
+  void hang(Toy &toy, const Vec3 &top, const Vec3 &hook) {
+    physics->addBallJoint(NO_BODY, toy.body, top);
+    Rope &rope = ropes.emplace_back();
+    rope.top = top;
+    rope.toy = &toy;
+    rope.hook = hook;
+    rope.model.mesh = drumMesh;
+    rope.model.color = {70, 60, 52};
+    rope.model.castsShadow = false;
+    rope.model.name = "dây treo";
+    scene->addModel(&rope.model);
+  }
+
+  void buildToys() {
+    ballMesh = std::make_shared<Mesh>(Mesh::createSphere(1, 20));
+    boxMesh = std::make_shared<Mesh>(Mesh::createBox(Vec3(1, 1, 1)));
+    boxMesh->textures = onePicture(paintPlanks({196, 146, 92}, 4));
+    drumMesh = std::make_shared<Mesh>(Mesh::createCylinder(0.5f, 1, 16));
+    const Color GOLD{255, 200, 100}, CHROME{226, 232, 240}, COPPER{240, 150, 110}, CLEAR{236, 248, 255};
+    const auto crate = [&](const Vec3 &place, float size) { return &addToy(Kind::WOOD, boxMesh, Shape::box(Vec3(size, size, size)), Vec3(size, size, size), {255, 255, 255}, place, 380 * size * size * size); };
+
+    // kim tự tháp thùng gỗ, bên trái lối vào
+    for (int row = 0; row < 4; row++)
+      for (int i = 0; i < 4 - row; i++)
+        crate(Vec3(-3.4f + (i - (3 - row) / 2.0f) * 0.78f, FLOOR + 0.38f + row * 0.76f, 17.2f), 0.75f);
+
+    // đống cầu kim loại, thủy tinh, bên phải lối vào
+    const struct {
+      Kind kind;
+      Color color;
+    } LOOKS[] = {{Kind::METAL, CHROME}, {Kind::GLASS, CLEAR}, {Kind::METAL, GOLD}, {Kind::GLASS, {255, 206, 224}}, {Kind::METAL, COPPER}, {Kind::GLASS, {198, 255, 214}}};
+    Dice dice(41);
+    for (int i = 0; i < 14; i++) {
+      const auto &look = LOOKS[i % 6];
+      const float radius = dice.between(0.26f, 0.5f);
+      addBall(look.kind, radius, Vec3(3.2f + dice.between(-1.3f, 1.3f), FLOOR + radius + (i / 5) * 1.0f, 17.4f + dice.between(-1.6f, 1.6f)), look.color);
+    }
+
+    // hàng đá đổ domino, uốn theo lòng điện, cuối hàng là quả cầu vàng
+    for (int i = 0; i < 24; i++) {
+      const float t = i / 23.0f, z = 11.6f - t * 13.2f, x = 2.3f * std::sin(t * PI * 1.5f + 0.4f);
+      const float slope = 2.3f * std::cos(t * PI * 1.5f + 0.4f) * PI * 1.5f / 13.2f;
+      const Vec3 size(0.72f, 1.25f, 0.15f);
+      Toy &slab = addToy(Kind::STONE, i % 2 ? marbleMesh : darkMesh, Shape::box(size), size, {255, 255, 255}, Vec3(x, FLOOR + 0.625f, z), 26, Quat::around(Vec3(0, 1, 0), -std::atan(slope)));
+      slab.model.gloss = 0.5f;
+    }
+    addBall(Kind::METAL, 0.62f, Vec3(-1.75f, FLOOR + 0.62f, -2.9f), GOLD);
+
+    // tháp trống đá ở hai lối bên
+    for (const auto &[x, z] : {std::pair(8.0f, 9.0f), std::pair(-8.0f, 5.0f), std::pair(8.0f, -3.0f)})
+      for (int i = 0; i < 5; i++)
+        addToy(Kind::STONE, drumMesh, Shape::cylinder(0.55f, 0.8f), Vec3(1.1f, 0.8f, 1.1f), i % 2 ? Color{214, 200, 176} : Color{176, 160, 140}, Vec3(x, FLOOR + 0.4f + i * 0.81f, z), 60);
+
+    // thùng nổ
+    Builder shape;
+    shape.color = {206, 40, 34};
+    shape.tube(Vec3(0, -0.5f, 0), 0.34f, 0.34f, 1, 14);
+    shape.color = {250, 214, 70};
+    shape.tube(Vec3(0, -0.12f, 0), 0.352f, 0.352f, 0.26f, 14);
+    barrelMesh = shape.build();
+    for (const Vec3 &place : {Vec3(-3.4f, 0, 19), Vec3(-4.6f, 0, 16.2f), Vec3(8.0f, 0, 6.6f), Vec3(-8.2f, 0, 2.8f), Vec3(-7.6f, 0, -6), Vec3(4.4f, 0, 3.4f)})
+      addToy(Kind::BARREL, barrelMesh, Shape::cylinder(0.35f, 1), Vec3(1, 1, 1), {255, 255, 255}, place + Vec3(0, FLOOR + 0.5f, 0), 40).model.gloss = 0.4f;
+
+    // đèn lồng treo dưới xà, chạm vào là đung đưa, bóng cột đung đưa theo
+    Builder cage;
+    cage.color = {255, 176, 84};
+    cage.tube(Vec3(0, -0.26f, 0), 0.2f, 0.24f, 0.5f, 8);
+    const auto lantern = cage.build();
+    int number = 0;
+    for (const auto &[x, z] : {std::pair(-4.0f, 10.0f), std::pair(4.0f, 10.0f), std::pair(-4.0f, 2.0f), std::pair(4.0f, 2.0f), std::pair(-4.0f, -6.0f), std::pair(4.0f, -6.0f)}) {
+      const Vec3 top(x, FLOOR + 6.6f, z);
+      Model &arm = put(boxMesh, {120, 96, 74}, Vec3(x * 1.17f, FLOOR + 6.7f, z));
+      arm.scale = Vec3(1.7f, 0.16f, 0.16f);
+      Toy &lamp = addToy(Kind::LAMP, lantern, Shape::cylinder(0.26f, 0.56f), Vec3(1, 1, 1), {255, 255, 255}, top - Vec3(0, 3.5f, 0), 9);
+      lamp.model.glow = 1;
+      giveLight(lamp, {255, 150, 70}, 9, 0, number++ % 3 == 0);
+      hang(lamp, top, Vec3(0, 0.26f, 0));
+    }
+
+    // chuông vàng và quả tạ bạc, treo từ đỉnh vòm
+    Builder bellShape;
+    bellShape.tube(Vec3(0, -0.8f, 0), 0.95f, 0.62f, 0.7f, 20);
+    bellShape.tube(Vec3(0, -0.1f, 0), 0.62f, 0.42f, 0.7f, 20);
+    bellShape.tube(Vec3(0, 0.6f, 0), 0.42f, 0.12f, 0.25f, 20);
+    Toy &gong = addToy(Kind::BELL, bellShape.build(nullptr, false), Shape::cylinder(0.8f, 1.6f), Vec3(1, 1, 1), GOLD, Vec3(0, FLOOR + 5.2f, 8), 160);
+    gong.model.gloss = 0.95f;
+    hang(gong, Vec3(0, FLOOR + 14.2f, 8), Vec3(0, 0.85f, 0));
+    Toy &wrecker = addBall(Kind::METAL, 0.85f, Vec3(0, FLOOR + 1.15f, -8), CHROME);
+    hang(wrecker, Vec3(0, FLOOR + 14.2f, -8), Vec3(0, 0.85f, 0));
+
+    // bè gỗ, thùng, phao cầu trôi ngoài biển trước thềm
+    for (int i = 0; i < 9; i++)
+      crate(Vec3(dice.between(-9, 9), 0.8f, dice.between(34, 44)), dice.between(0.6f, 1.1f));
+    for (int i = 0; i < 3; i++) {
+      const Vec3 size(3.2f, 0.4f, 2.4f);
+      addToy(Kind::WOOD, boxMesh, Shape::box(size), size, {230, 210, 190}, Vec3(-7.0f + i * 7, 0.4f, 38.5f + i % 2 * 4), 900);
+    }
+    static const Color GLOWS[] = {{255, 60, 130}, {60, 255, 150}, {70, 150, 255}, {255, 180, 60}};
+    for (int i = 0; i < 4; i++) {
+      Toy &buoy = addBall(Kind::GLASS, 0.5f, Vec3(-10.5f + i * 7, 0.8f, 36 + (i % 2) * 6.0f), GLOWS[i]);
+      buoy.model.refraction = 0;
+      buoy.model.glow = 1;
+      giveLight(buoy, GLOWS[i], 9, 1);
+    }
+  }
+  std::shared_ptr<Mesh> marbleMesh, darkMesh;
+
   // bức tường cuối đền: từng viên là một vật thật, lúc nổ thì bay
   void buildWall() {
     const Vec3 size(1.6f, 0.8f, 0.9f);
     auto mesh = std::make_shared<Mesh>(Mesh::createBox(Vec3(1, 1, 1)));
     mesh->textures = onePicture(paintGround({222, 206, 180}, 9));
-    BodySettings settings;
-    settings.mass = 60;
-    settings.friction = 0.9f;
     Dice dice(31);
     for (int row = 0; row < 13; row++) {
       const float shift = row % 2 ? 0.8f : 0;
@@ -568,17 +618,92 @@ private:
           continue;
         if (row > 9 && dice.next() < (row - 9) * 0.22f)
           continue; // mép trên sứt mẻ
-        Block &block = blocks.emplace_back();
-        block.model.mesh = mesh;
-        block.model.scale = size * 0.985f;
-        block.model.color = shade({255, 255, 255}, dice.between(0.82f, 1));
-        block.model.name = "viên đá";
-        block.body = physics->add(Shape::box(size), Vec3(x, FLOOR + 0.4f + row * 0.8f, -25.4f), {}, settings);
-        physics->attach(block.body, block.model);
-        scene->addModel(&block.model);
+        Toy &block = addToy(Kind::STONE, mesh, Shape::box(size), size * 0.985f, shade({255, 255, 255}, dice.between(0.82f, 1)), Vec3(x, FLOOR + 0.4f + row * 0.8f, -25.4f), 60);
+        block.wall = true;
       }
     }
   }
+
+  // ném một quả cầu về phía đang nhìn, mỗi lần một chất
+  void throwBall() {
+    const Vec3 aim = camera.getForward();
+    const auto hit = physics->castRay(camera.pos + aim * rig.getShownDistance(), aim, 80, player->getBody());
+    const Vec3 chest = player->getPosition() + Vec3(0, 1.35f, 0), goal = hit ? hit->point : camera.pos + aim * 80;
+    const Vec3 way = (goal - chest).normalize();
+    static const Color GLOWS[] = {{255, 60, 130}, {60, 255, 150}, {70, 150, 255}, {255, 180, 60}};
+    const int kind = throws++ % 4;
+    const Color color = kind == 0 ? Color{226, 232, 240} : kind == 1 ? Color{236, 248, 255} : kind == 2 ? Color{255, 200, 100} : GLOWS[throws / 4 % 4];
+    Toy &ball = addBall(kind == 1 || kind == 3 ? Kind::GLASS : Kind::METAL, 0.27f, chest + way * 0.8f, color);
+    if (kind == 3) { // cầu sáng: vừa bay vừa soi đường
+      ball.model.refraction = 0;
+      ball.model.glow = 1;
+      giveLight(ball, color, 8, 1.1f);
+    }
+    physics->setVelocity(ball.body, way * 17 + Vec3(0, 2, 0));
+    facing = std::atan2(-aim.x, -aim.z);
+    knight->playOver("Throw", "spine", 1.8f);
+    engine->audio.play(whoosh, {0.4f, 1.8f});
+    thrown.push_back(&ball);
+    if (thrown.size() > 24) {
+      retire(*thrown.front());
+      thrown.erase(thrown.begin());
+    }
+  }
+
+  void retire(Toy &toy) {
+    if (toy.gone)
+      return;
+    toy.gone = true;
+    toyOf.erase(toy.body);
+    physics->remove(toy.body);
+    scene->removeModel(&toy.model);
+    if (toy.light)
+      toy.light->setIntensity(0);
+  }
+
+  // đẩy mọi thứ quanh điểm này ra
+  void burstAt(const Vec3 &place, float reach, float power) {
+    std::vector<Toy *> next;
+    for (Toy &toy : toys) {
+      if (toy.gone || (toy.wall && !blasted))
+        continue;
+      const Vec3 way = toy.model.position - place;
+      const float away = lengthOf(way);
+      if (away > reach)
+        continue;
+      if (toy.kind == Kind::BARREL && away > 0.1f)
+        next.push_back(&toy); // nổ dây chuyền
+      physics->setVelocity(toy.body, physics->getVelocity(toy.body) + way.normalize() * (power * (1 - away / reach)) + Vec3(0, power * 0.35f * (1 - away / reach), 0));
+    }
+    for (Toy *toy : next)
+      engine->timers.after(0.12f + 0.05f * lengthOf(toy->model.position - place), [this, toy] { explode(*toy); });
+  }
+
+  void explode(Toy &barrel) {
+    if (barrel.gone)
+      return;
+    const Vec3 place = barrel.model.position;
+    retire(barrel);
+    burstAt(place, 6.5f, 15);
+    const Vec3 way = player->getPosition() + Vec3(0, 0.9f, 0) - place;
+    if (const float away = lengthOf(way); away < 5) { // đứng gần thì văng
+      walk = walk + way.normalize() * (14 * (1 - away / 5));
+      player->launch(6 * (1 - away / 5) + 2);
+      rig.shake(0.8f * (1 - away / 5));
+    }
+    fireball.position = smokeball.position = place;
+    fireball.burst(70);
+    smokeball.burst(34);
+    sparks.position = place;
+    sparks.direction = Vec3(0, 1, 0);
+    sparks.burst(60);
+    flashLight.setPosition(place + Vec3(0, 0.6f, 0));
+    flashPower = 1;
+    engine->audio.playAt(boom, place, {1, 1, false, 8, 90});
+  }
+  Particles fireball, smokeball{Particles::smoke()};
+  PointLight flashLight{Vec3(), 17, Vec3(1, 0.6f, 0.25f), 0};
+  float flashPower = 0;
 
   void buildAir() {
     motes.settings.rate = 26;
@@ -619,11 +744,27 @@ private:
     gather.settings.alphaEnd = 1;
     gather.position = HEART;
 
+    fireball.settings.life = {0.3f, 0.75f};
+    fireball.settings.speed = {2, 8};
+    fireball.settings.spread = 3.15f;
+    fireball.settings.drag = 3;
+    fireball.settings.sizeStart = 0.4f;
+    fireball.settings.sizeEnd = 0.9f;
+    fireball.settings.colorStart = {255, 210, 110};
+    fireball.settings.colorEnd = {255, 70, 20};
+    fireball.settings.alphaStart = 0.75f;
+    fireball.settings.glow = 1.5f;
+    fireball.settings.additive = true;
+    smokeball.settings.rate = 0;
+    smokeball.settings.area = 0.7f;
+    smokeball.settings.sizeEnd *= 2;
+    scene->addLight(&flashLight);
+
     dust.settings.sizeEnd *= 3;
     dust.settings.life = {1.2f, 3};
     dust.settings.limit = 500;
     sparks.settings.limit = 700;
-    for (Particles *cloud : {&motes, &sparks, &dust, &spray, &gather})
+    for (Particles *cloud : {&motes, &sparks, &dust, &spray, &gather, &fireball, &smokeball})
       scene->addParticles(cloud);
   }
 
@@ -631,22 +772,21 @@ private:
 
   void setSky() {
     // chém sớm thì đồng hồ của cảnh nhảy vọt tới đêm, trời đuổi theo dần cho êm
-    skyTime = playing ? (std::min)(time, skyTime + 0.12f) : time;
+    skyTime = (std::min)(time, skyTime + 0.12f);
     const float time = skyTime;
-    const float hour = time < 11.6f ? 16.9f + time * 0.045f
-                       : time < 24  ? 16.9f + (time - 11.6f) * 0.03f
+    const float hour = time < 24    ? 16.9f + (time - 11.6f) * 0.03f
                        : time < 35.6f ? 17.3f + smoothStep((time - 24) / 9.5f) * 3.36f
                                       : 20.66f + (time - 35.6f) * 0.03f;
     setTimeOfDay(engine->render, hour);
     const bool day = hour < 18.5f;
     // Nắng chiều xiên từ trái, trăng thì mọc ngay sau bức tường sắp đổ
-    const Vec3 way = day ? Vec3(-0.86f, time < 11.6f ? 0.2f - time * 0.003f : 0.44f, -0.36f) : Vec3(0.10f, 0.30f, -0.95f);
+    const Vec3 way = day ? Vec3(-0.86f, 0.44f, -0.36f) : Vec3(0.10f, 0.30f, -0.95f);
     Sky sky = engine->render.getSky();
     sky.toSun = way.normalize() * (day ? 1.0f : -1.0f);
     engine->render.setSky(sky);
     DistantLight &light = engine->render.getShader().getDistantLight();
     light.setDir(way.normalize());
-    light.setIntensity(day ? time < 11.6f ? 1.7f : 2.6f : 3.6f);
+    light.setIntensity(day ? 2.6f : 3.6f);
   }
 
   void blast() {
@@ -655,7 +795,10 @@ private:
     shake = 1;
     const Vec3 middle(0, FLOOR + 4, -21);
     Dice dice(77);
-    for (Block &block : blocks) {
+    burstAt(HEART - Vec3(0, 2, 0), 16, 8);
+    for (Toy &block : toys) {
+      if (!block.wall || block.gone)
+        continue;
       const Vec3 way = physics->getPosition(block.body) - middle;
       const float away = lengthOf(way);
       const float speed = 95 / (away + 3.5f) * dice.between(0.7f, 1.3f);
@@ -674,33 +817,72 @@ private:
     }
   }
 
-  // trong phim: hiệp sĩ đi dọc điện, tới trước bệ thì dừng
-  void actKnight(float step) {
-    const float walked = std::clamp((time - 10.5f) / 13.5f, 0.0f, 1.0f);
-    const float z = 17 - 22 * walked;
-    knight->position = Vec3(0, FLOOR, z);
-    float facing = PI; // file quay mặt về +z
-    if (walked > 0 && walked < 1)
-      knight->play("Walking_A", 0.3f, true, 1.15f);
-    else if (!swung)
-      knight->play(time > 36.5f ? "Spellcasting" : "Idle", 0.4f);
-    if (time > 40.6f && !swung) {
-      swung = true;
-      knight->play("2H_Melee_Attack_Chop", 0.2f, false, 0.45f);
-      engine->audio.play(whoosh, {0.6f, 0.7f});
+  // tiếng, bụi, tia lửa của mọi cú chạm; dây treo, đèn mang theo; đồ rơi xuống biển
+  void actToys(float step) {
+    int heard = 0;
+    std::vector<Toy *> hot;
+    for (const PhysicsWorld::Contact &contact : physics->getContacts()) {
+      const auto a = toyOf.find(contact.a), b = toyOf.find(contact.b);
+      Toy *const one = a != toyOf.end() ? a->second : nullptr, *const two = b != toyOf.end() ? b->second : nullptr;
+      if (!one && !two)
+        continue;
+      for (Toy *toy : {one, two})
+        if (toy && toy->kind == Kind::BARREL && contact.speed > 6.5f)
+          hot.push_back(toy);
+      if (contact.speed < 1.1f || heard >= 5)
+        continue;
+      heard++;
+      const Kind kind = one && (!two || one->kind > two->kind) ? one->kind : two->kind; // chất nào kêu vang hơn thì nghe chất đó
+      const float loud = std::clamp(contact.speed / 12, 0.06f, 0.9f), pitch = 0.9f + 0.05f * (heard + static_cast<int>(contact.speed) % 4);
+      const PlaySettings far{loud, pitch, false, 6, 55};
+      engine->audio.playAt(kind == Kind::BELL ? bell : kind == Kind::GLASS ? glass : kind == Kind::METAL || kind == Kind::LAMP || kind == Kind::BARREL ? clank : kind == Kind::WOOD ? wood : stone,
+                           contact.point, kind == Kind::BELL ? PlaySettings{(std::min)(1.0f, loud * 2), 1, false, 14, 90} : far);
+      if (contact.speed > 5) {
+        dust.position = contact.point;
+        dust.burst(4);
+      }
+      if (kind == Kind::METAL && contact.speed > 7) {
+        sparks.position = contact.point;
+        sparks.direction = contact.normal;
+        sparks.burst(12);
+      }
     }
-    if (time > 46 && swung)
-      knight->play("Cheer", 0.5f);
-    knight->orientation = Quat::around(Vec3(0, 1, 0), facing);
-    knight->update(step);
-    if (knight->passedMark("chân") && walked < 1)
-      engine->audio.playAt(stone, knight->position, {0.35f, 0.8f});
+    for (Toy *toy : hot)
+      explode(*toy);
+
+    for (Toy &toy : toys) {
+      if (toy.gone)
+        continue;
+      if (toy.light)
+        toy.light->setPosition(toy.model.position);
+      const bool wet = toy.model.position.y < 0.15f && physics->getWaterDepth(toy.model.position) > 0 && (std::abs(toy.model.position.x) > 12 || toy.model.position.z < -27 || toy.model.position.z > 31);
+      if (wet && !toy.wet && lengthOf(physics->getVelocity(toy.body)) > 2.5f) {
+        spray.position = Vec3(toy.model.position.x, 0.1f, toy.model.position.z);
+        spray.burst(12);
+        engine->audio.playAt(splash, spray.position, {0.5f, 0.8f + (&toy - &toys[0]) % 5 * 0.1f, false, 8, 70});
+      }
+      toy.wet = wet;
+    }
+    for (Rope &rope : ropes) {
+      rope.model.visible = !rope.toy->gone;
+      const Vec3 low = rope.toy->model.position + rope.toy->model.orientation.rotate(rope.hook), way = rope.top - low;
+      const float length = lengthOf(way);
+      const Vec3 up = way.normalize(), side = (up * Vec3(0, 0, 1)).normalize();
+      rope.model.position = (rope.top + low) * 0.5f;
+      rope.model.orientation = Quat::fromAxes(side, up, side * up);
+      rope.model.scale = Vec3(0.05f, length, 0.05f);
+    }
+    // đèn lồng sáng dần khi trời tối
+    const float evening = smoothStep((skyTime - 20) / 8);
+    for (const Rope &rope : ropes)
+      if (rope.toy->light)
+        rope.toy->light->setIntensity(0.25f + evening * 0.85f + 0.05f * std::sin(world * 9 + rope.top.z));
+    flashPower = (std::max)(0.0f, flashPower - step * 3);
+    flashLight.setIntensity(flashPower * flashPower * 5);
   }
 
   void act(float real) {
     const float step = engine->step;
-    if (!playing)
-      actKnight(step);
     // tượng thức dậy, giơ kiếm rồi bổ xuống đúng lúc nổ
     if (time > 39.6f && !struck) {
       struck = true;
@@ -767,45 +949,13 @@ private:
     for (PointLight &light : footlights)
       light.setIntensity(braziers.back().lit * 1.5f);
 
-    for (Block &block : blocks)
-      if (blasted && !block.wet && block.model.position.y < 0.2f && (std::abs(block.model.position.x) > 12 || block.model.position.z < -27)) {
-        block.wet = true;
-        spray.position = Vec3(block.model.position.x, 0.1f, block.model.position.z);
-        spray.burst(12);
-        engine->audio.playAt(splash, spray.position, {0.5f, 0.8f + (&block - &blocks[0]) % 5 * 0.1f, false, 8, 70});
-      }
-    int heard = 0;
-    for (const PhysicsWorld::Contact &contact : physics->getContacts())
-      if (blasted && contact.speed > 2.5f && heard++ < 3)
-        engine->audio.playAt(stone, contact.point, {std::clamp(contact.speed / 14, 0.1f, 0.8f), 0.55f + 0.1f * heard, false, 8, 60});
-    for (Particles *cloud : {&motes, &sparks, &dust, &spray, &gather})
+    actToys(step);
+    for (Particles *cloud : {&motes, &sparks, &dust, &spray, &gather, &fireball, &smokeball})
       cloud->update(step);
     // nước trôi: dời đúng một nhịp sóng rồi quay về là không ai thấy
     water.position = Vec3(std::fmod(world * 0.45f, 22.0f) - 11, 0.02f * std::sin(world), std::fmod(world * 0.3f, 22.0f) - 11);
     flash = (std::max)(0.0f, flash - real * 1.1f);
     shake = (std::max)(0.0f, shake - real * 0.45f);
-  }
-
-  const Shot &shot() const { // cảnh đang quay
-    const auto &shots = film();
-    size_t i = 0;
-    while (i + 1 < shots.size() && shots[i].keys.back().time <= time)
-      i++;
-    return shots[i];
-  }
-
-  void follow() { // đưa camera tới chỗ của nó trong phim
-    engine->render.setMist(shot().mist);
-    const View key = shot().at(time);
-    // tay cầm máy hơi rung cho thật, lúc nổ thì rung mạnh
-    const float sway = 0.02f + shake * shake * 0.35f, fast = 1 + shake * 9;
-    const Vec3 jitter(std::sin(time * 1.3f * fast) * sway, std::sin(time * 1.7f * fast + 2) * sway, std::sin(time * 1.1f * fast + 4) * sway * 0.5f);
-    camera.pos = key.place + jitter;
-    const Vec3 way = (key.look + jitter * 0.5f - camera.pos).normalize();
-    camera.yaw = std::atan2(-way.x, -way.z);
-    camera.pitch = std::asin(std::clamp(way.y, -1.0f, 1.0f));
-    camera.fovY = key.lens;
-    camera.roll = std::sin(time * 0.35f) * 0.012f + shake * shake * 0.05f * std::sin(time * 23);
   }
 
   void fly(float real) {
@@ -821,41 +971,13 @@ private:
 
   // ---------------------------- cầm hiệp sĩ ----------------------------
 
-  bool wantsKnight() const {
-    const Input &input = engine->input;
-    for (const Key key : {Key::W, Key::A, Key::S, Key::D, Key::Space})
-      if (input.wasPressed(key))
-        return true;
-    return false;
-  }
-
   void playTrack(const std::shared_ptr<const Sound> &track, float volume) {
     engine->audio.stop(music, 1.5f);
     music = track ? engine->audio.play(track, {.volume = volume, .loop = true, .priority = 1, .group = "nhạc"}) : NO_VOICE;
   }
 
-  void takeKnight() {
-    playing = true;
-    free = false;
-    awake = time > WAITING + 0.2f;
-    skyTime = time;
-    player = std::make_unique<Character>(*physics, knight->position + Vec3(0, 0.05f, 0));
-    walk = Vec3();
-    facing = airTime = sink = 0;
-    rig = CameraRig();
-    rig.pitch = -0.14f;
-    camera.roll = 0;
-    playTrack(tracks[blasted ? 1 : 0], 0.5f);
-  }
-
-  void leaveKnight() { // phim chạy tiếp từ giây đang đứng
-    playing = false;
-    player.reset();
-    swung = swung || blasted;
-  }
-
   void goHome() {
-    player->teleport(Vec3(0, FLOOR + 0.1f, 22));
+    player->teleport(Vec3(0, FLOOR + 0.1f, 22.5f));
     walk = Vec3();
     facing = rig.yaw = 0;
     rig.pitch = -0.14f;
@@ -881,14 +1003,24 @@ private:
     swordLanded = true;
     const Vec3 forward(-std::sin(facing), 0, -std::cos(facing)), chest = player->getPosition() + Vec3(0, 0.9f, 0);
     bool hit = false;
-    for (const Block &block : blocks) {
-      const Vec3 way = physics->getPosition(block.body) - chest;
-      const float distance = lengthOf(way);
-      if (!blasted || distance > 2.3f || Vec3::multi(way, forward) < distance * 0.3f)
+    std::vector<Toy *> struckBarrels;
+    for (Toy &toy : toys) {
+      if (toy.gone || (toy.wall && !blasted))
         continue;
-      physics->setVelocity(block.body, forward * 8 + Vec3(0, 3, 0));
+      const Vec3 way = toy.model.position - chest;
+      const float distance = lengthOf(way), reach = 1.9f + toy.model.scale.x * 0.3f;
+      if (distance > reach || Vec3::multi(way, forward) < distance * 0.25f)
+        continue;
+      const float heavy = toy.kind == Kind::BELL || toy.model.scale.x > 0.8f ? 3.5f : 8;
+      physics->setVelocity(toy.body, forward * heavy + Vec3(0, heavy * 0.35f, 0));
+      if (toy.kind == Kind::BARREL)
+        struckBarrels.push_back(&toy);
+      if (toy.kind == Kind::BELL)
+        engine->audio.playAt(bell, toy.model.position, {1, 1, false, 14, 90});
       hit = true;
     }
+    for (Toy *toy : struckBarrels)
+      engine->timers.after(0.45f, [this, toy] { explode(*toy); });
     if (nearHeart() && !awake) { // đánh thức cả ngôi đền
       awake = hit = true;
       time = 39.55f;
@@ -913,14 +1045,25 @@ private:
     const Vec3 forward(-std::sin(rig.yaw), 0, -std::cos(rig.yaw)), right(std::cos(rig.yaw), 0, -std::sin(rig.yaw));
     const Vec3 wanted = (forward * axis(Key::W, Key::S) + right * axis(Key::D, Key::A)).normalize() * (input.isDown(Key::Ctrl) ? 7.5f : 4.5f);
     walk = walk + (wanted - walk) * (player->isOnGround() ? 0.25f : 0.05f);
-    player->move(walk, input.isDown(Key::Space) ? 5.2f : 0, step);
+    player->move(walk, input.isDown(Key::Space) ? 5.4f : 0, step);
+    const bool swimming = player->isSwimming();
+    if (swimming != swam) { // vừa rơi xuống nước hay vừa leo lên
+      swam = swimming;
+      spray.position = Vec3(player->getPosition().x, 0.1f, player->getPosition().z);
+      spray.burst(swimming ? 50 : 14);
+      engine->audio.play(splash, {swimming ? 0.8f : 0.35f});
+    }
+    if (std::abs(player->getPosition().x) + std::abs(player->getPosition().z) > 130)
+      goHome(); // bơi xa quá thì về lại thềm đền
 
     const Vec3 speed = player->getVelocity() - player->getGroundVelocity();
     const float pace = std::sqrt(speed.x * speed.x + speed.z * speed.z);
     if (lengthOf(walk) > 1)
       facing += std::remainder(std::atan2(-walk.x, -walk.z) - facing, 2 * PI) * (std::min)(1.0f, step * 12);
     airTime = player->isOnGround() ? 0 : airTime + step;
-    if (airTime > 0.15f)
+    if (swimming)
+      knight->play("Walking_B", 0.3f, true, 0.7f);
+    else if (airTime > 0.15f)
       knight->play("Jump_Idle", 0.12f);
     else
       knight->playMix({{"Idle", 0}, {"Walking_A", 1.4f}, {"Running_A", 3.6f}}, pace, 0.15f);
@@ -931,21 +1074,8 @@ private:
     if (knight->passedMark("chân") && player->isOnGround() && pace > 0.5f)
       engine->audio.playAt(stone, knight->position, {0.3f, 0.8f});
     swing();
-
-    // rơi xuống biển thì tóe nước, rồi về lại thềm đền
-    if (sink == 0 && player->getPosition().y < -0.7f) {
-      sink = 0.001f;
-      spray.position = Vec3(player->getPosition().x, 0.1f, player->getPosition().z);
-      spray.burst(60);
-      engine->audio.play(splash, {0.8f});
-    }
-    if (sink > 0) {
-      sink += real * 1.6f;
-      if (sink >= 1) {
-        sink = 0;
-        goHome();
-      }
-    }
+    if ((input.wasPressed(Key::MouseRight) || input.wasPressed(Key::E)) && !knight->isPlayingOver())
+      throwBall();
 
     viewDistance = std::clamp(viewDistance - input.getWheel() * 0.6f, 1.8f, 14.0f);
     rig.distance = viewDistance;
@@ -955,7 +1085,7 @@ private:
       const auto wall = physics->castSphere(from, direction, 0.2f, distance, self, true);
       return wall ? wall->distance : distance;
     });
-    // nhìn từ sau lưng thì ít tia nắng hơn phim, đỡ nặng máy
+    // chiều thì có tia nắng, đêm thì trời trong, đỡ nặng máy
     engine->render.setMist(skyTime < 24 ? 0.08f : 0);
   }
 
@@ -963,19 +1093,20 @@ public:
   void start(Engine &engine) override {
     this->engine = &engine;
     scene = &engine.render.getScene();
-    engine.shortcuts = {{"W A S D", "cầm hiệp sĩ, đi lại"}, {"Dấu cách", "nhảy"}, {"Ctrl", "chạy nhanh"},
-                        {"Chuột trái, F", "chém, thử chém vào khối pha lê"}, {"Enter", "trả hiệp sĩ lại, xem phim tiếp"}, {"C", "cầm camera tự bay, bấm lần nữa thì phim chạy tiếp"}, {"R", "chiếu lại từ đầu"},
-                        {"H", "ẩn hiện chú thích"}, {"P", "dừng phim"}};
-    composing = std::async(std::launch::async, compose);
+    engine.shortcuts = {{"W A S D", "đi lại"}, {"Dấu cách", "nhảy, ngoi lên khi bơi"}, {"Ctrl", "chạy nhanh"}, {"Chuột trái, F", "chém"},
+                        {"Chuột phải, E", "ném cầu"}, {"C", "bay camera tự do"}, {"R", "làm lại từ đầu"}};
     extras = std::async(std::launch::async, [] { return std::array{composeLoop(false), composeLoop(true), composeStrike(BLAST - 39.55f)}; });
     small = engine.assets.font("tahoma.ttf", 10);
-    big = engine.assets.font("tahomabd.ttf", 26);
     stone = soundOf(Synth::HIT, 0.4f, 45, 0.3f);
     splash = soundOf(Synth::WIND, 0.7f, 80);
     clank = soundOf(Synth::BELL, 1.2f, 84);
     whoosh = soundOf(Synth::WIND, 0.9f, 62, 0.2f);
+    wood = soundOf(Synth::HIT, 0.25f, 57);
+    glass = soundOf(Synth::BELL, 1.1f, 96);
+    bell = soundOf(Synth::BELL, 5, 50, 0.4f);
+    boom = soundOf(Synth::BOOM, 2.2f, 30, 0.3f);
 
-    if (!engine.option("--thuong")) // phim này để khoe, nên bật sẵn path tracing. Máy không có card thì tự về cách thường.
+    if (!engine.option("--thuong")) // để khoe, nên bật sẵn path tracing. Máy không có card thì tự về cách thường.
       engine.settings.rayTraced = true;
     engine.render.setShadows(1024, 34);
     engine.render.setBounce(1);
@@ -990,34 +1121,34 @@ public:
     buildHeart();
     buildBraziers();
     buildPeople();
+    marbleMesh = std::make_shared<Mesh>(Mesh::createBox(Vec3(1, 1, 1)));
+    marbleMesh->textures = onePicture(paintGround({228, 220, 206}, 14));
+    darkMesh = std::make_shared<Mesh>(Mesh::createBox(Vec3(1, 1, 1)));
+    darkMesh->textures = onePicture(paintGround({70, 74, 92}, 15));
+    buildToys();
     buildWall();
     buildAir();
-    // tua tới giây nào đó để xem riêng một đoạn: --tu=40
-    const float from = std::strtof(engine.option("--tu").value_or("0").c_str(), nullptr);
-    while (time < from)
-      advance(1 / 60.0f);
+    physics->addWater(Vec3(0, -3, 0), Vec3(320, 6, 320));
+    player = std::make_unique<Character>(*physics, Vec3(0, FLOOR + 0.1f, 22.5f));
+    goHome();
+    skyTime = time;
+    // --tu=36: vào thẳng lúc này của ngôi đền, để thử
+    if (const auto from = engine.option("--tu"))
+      skyTime = time = (std::max)(12.0f, std::strtof(from->c_str(), nullptr));
     setSky();
-    follow();
   }
 
-  // phim và thế giới cùng đi thêm một bước
   void advance(float real) {
-    // đang cầm hiệp sĩ thì cảnh chờ người chơi ra tay, rồi nổ xong thì đứng lại ở đêm trăng
-    const float limit = !playing ? ENDING + 1 : awake ? SETTLED : WAITING;
-    time = (std::max)(time, (std::min)(limit, time + real));
-    // quay chậm lúc tường đổ, đang chơi thì chậm vừa phải cho khỏi ì
-    engine->speed = playing ? (time > BLAST + 0.12f && time < BLAST + 3.2f ? 0.45f : 1)
-                    : time > BLAST + 0.12f && time < BLAST + 9
-                        ? 0.24f + 0.76f * smoothStep((time - BLAST - 4.6f) / 2.5f)
-                        : 1;
+    // chưa ai chém pha lê thì trời tối dần rồi đứng lại chờ; chém rồi thì chạy tới lúc nổ, xong đứng ở đêm trăng
+    const float limit = awake ? SETTLED : WAITING;
+    time = (std::max)(time, (std::min)(limit, time + real * (awake ? 1.0f : 0.3f)));
+    engine->speed = time > BLAST + 0.12f && time < BLAST + 3.2f ? 0.45f : 1; // quay chậm lúc tường đổ
     engine->step = real * engine->speed;
     world += engine->step;
     if (time >= BLAST && !blasted) {
       blast();
-      if (playing) {
-        playTrack(tracks[1], 0.5f);
-        rig.shake(0.45f);
-      }
+      playTrack(tracks[1], 0.5f);
+      rig.shake(0.45f);
     }
     physics->step(engine->step);
     act(real);
@@ -1025,90 +1156,43 @@ public:
 
   void update(Engine &engine) override {
     const float real = 1 / 60.0f;
-    if (!started) { // đợi nhạc soạn xong rồi mới chiếu, để hình và tiếng khớp nhau
-      if (composing.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
-        return;
+    if (!started && extras.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
       started = true;
       tracks = extras.get();
-      if (time < 0.1f)
-        music = engine.audio.play(composing.get(), {.volume = 0.6f, .priority = 1, .group = "nhạc"});
+      playTrack(tracks[0], 0.5f);
       engine.audio.play(soundOfSea(), {.volume = 0.22f, .loop = true, .priority = 1});
     }
     const Input &input = engine.input;
-    if (input.wasPressed(Key::R) || time >= ENDING) {
+    if (input.wasPressed(Key::R)) {
       engine.change(std::make_unique<Showcase>());
       return;
     }
-    if (input.wasPressed(Key::H))
-      captions = !captions;
-    if (input.wasPressed(Key::P)) {
-      stopped = !stopped;
-      engine.audio.setPaused(stopped);
-    }
-    if (input.wasPressed(Key::C)) {
-      if (playing)
-        leaveKnight();
+    if (input.wasPressed(Key::C))
       free = !free;
-    }
-    if (playing && input.wasPressed(Key::Enter))
-      leaveKnight();
-    else if (!playing && !free && !stopped && wantsKnight())
-      takeKnight();
-    // tự cầm camera thì phim đứng ở giây đó, nhưng thế giới vẫn sống
-    if (free) {
-      fly(real);
-      if (!stopped) {
-        world += engine.step;
-        physics->step(engine.step);
-        act(0);
-      }
-      return;
-    }
-    if (stopped)
-      return;
+    hint -= real;
     advance(real);
     setSky();
-    if (playing)
-      control(real);
+    if (free)
+      fly(real);
     else
-      follow();
-    engine.stats.set("giây trong phim", time);
+      control(real);
+    engine.stats.set("đồng hồ của đền", time);
     engine.stats.set("vật đang chuyển động", physics->getAwakeCount());
   }
 
   void draw(Engine &engine, Canvas &canvas) override {
     const int width = canvas.getWidth(), height = canvas.getHeight();
-    if (free)
-      return;
     if (flash > 0)
       canvas.fillRect({0, 0, width, height}, {215, 244, 255}, flash * flash * 0.85f);
-    // đầu cảnh sáng dần, cuối phim tối dần
-    const float dark = (std::max)(1 - smoothStep((time - 0.2f) / 1.8f), smoothStep((time - ENDING + 2) / 1.7f));
-    if (dark > 0)
-      canvas.fillRect({0, 0, width, height}, {0, 0, 0}, dark);
-    if (playing) {
-      if (sink > 0)
-        canvas.fillRect({0, 0, width, height}, {10, 26, 40}, smoothStep(sink));
-      if (!awake && nearHeart())
-        canvas.drawText(*small, "chuột trái: chém vào pha lê", width / 2, height - 24, {{190, 235, 255}, 1, true, Align::CENTER});
-      return;
-    }
-    const int bar = height / 12;
-    canvas.fillRect({0, 0, width, bar}, {0, 0, 0});
-    canvas.fillRect({0, height - bar, width, bar}, {0, 0, 0});
-    const float title = smoothStep((time - 60) / 1.5f) * (1 - smoothStep((time - ENDING + 2.2f) / 1));
-    if (title > 0)
-      canvas.drawText(*big, "EngineGame3D", width / 2, height / 12 + 8, {{255, 240, 205}, title, true, Align::CENTER});
-    if (captions) {
-      const Shot &now = shot();
-      const float since = time - now.keys.front().time, left = now.keys.back().time - time;
-      const float seen = smoothStep((since - 0.6f) / 0.8f) * smoothStep(left / 0.6f) * smoothStep(std::abs(time - 7) / 0.5f);
-      // đầu phim thì mách cho người xem biết là chơi được
-      canvas.drawText(*small, time < 7 ? "bấm W A S D để cầm hiệp sĩ" : now.caption, width / 2, height - bar + (bar - small->getLineHeight()) / 2,
-                      {{214, 206, 190}, seen, false, Align::CENTER});
-    }
-    if (const auto folder = engine.option("--anh")) { // chụp mỗi nửa giây một tấm, để xem lại cả phim
-      const int now = static_cast<int>(time * 2);
+    const auto line = [&](const std::string &text, float seen) {
+      canvas.drawText(*small, text, width / 2, height - 22, {{214, 238, 255}, seen, true, Align::CENTER});
+    };
+    if (!awake && nearHeart())
+      line("chuột trái: chém vào pha lê", 1);
+    else if (hint > 0)
+      line("chuột trái chém, chuột phải ném cầu", smoothStep(hint / 0.6f) * smoothStep((8.6f - hint) / 0.6f));
+    if (const auto folder = engine.option("--anh")) { // chụp mỗi nửa giây một tấm, để xem lại
+      const int now = static_cast<int>(world * 2);
       if (now != lastPicture) {
         lastPicture = now;
         char name[32];

@@ -72,6 +72,7 @@ struct BodySettings {
   float mass = 0;        // kg, 0 là tự tính theo thể tích, nặng cỡ gỗ
   float friction = 0.6f; // 0 trơn như băng, 1 rất nhám
   float bounce = 0;      // 0 không nảy, 1 nảy mãi
+  float floats = 1;      // nhân với sức nổi trong nước. 1 là theo nặng nhẹ thật, 0 là cứ chìm
   std::string group;     // tên nhóm va chạm, trống là nhóm chung. Xem PhysicsWorld::setCollision
 };
 
@@ -170,6 +171,15 @@ public:
   // khớp cầu: b đung đưa tự do quanh point, như quả lắc
   void addBallJoint(BodyId a, BodyId b, const Vec3 &point);
 
+  // ---------------- nước ----------------
+
+  // Một khối nước hình hộp, mặt trên là mặt nước. Vật FREE nhẹ hơn nước thì nổi bồng bềnh, nặng hơn thì
+  // chìm từ từ; nhân vật thì bơi. flow: nước chảy về đâu, m/s, cuốn đồ theo. Hình thì game tự vẽ.
+  void addWater(const Vec3 &center, const Vec3 &size, const Vec3 &flow = Vec3());
+
+  // điểm này nằm dưới mặt nước bao nhiêu mét, 0 là chỗ khô
+  float getWaterDepth(const Vec3 &point) const;
+
   // ---------------- hỏi thế giới ----------------
 
   struct RayResult {
@@ -198,6 +208,10 @@ public:
 
   // những cú chạm mới xảy ra trong bước vừa rồi, mạnh trước nhẹ sau, không kể vùng cảm ứng
   const std::vector<Contact> &getContacts() const;
+
+  // Cho vật ngủ ngay, hoặc gọi dậy. Màn chơi dài thì cho đồ ở xa ngủ cho nhẹ, tới gần mới gọi.
+  void setAwake(BodyId body, bool awake);
+  bool isAwake(BodyId body) const;
 
   // số vật còn đang động đậy, vật nằm yên thì gần như không tốn gì
   int getAwakeCount() const;
@@ -253,6 +267,10 @@ public:
   Vec3 getGroundVelocity() const;
 
   bool isOnGround() const;
+
+  // Nước ngập tới ngực thì tự bơi: nổi lên mặt nước, move với jump lớn hơn 0 thì ngoi lên nhanh hơn.
+  // Bơi thẳng vào bờ thì tự trèo lên, miễn bờ không cao hơn mặt nước quá nửa mét.
+  bool isSwimming() const;
 
   // thân của nhân vật trong thế giới, đưa vào castRay để tia không trúng chính mình
   BodyId getBody() const;

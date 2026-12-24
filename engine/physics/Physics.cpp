@@ -110,6 +110,35 @@ struct PhysicsWorld::Impl : JPH::ContactListener {
   };
   std::vector<Joint> joints;
 
+  struct Water {
+    Vec3 low, high, flow;
+  };
+  std::vector<Water> waters;
+  std::unordered_map<BodyId, float> lifts; // vật FREE: sức nổi, 1 là lơ lửng, hơn 1 là nổi
+
+  float depthAt(const Vec3 &p) const {
+    float deepest = 0;
+    for (const Water &water : waters)
+      if (p.x >= water.low.x && p.x <= water.high.x && p.z >= water.low.z && p.z <= water.high.z && p.y >= water.low.y - 0.1f)
+        deepest = (std::max)(deepest, water.high.y - p.y);
+    return deepest;
+  }
+
+  // đẩy những vật đang ở trong nước lên. Jolt tự tính phần chìm của từng hình.
+  void floatBodies(float seconds) {
+    for (const Water &water : waters) {
+      JPH::AllHitCollisionCollector<JPH::CollideShapeBodyCollector> found;
+      system.GetBroadPhaseQuery().CollideAABox(JPH::AABox(toJolt(water.low), toJolt(water.high)), found);
+      for (const JPH::BodyID &id : found.mHits) {
+        const auto lift = lifts.find(id.GetIndexAndSequenceNumber());
+        if (lift == lifts.end() || !bodies().IsActive(id))
+          continue;
+        const JPH::Vec3 surface(bodies().GetPosition(id).GetX(), water.high.y, bodies().GetPosition(id).GetZ());
+        bodies().ApplyBuoyancyImpulse(id, surface, JPH::Vec3::sAxisY(), lift->second, 0.6f, 0.08f, toJolt(water.flow), system.GetGravity(), seconds);
+      }
+    }
+  }
+
   std::mutex contactMutex; // Jolt báo va chạm từ nhiều luồng
   std::vector<Contact> arriving, contacts;
 
@@ -341,6 +370,8 @@ void PhysicsWorld::step(float seconds) {
   impl->arriving.clear();
   // Bước dài hơn 1/60 giây (tua nhanh, game 30 bước) thì chia nhỏ, không thì tháp thùng tự đổ
   const int parts = std::clamp(static_cast<int>(std::ceil(seconds * 60 - 0.01f)), 1, 8);
+  if (seconds > 0)
+    impl->floatBodies(seconds);
   impl->system.Update(seconds, parts, &impl->memory, &impl->jobs);
   impl->contacts.swap(impl->arriving);
   std::sort(impl->contacts.begin(), impl->contacts.end(), [](const Contact &x, const Contact &y) {
@@ -379,8 +410,21 @@ BodyId PhysicsWorld::add(const Shape &shape, const Vec3 &position, const Quat &o
   if (id.IsInvalid())
     throw std::runtime_error("Too many physics bodies");
   impl->outlines[id.GetIndexAndSequenceNumber()] = {shape};
+  if (settings.motion == Motion::FREE) {
+    const float perKilo = impl->bodies().GetShape(id)->GetVolume() * [&] {
+      const JPH::BodyLockRead lock(impl->system.GetBodyLockInterface(), id);
+      return lock.Succeeded() ? lock.GetBody().GetMotionProperties()->GetInverseMass() : 0.0f;
+    }();
+    impl->lifts[id.GetIndexAndSequenceNumber()] = (std::min)(8.0f, 1000 * perKilo * settings.floats); // nước nặng 1000 kg một mét khối
+  }
   return id.GetIndexAndSequenceNumber();
 }
+
+void PhysicsWorld::addWater(const Vec3 &center, const Vec3 &size, const Vec3 &flow) {
+  impl->waters.push_back({center - size * 0.5f, center + size * 0.5f, flow});
+}
+
+float PhysicsWorld::getWaterDepth(const Vec3 &point) const { return impl->depthAt(point); }
 
 BodyId PhysicsWorld::addZone(const Shape &shape, const Vec3 &position, const Quat &orientation,
                              const std::string &group) {
@@ -450,6 +494,7 @@ void PhysicsWorld::remove(BodyId body) {
   impl->models.erase(body);
   impl->trips.erase(body);
   impl->outlines.erase(body);
+  impl->lifts.erase(body);
   impl->zones.erase(body);
   impl->bodies().RemoveBody(JPH::BodyID(body));
   impl->bodies().DestroyBody(JPH::BodyID(body));
@@ -566,6 +611,15 @@ const std::vector<PhysicsWorld::Contact> &PhysicsWorld::getContacts() const {
   return impl->contacts;
 }
 
+void PhysicsWorld::setAwake(BodyId body, bool awake) {
+  if (awake)
+    impl->bodies().ActivateBody(JPH::BodyID(body));
+  else
+    impl->bodies().DeactivateBody(JPH::BodyID(body));
+}
+
+bool PhysicsWorld::isAwake(BodyId body) const { return impl->bodies().IsActive(JPH::BodyID(body)); }
+
 int PhysicsWorld::getAwakeCount() const {
   // vùng cảm ứng lúc nào cũng thức, không tính
   return static_cast<int>(impl->system.GetNumActiveBodies(JPH::EBodyType::RigidBody) - impl->zones.size());
@@ -673,6 +727,24 @@ struct Character::Impl {
   float rising = 0; // vận tốc lên xuống còn giữ được sau khi đụng trần, đụng đất
   Vec3 carried;     // đà ngang của bệ lúc rời khỏi nó
   Vec3 real;        // vận tốc thật của bước vừa rồi
+  float height = 1.8f;
+  float radius = 0.3f;
+  bool swimming = false;
+  std::optional<float> bank; // đang trèo từ dưới nước lên bờ cao chừng này
+  float climbing = 0;        // trèo được bao lâu rồi
+
+  // Bơi tới sát bờ thì mặt bờ ở độ cao nào. Bờ cao hơn mặt nước quá nửa mét thì không trèo được.
+  std::optional<float> findBank(const JPH::Vec3 &feet, const JPH::Vec3 &ahead, float surface) const {
+    const JPH::RVec3 from = feet + ahead * (radius + 0.3f) + JPH::Vec3(0, surface + 0.5f - feet.GetY(), 0);
+    const JPH::RRayCast ray{from, JPH::Vec3(0, -1.4f, 0)};
+    JPH::RayCastResult hit;
+    const RayFilter filter(character->GetInnerBodyID().GetIndexAndSequenceNumber());
+    const JPH::DefaultObjectLayerFilter groups(world.pairs, layer);
+    if (!world.system.GetNarrowPhaseQuery().CastRay(ray, hit, {}, groups, filter) || hit.mFraction <= 0)
+      return std::nullopt;
+    const float top = ray.GetPointOnRay(hit.mFraction).GetY();
+    return top > feet.GetY() + stepHeight * 0.5f ? std::optional(top) : std::nullopt;
+  }
 };
 
 Character::Character(PhysicsWorld &world, const Vec3 &position, const Settings &settings) {
@@ -694,6 +766,8 @@ Character::Character(PhysicsWorld &world, const Vec3 &position, const Settings &
                                                                JPH::Quat::sIdentity(),
                                                                &world.impl->system),
                                      settings.stepHeight, layer});
+  impl->height = settings.height;
+  impl->radius = settings.radius;
   impl->world.outlines[getBody()] = {Shape::capsule(settings.radius, settings.height),
                                      settings.height / 2};
 }
@@ -713,7 +787,32 @@ void Character::move(const Vec3 &walk, float jump, float seconds) {
     velocity = ground + JPH::Vec3(0, jump, 0);
     impl->carried = Vec3(ground.GetX(), 0, ground.GetZ()); // nhảy lên vẫn trôi cùng với bệ
   }
-  velocity += system.GetGravity() * seconds + JPH::Vec3(walk.x, 0, walk.z);
+  // nước tới ngực thì bơi, tới gối thì lội chậm lại. Đang phóng lên khỏi mặt nước thì thôi không ghìm.
+  const float depth = impl->world.depthAt(fromJolt(start)), chest = impl->height * 0.62f;
+  impl->swimming = depth > (impl->swimming ? chest * 0.8f : chest) && impl->rising < 4;
+  if (impl->swimming) {
+    const float wanted = jump > 0 ? 2.6f : std::clamp((depth - impl->height * 0.74f) * 3, -1.2f, 1.6f);
+    velocity = JPH::Vec3(walk.x * 0.6f, impl->rising + (wanted - impl->rising) * (std::min)(1.0f, seconds * 6), walk.z * 0.6f);
+    impl->carried = Vec3();
+    // cứ bơi tới mà bị chặn thì trèo lên bờ
+    const JPH::Vec3 way(walk.x, 0, walk.z);
+    const float pace = way.Length(), gained = impl->real.x * walk.x + impl->real.z * walk.z;
+    if (!impl->bank && pace > 0.5f && gained < pace * pace * 0.3f) {
+      impl->bank = impl->findBank(start, way / pace, start.GetY() + depth);
+      impl->climbing = 0;
+    }
+  }
+  if (impl->bank) {
+    impl->climbing += seconds;
+    if (start.GetY() > *impl->bank + 0.05f || impl->climbing > 0.9f || (walk.x == 0 && walk.z == 0))
+      impl->bank.reset();
+    else
+      velocity = JPH::Vec3(walk.x * 0.6f, 3.2f, walk.z * 0.6f);
+  }
+  if (!impl->swimming && !impl->bank) {
+    const float wade = depth > 0.35f ? 0.75f : 1.0f;
+    velocity += system.GetGravity() * seconds + JPH::Vec3(walk.x * wade, 0, walk.z * wade);
+  }
   character.SetLinearVelocity(velocity);
 
   JPH::CharacterVirtual::ExtendedUpdateSettings update;
@@ -758,6 +857,8 @@ Vec3 Character::getGroundVelocity() const {
 bool Character::isOnGround() const {
   return impl->character->GetGroundState() == JPH::CharacterVirtual::EGroundState::OnGround;
 }
+
+bool Character::isSwimming() const { return impl->swimming || impl->bank; }
 
 BodyId Character::getBody() const {
   return impl->character->GetInnerBodyID().GetIndexAndSequenceNumber();
