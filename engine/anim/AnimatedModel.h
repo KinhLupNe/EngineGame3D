@@ -52,9 +52,15 @@ private:
   Playing over;
   std::vector<bool> overBones;
   float overWeight = 0, overFade = 0.1f;
+  bool overLeaving = false; // stopOver đã được gọi
+  // Vừa đổi sang động tác đè khác, hay làm lại từ đầu: pha từ tư thế đang thấy cho khỏi giật
+  std::vector<Pose> overBefore;
+  std::vector<bool> overMoved;
+  float overBlend = 1;
 
   std::vector<Pose> pose;
   std::vector<Mat4> bones; // xương trong hệ trục của nhân vật
+  std::vector<Mat4> pulled; // xương lúc kéo lưới lần trước, y nguyên thì khỏi kéo lại
   std::map<int, Model> anchors; // chỉ có những xương mà game hỏi tới
   std::vector<std::map<int, Model>::node_type> lost; // xương mất sau khi nạp lại file
 
@@ -93,9 +99,16 @@ public:
   // đổi tốc độ chứ không làm lại từ đầu, nên gọi mỗi bước cũng được.
   void play(const std::string &clip, float fadeSeconds = 0.2f, bool loop = true, float speed = 1);
 
+  // Làm một lần từ đầu, kể cả khi đang làm hay vừa làm xong đúng động tác này, ví dụ trúng đòn liên
+  // tiếp. speed âm thì làm ngược từ cuối về.
+  void replay(const std::string &clip, float fadeSeconds = 0.1f, float speed = 1);
+
   // Làm một lần động tác này trên xương fromBone và mọi xương con của nó, phần còn lại vẫn làm
-  // động tác toàn thân. Gọi lại thì làm lại từ đầu.
-  void playOver(const std::string &clip, const std::string &fromBone, float speed = 1);
+  // động tác toàn thân. Gọi lại thì làm lại từ đầu. loop: giữ mãi tới khi gọi stopOver, ví dụ giơ khiên.
+  void playOver(const std::string &clip, const std::string &fromBone, float speed = 1, bool loop = false);
+
+  // nhả động tác đè, về lại động tác toàn thân
+  void stopOver(float fadeSeconds = 0.2f);
 
   // Trộn các động tác theo một con số, ví dụ đứng, đi, chạy theo tốc độ:
   //   knight.playMix({{"Idle", 0}, {"Walk", 1.5f}, {"Run", 4}}, speed);

@@ -388,6 +388,11 @@ void saveData(const std::filesystem::path &path, const Data &data) {
     if (!stream)
       throw std::runtime_error("Could not write file: " + path.string());
   }
+  // chờ đĩa ghi xong thật, không thì mất điện lúc này là file mới rỗng tuếch mà file cũ đã bị thay
+  if (const HANDLE file = CreateFileW(draft.c_str(), GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr); file != INVALID_HANDLE_VALUE) {
+    FlushFileBuffers(file);
+    CloseHandle(file);
+  }
   std::filesystem::rename(draft, path); // thay luôn file cũ
 }
 

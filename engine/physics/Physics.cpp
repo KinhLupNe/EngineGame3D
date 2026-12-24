@@ -21,15 +21,18 @@
 #include <Jolt/Physics/Collision/RayCast.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
+#include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
 #include <Jolt/Physics/Collision/Shape/CylinderShape.h>
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
 #include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
+#include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
 #include <Jolt/Physics/Collision/ShapeCast.h>
 #include <Jolt/Physics/Constraints/HingeConstraint.h>
 #include <Jolt/Physics/Constraints/PointConstraint.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 #include <Jolt/RegisterTypes.h>
+#include <tuple>
 
 static JPH::Vec3 toJolt(const Vec3 &v) { return {v.x, v.y, v.z}; }
 static JPH::Quat toJolt(const Quat &q) { return JPH::Quat(q.x, q.y, q.z, q.w).Normalized(); }
@@ -88,6 +91,13 @@ struct PhysicsWorld::Impl : JPH::ContactListener {
     Quat orientation;
   };
   std::unordered_map<BodyId, Follower> models;
+  // vật GUIDED đang trên đường tới đâu, còn bao nhiêu giây
+  struct Trip {
+    Vec3 position;
+    Quat orientation;
+    float left;
+  };
+  std::unordered_map<BodyId, Trip> trips;
   // hình của từng vật, chỉ để vẽ khung va chạm. lift: tâm hình cao hơn gốc của vật bao nhiêu
   struct Outline {
     Shape shape;
@@ -201,6 +211,19 @@ struct PhysicsWorld::Impl : JPH::ContactListener {
 
   JPH::BodyInterface &bodies() { return system.GetBodyInterface(); }
 
+  // Jolt không tự đánh thức vật đang ngủ khi thứ đỡ nó biến mất
+  void wakeAround(BodyId id) {
+    JPH::AABox area = bodies().GetTransformedShape(JPH::BodyID(id)).GetWorldSpaceBounds();
+    area.ExpandBy(JPH::Vec3::sReplicate(0.1f));
+    bodies().ActivateBodiesInAABox(area, {}, {});
+  }
+
+  void place(BodyId id, const Vec3 &position, const Quat &orientation) {
+    trips.erase(id);
+    wakeAround(id);
+    bodies().SetPositionAndRotation(JPH::BodyID(id), toJolt(position), toJolt(orientation), JPH::EActivation::Activate);
+  }
+
   JPH::Body &body(BodyId id) {
     if (id == NO_BODY)
       return JPH::Body::sFixedToWorld;
@@ -258,6 +281,21 @@ static JPH::RefConst<JPH::Shape> makeShape(const Shape &shape) {
     result = JPH::MeshShapeSettings(std::move(vertices), std::move(triangles)).Create();
     break;
   }
+  case Shape::Kind::HULL: {
+    JPH::Array<JPH::Vec3> points;
+    for (const Vertex &v : shape.mesh->vertices)
+      points.push_back(toJolt(v.positon));
+    result = solid(JPH::ConvexHullShapeSettings(points, 0.02f));
+    break;
+  }
+  case Shape::Kind::COMPOUND: {
+    JPH::StaticCompoundShapeSettings all;
+    all.SetEmbedded();
+    for (const ShapePart &part : *shape.parts)
+      all.AddShape(toJolt(part.position), toJolt(part.orientation), makeShape(part.shape));
+    result = all.Create();
+    break;
+  }
   }
   if (result.HasError())
     throw std::invalid_argument(std::string("Bad physics shape: ") + result.GetError().c_str());
@@ -276,13 +314,38 @@ void PhysicsWorld::step(float seconds) {
   for (auto &[id, follower] : impl->models) {
     const Model &model = *follower.model->getMembers()[0];
     const Quat &a = model.orientation, &b = follower.orientation;
-    if (model.position != follower.position || a.x != b.x || a.y != b.y || a.z != b.z || a.w != b.w)
-      impl->bodies().SetPositionAndRotation(JPH::BodyID(id), toJolt(model.position),
-                                            toJolt(a.normalized()), JPH::EActivation::Activate);
+    if (model.position == follower.position && a.x == b.x && a.y == b.y && a.z == b.z && a.w == b.w)
+      continue;
+    const Vec3 way = model.position - follower.position;
+    static const float TOO_FAST = 100; // m/s, nhanh hơn thế thì là đặt sang chỗ khác chứ không phải đi
+    if (getMotion(id) == Motion::GUIDED && Vec3::multi(way, way) < TOO_FAST * seconds * TOO_FAST * seconds)
+      impl->trips[id] = {model.position, a.normalized(), 0};
+    else
+      impl->place(id, model.position, a.normalized());
   }
+  std::erase_if(impl->trips, [&](auto &item) {
+    Impl::Trip &trip = item.second;
+    if (trip.left < 0) { // bước trước đã tới nơi, không đứng lại thì trôi mãi
+      impl->bodies().SetLinearAndAngularVelocity(JPH::BodyID(item.first), JPH::Vec3::sZero(), JPH::Vec3::sZero());
+      return true;
+    }
+    if (seconds <= 0)
+      return false;
+    impl->bodies().MoveKinematic(JPH::BodyID(item.first), toJolt(trip.position), toJolt(trip.orientation),
+                                 (std::max)(trip.left, seconds));
+    trip.left -= seconds;
+    if (trip.left < seconds * 0.01f)
+      trip.left = -1;
+    return false;
+  });
   impl->arriving.clear();
-  impl->system.Update(seconds, 1, &impl->memory, &impl->jobs);
+  // Bước dài hơn 1/60 giây (tua nhanh, game 30 bước) thì chia nhỏ, không thì tháp thùng tự đổ
+  const int parts = std::clamp(static_cast<int>(std::ceil(seconds * 60 - 0.01f)), 1, 8);
+  impl->system.Update(seconds, parts, &impl->memory, &impl->jobs);
   impl->contacts.swap(impl->arriving);
+  std::sort(impl->contacts.begin(), impl->contacts.end(), [](const Contact &x, const Contact &y) {
+    return std::tie(y.speed, x.a, x.b) < std::tie(x.speed, y.a, y.b); // luồng nào báo trước cũng ra một thứ tự
+  });
   impl->countZones();
   for (auto &[id, follower] : impl->models) {
     Model &model = *follower.model->getMembers()[0];
@@ -293,8 +356,8 @@ void PhysicsWorld::step(float seconds) {
 
 BodyId PhysicsWorld::add(const Shape &shape, const Vec3 &position, const Quat &orientation,
                          const BodySettings &settings) {
-  if (shape.kind == Shape::Kind::MESH && settings.motion != Motion::FIXED)
-    throw std::invalid_argument("Triangle shapes must be FIXED");
+  if (shape.kind == Shape::Kind::MESH && settings.motion == Motion::FREE)
+    throw std::invalid_argument("Triangle shapes cannot be FREE");
   const JPH::EMotionType motion = settings.motion == Motion::FIXED  ? JPH::EMotionType::Static
                                   : settings.motion == Motion::FREE ? JPH::EMotionType::Dynamic
                                                                     : JPH::EMotionType::Kinematic;
@@ -367,6 +430,7 @@ bool PhysicsWorld::getCollision(const std::string &a, const std::string &b) cons
 void PhysicsWorld::setGroup(BodyId body, const std::string &group) {
   const JPH::uint kind = impl->body(body).GetObjectLayer() % KINDS;
   impl->bodies().SetObjectLayer(JPH::BodyID(body), layerOf(impl->groupNumber(group), kind));
+  impl->wakeAround(body);
 }
 
 std::string PhysicsWorld::getGroup(BodyId body) const {
@@ -374,7 +438,7 @@ std::string PhysicsWorld::getGroup(BodyId body) const {
 }
 
 void PhysicsWorld::remove(BodyId body) {
-  if (body == NO_BODY || !impl->bodies().IsAdded(JPH::BodyID(body)))
+  if (!has(body))
     return; // đã gỡ rồi
   std::erase_if(impl->joints, [&](const Impl::Joint &joint) {
     if (joint.a != body && joint.b != body)
@@ -382,7 +446,9 @@ void PhysicsWorld::remove(BodyId body) {
     impl->system.RemoveConstraint(joint.constraint);
     return true;
   });
+  impl->wakeAround(body);
   impl->models.erase(body);
+  impl->trips.erase(body);
   impl->outlines.erase(body);
   impl->zones.erase(body);
   impl->bodies().RemoveBody(JPH::BodyID(body));
@@ -397,6 +463,8 @@ void PhysicsWorld::attach(BodyId body, Model &model) {
   model.orientation = follower.orientation = getOrientation(body);
 }
 
+bool PhysicsWorld::has(BodyId body) const { return body != NO_BODY && impl->bodies().IsAdded(JPH::BodyID(body)); }
+
 Vec3 PhysicsWorld::getPosition(BodyId body) const {
   return fromJolt(JPH::Vec3(impl->bodies().GetPosition(JPH::BodyID(body))));
 }
@@ -409,12 +477,17 @@ Vec3 PhysicsWorld::getVelocity(BodyId body) const {
   return fromJolt(impl->bodies().GetLinearVelocity(JPH::BodyID(body)));
 }
 
+void PhysicsWorld::setPosition(BodyId body, const Vec3 &position, const Quat &orientation) {
+  impl->place(body, position, orientation);
+}
+
 Motion PhysicsWorld::getMotion(BodyId body) const {
   const JPH::EMotionType type = impl->body(body).GetMotionType();
   return type == JPH::EMotionType::Static ? Motion::FIXED : type == JPH::EMotionType::Dynamic ? Motion::FREE : Motion::GUIDED;
 }
 
 void PhysicsWorld::setVelocity(BodyId body, const Vec3 &velocity) {
+  impl->trips.erase(body);
   impl->bodies().SetLinearVelocity(JPH::BodyID(body), toJolt(velocity));
 }
 
@@ -428,7 +501,7 @@ void PhysicsWorld::push(BodyId body, const Vec3 &impulse, const Vec3 &point) {
 
 void PhysicsWorld::moveTo(BodyId body, const Vec3 &position, const Quat &orientation,
                           float seconds) {
-  impl->bodies().MoveKinematic(JPH::BodyID(body), toJolt(position), toJolt(orientation), seconds);
+  impl->trips[body] = {position, orientation, (std::max)(0.0f, seconds)};
 }
 
 void PhysicsWorld::addHinge(BodyId a, BodyId b, const Vec3 &point, const Vec3 &axis) {
@@ -554,6 +627,8 @@ std::vector<Line> PhysicsWorld::debugLines(const Vec3 &center, float radius) con
         }
       break;
     }
+    case Shape::Kind::HULL:
+    case Shape::Kind::COMPOUND:
     case Shape::Kind::MESH: {
       // hỏi lại Jolt, vì lưới gốc của game có thể không còn
       JPH::Shape::GetTrianglesContext context;
@@ -595,6 +670,9 @@ struct Character::Impl {
   JPH::Ref<JPH::CharacterVirtual> character;
   float stepHeight;
   JPH::ObjectLayer layer;
+  float rising = 0; // vận tốc lên xuống còn giữ được sau khi đụng trần, đụng đất
+  Vec3 carried;     // đà ngang của bệ lúc rời khỏi nó
+  Vec3 real;        // vận tốc thật của bước vừa rồi
 };
 
 Character::Character(PhysicsWorld &world, const Vec3 &position, const Settings &settings) {
@@ -627,12 +705,14 @@ void Character::move(const Vec3 &walk, float jump, float seconds) {
   JPH::PhysicsSystem &system = impl->world.system;
   character.UpdateGroundVelocity();
   const JPH::Vec3 ground = character.GetGroundVelocity();
-  const float rising = character.GetLinearVelocity().GetY();
+  const JPH::Vec3 start(character.GetPosition());
 
   // đứng trên đất thì đi theo đất (ví dụ thang máy), đang ở trên không thì giữ đà rơi
-  JPH::Vec3 velocity(0, rising, 0);
-  if (isOnGround() && rising - ground.GetY() < 0.1f)
+  JPH::Vec3 velocity(impl->carried.x, impl->rising, impl->carried.z);
+  if (isOnGround() && impl->rising - ground.GetY() < 0.1f) {
     velocity = ground + JPH::Vec3(0, jump, 0);
+    impl->carried = Vec3(ground.GetX(), 0, ground.GetZ()); // nhảy lên vẫn trôi cùng với bệ
+  }
   velocity += system.GetGravity() * seconds + JPH::Vec3(walk.x, 0, walk.z);
   character.SetLinearVelocity(velocity);
 
@@ -642,18 +722,30 @@ void Character::move(const Vec3 &walk, float jump, float seconds) {
   character.ExtendedUpdate(seconds, system.GetGravity(), update,
                            system.GetDefaultBroadPhaseLayerFilter(impl->layer),
                            system.GetDefaultLayerFilter(impl->layer), {}, {}, impl->world.memory);
+  if (seconds <= 0)
+    return;
+  // Jolt không ghi va chạm vào vận tốc. Đụng trần mà cứ giữ vận tốc cũ thì dính luôn trên trần.
+  impl->real = fromJolt((JPH::Vec3(character.GetPosition()) - start) / seconds);
+  const float asked = velocity.GetY();
+  impl->rising = asked > 0 ? std::clamp(impl->real.y, 0.0f, asked) : std::clamp(impl->real.y, asked, 0.0f);
 }
 
 void Character::teleport(const Vec3 &position) {
   impl->character->SetPosition(toJolt(position));
   impl->character->SetLinearVelocity(JPH::Vec3::sZero());
+  impl->rising = 0;
+  impl->carried = impl->real = Vec3();
 }
 
 Vec3 Character::getPosition() const {
   return fromJolt(JPH::Vec3(impl->character->GetPosition()));
 }
 
-Vec3 Character::getVelocity() const { return fromJolt(impl->character->GetLinearVelocity()); }
+Vec3 Character::getVelocity() const { return impl->real; }
+
+Vec3 Character::getGroundVelocity() const {
+  return isOnGround() ? fromJolt(impl->character->GetGroundVelocity()) : Vec3();
+}
 
 bool Character::isOnGround() const {
   return impl->character->GetGroundState() == JPH::CharacterVirtual::EGroundState::OnGround;

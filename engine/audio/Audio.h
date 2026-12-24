@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <string>
 #include <vector>
 
 // một tiếng đã nằm sẵn trong bộ nhớ, phát chồng lên nhau bao nhiêu lần cũng được
@@ -31,6 +32,10 @@ struct PlaySettings {
   bool loop = false;
   float fullWithin = 2;   // chỉ cho playAt: gần hơn mức này thì to hết cỡ
   float silentBeyond = 30; // xa hơn mức này thì không nghe thấy
+  // Đang phát quá 64 tiếng thì bỏ tiếng có số này nhỏ nhất, cùng số thì bỏ tiếng nghe nhỏ nhất. Lời
+  // thoại nên để 1.
+  int priority = 0;
+  std::string group; // để chỉnh âm lượng riêng, trống là "tiếng động". Nhạc nền là "nhạc".
 };
 
 class Audio {
@@ -86,7 +91,14 @@ public:
   // âm lượng chung, 0 là im hết
   void setMasterVolume(float volume);
 
-  // dừng mọi tiếng tại chỗ, bật lại thì phát tiếp
+  // Âm lượng của một nhóm, nhân với âm lượng chung. Đặt trước khi có tiếng nào thuộc nhóm cũng được.
+  void setGroupVolume(const std::string &group, float volume);
+
+  // những nhóm đã được nhắc tới, luôn có "nhạc" và "tiếng động"
+  std::vector<std::string> getGroups() const;
+
+  // Dừng mọi tiếng và nhạc tại chỗ, bật lại thì phát tiếp. Tiếng play trong lúc dừng thì vẫn nghe, để
+  // còn bấm nút trong menu tạm dừng.
   void setPaused(bool paused);
 
   bool isPaused() const;

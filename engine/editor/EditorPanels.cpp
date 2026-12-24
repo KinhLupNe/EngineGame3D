@@ -56,7 +56,7 @@ static bool isPicture(const std::string &file) {
 
 // file màn chơi, chứ không phải kho vật liệu, vật mẫu hay mốc động tác
 static bool isStageFile(const std::string &file) {
-  return file.ends_with(".json") && file != "materials.json" && !file.starts_with("prefabs/") && !file.ends_with(".marks.json");
+  return file.ends_with(".json") && file != "materials.json" && file != "chinh-so.json" && !file.starts_with("prefabs/") && !file.ends_with(".marks.json");
 }
 
 // ---------------------------- thanh công cụ ----------------------------
@@ -83,13 +83,19 @@ void Editor::Impl::drawToolbar() {
       ImGui::EndMenu();
     }
     if (ImGui::MenuItem("Màn mới")) {
+      keepDraft();
+      if (isDirty())
+        draft = loadData(savePath("ban-nhap.json"));
+      undo.clear();
+      redo.clear();
       engine.stage.clear();
       engine.stage.start();
       selected = std::monostate();
       stageName = freeStageName();
       running = false;
       hold.held = true;
-      wasBusy = true;
+      seenFile = engine.stage.getFileName();
+      current = saved = snapshot();
     }
     ImGui::Separator();
     if (ImGui::MenuItem("Đóng cửa sổ biên tập", "F12"))
@@ -138,12 +144,19 @@ void Editor::Impl::drawToolbar() {
   ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6);
   ImGui::SliderFloat("##speed", &engine.speed, 0.05f, 2, "nhanh x%.2f");
 
-  if (!hold.error.empty()) {
+  if (draft && hold.error.empty()) {
+    ImGui::TextColored({1, 0.8f, 0.4f, 1}, "Còn bản chưa lưu của %s, lúc %s", std::as_const(*draft)["file"].text().c_str(),
+                       std::as_const(*draft)["time"].text().c_str());
+    if (ImGui::Button("Lấy lại"))
+      later = [this] { takeDraft(); };
+    if (ImGui::Button("Bỏ"))
+      later = [this] { dropDraft(); };
+  } else if (!hold.error.empty()) {
     ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(255, 120, 110, 255));
     ImGui::TextUnformatted(("Game dừng vì lỗi: " + hold.error).c_str());
     ImGui::PopStyleColor();
   } else {
-    ImGui::TextDisabled(hold.held ? running ? "đang tạm dừng" : "đang dựng cảnh" : "game đang chạy");
+    ImGui::TextDisabled(hold.held ? running ? "đang tạm dừng" : isDirty() ? "đang dựng cảnh, chưa lưu" : "đang dựng cảnh" : "game đang chạy");
   }
   const std::string counts = std::to_string(Log::count(LogLevel::FAIL)) + " lỗi, " +
                              std::to_string(Log::count(LogLevel::WARN)) + " nhắc";
@@ -801,14 +814,21 @@ void Editor::Impl::drawModel(Model &model, StageObject *object) {
     ImGui::SeparatorText("Vật lý");
     row("kiểu");
     int body = static_cast<int>(object->body);
-    if (ImGui::Combo("##kiểu", &body, "không có\0đứng yên, chắn đường\0rơi, lăn, bị đẩy\0"))
+    if (ImGui::Combo("##kiểu", &body, "không có\0đứng yên, chắn đường\0rơi, lăn, bị đẩy\0code lái, chở được đồ\0"))
       object->body = static_cast<StageBody>(body);
+    ImGui::SetItemTooltip("code lái: hành vi dời model.position thì nó đi tới đó, chở và đẩy được mọi thứ,\nví dụ thang máy, cửa trượt");
     if (object->body == StageBody::FREE) {
       row("nặng (kg)");
       ImGui::DragFloat("##nặng", &object->mass, 0.5f, 0, 10000, object->mass > 0 ? "%.1f" : "tự tính theo cỡ");
     }
-    if (object->body != StageBody::NONE)
+    if (object->body != StageBody::NONE) {
+      row("độ nhám");
+      ImGui::SliderFloat("##độ nhám", &object->friction, 0, 1.5f, "%.2f");
+      ImGui::SetItemTooltip("0 là trơn như băng, 0.6 là gỗ");
+      row("độ nảy");
+      ImGui::SliderFloat("##độ nảy", &object->bounce, 0, 0.95f, "%.2f");
       drawGroup(*object);
+    }
   }
   if (object)
     drawNotes(*object);
@@ -833,9 +853,47 @@ static Data noteFrom(const std::string &text) {
 }
 
 void Editor::Impl::drawNotes(StageObject &object) {
+  ImGui::SeparatorText("Hành vi");
+  row("loại");
+  const std::vector<std::string> types = engine.stage.getTypes();
+  const bool known = object.type.empty() || std::find(types.begin(), types.end(), object.type) != types.end();
+  if (ImGui::BeginCombo("##loại", object.type.empty() ? "(không có)" : object.type.c_str())) {
+    if (ImGui::Selectable("(không có)", object.type.empty()))
+      object.type.clear();
+    for (const std::string &type : types)
+      if (ImGui::Selectable(type.c_str(), type == object.type))
+        object.type = type;
+    ImGui::EndCombo();
+  }
+  ImGui::SetItemTooltip("khai trong code: engine.stage.behave<Coin>(\"xu\"), xem engine/stage/Behavior.h");
+  if (!known)
+    ImGui::TextColored({1, 0.45f, 0.4f, 1}, "game này chưa khai loại đó");
+  else if (types.empty())
+    ImGui::TextDisabled("game này chưa khai loại nào");
+
   ImGui::SeparatorText("Ghi chú cho game");
-  ImGui::SetItemTooltip("code đọc bằng object->notes[\"tên\"], ví dụ cửa này dẫn sang màn nào");
+  ImGui::SetItemTooltip("code đọc bằng object->note(\"tên\"), ví dụ cửa này dẫn sang màn nào");
   Data::Map notes = object.notes.entries();
+  if (const Data::Map *wanted = engine.stage.getTypeNotes(object.type)) // những mục loại này cần
+    for (const auto &[name, normal] : *wanted) {
+      if (!std::as_const(object.notes)[name].isEmpty())
+        continue; // đã có giá trị riêng, hiện ở dưới
+      ImGui::PushID(name.c_str());
+      row(name.c_str());
+      const bool flag = normal.flag(false) || !normal.flag(true);
+      std::string text = flag ? normal.flag() ? "đúng" : "sai" : normal.text();
+      if (text.empty() && normal.toText() != "\"\"" && !normal.isEmpty())
+        text = normal.toText();
+      ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+      ImGui::SetNextItemWidth(-ImGui::GetFrameHeight() * 1.3f);
+      if (textBox("##mặc định", text)) {
+        notes.emplace_back(name, noteFrom(text));
+        object.notes = Data::fromMap(notes);
+      }
+      ImGui::PopStyleColor();
+      ImGui::SetItemTooltip("đang lấy giá trị mặc định của loại \"%s\", gõ vào để đổi riêng vật này", object.type.c_str());
+      ImGui::PopID();
+    }
   bool changed = false;
   for (size_t i = 0; i < notes.size(); i++) {
     ImGui::PushID(static_cast<int>(i));
@@ -1472,6 +1530,15 @@ void Editor::Impl::drawSettings() {
     float percent = s.volume * 100;
     if (ImGui::SliderFloat("##âm lượng", &percent, 0, 100, "%.0f%%"))
       s.volume = percent / 100;
+    for (const std::string &group : engine.audio.getGroups()) {
+      ImGui::PushID(group.c_str());
+      row(("  " + group).c_str());
+      const auto own = s.volumes.find(group);
+      float part = (own == s.volumes.end() ? 1 : own->second) * 100;
+      if (ImGui::SliderFloat("##nhóm tiếng", &part, 0, 100, "%.0f%%"))
+        s.volumes[group] = part / 100;
+      ImGui::PopID();
+    }
 
     row("cách vẽ");
     int drawing = s.rayTraced ? 1 : 0;

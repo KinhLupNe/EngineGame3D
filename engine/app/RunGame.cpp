@@ -13,9 +13,12 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <ctime>
+#include <fstream>
 #include <stdexcept>
 #include <thread>
+#include <utility>
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
@@ -46,6 +49,22 @@ std::optional<std::string> Engine::option(const std::string &name) const {
 }
 
 void Engine::change(std::unique_ptr<Game> next) { this->next = std::move(next); }
+
+void Engine::open(const std::string &stage) {
+  nextStage = stage;
+  nextProgress.reset();
+}
+
+void Engine::resume(const Data &progress) {
+  nextProgress = progress;
+  nextStage.reset();
+}
+
+// thay cho màn không mở được, để cửa sổ công cụ còn sống mà xem lỗi
+class BrokenGame : public Game {
+  void start(Engine &) override {}
+  void update(Engine &) override {}
+};
 
 // Lưu khung hình vào thư mục Ảnh của người chơi, trả về dòng để báo lên màn hình
 static std::string takePicture(const FrameBuffer &frame) {
@@ -93,11 +112,11 @@ static void reportSlowFrame() {
 }
 
 static bool wantsTerminal(const std::vector<std::string> &options, const GameConfig &config) {
-  return !findOption(options, "--window") && (config.terminal || findOption(options, "--terminal"));
+  return !findOption(options, "--window") && !findOption(options, "--headless") && (config.terminal || findOption(options, "--terminal"));
 }
 
-static void play(const GameConfig &config, Engine &engine, Game &first) {
-  const bool hasWindow = !engine.option("--terminal"), hasTerminal = wantsTerminal(engine.options, config);
+static void play(const GameConfig &config, Engine &engine, std::unique_ptr<Game> game) {
+  const bool hasWindow = !engine.option("--terminal") && !engine.option("--headless"), hasTerminal = wantsTerminal(engine.options, config);
   const bool tools = isDeveloping() || config.playerTools || engine.option("--tools");
   if (DWORD other; !hasTerminal && GetConsoleProcessList(&other, 1) == 1)
     FreeConsole(); // Windows tự mở một console trống cho riêng mình, không ai cần nó
@@ -127,9 +146,16 @@ static void play(const GameConfig &config, Engine &engine, Game &first) {
   engine.stage.loadPrefabs();
   engine.assets.watch(engine.assets.path("materials.json"), "vật liệu",
                       [&engine] { engine.materials.load(engine.assets.path("materials.json")); }, true);
-  Game *game = &first;
-  std::unique_ptr<Game> owned; // màn mở bằng change
+  const std::filesystem::path tuningFile = engine.assets.path("chinh-so.json");
+  const auto readTuning = [&engine, tuningFile] { engine.tuning.fromData(loadData(tuningFile).value_or(Data())); };
+  try {
+    readTuning();
+  } catch (const std::exception &error) {
+    Log::error(std::string("Không đọc được bảng chỉnh số: ") + error.what());
+  }
+  engine.assets.watch(tuningFile, "chỉnh số", readTuning, true);
   game->start(engine);
+  int framesLeft = std::atoi(engine.option("--frames").value_or("0").c_str());
   std::shared_ptr<const Font> debugFont;
   const auto smallFont = [&]() -> const Font & {
     if (!debugFont)
@@ -141,23 +167,24 @@ static void play(const GameConfig &config, Engine &engine, Game &first) {
   std::string notice; // dòng báo của engine, tự tắt sau hai giây
   std::chrono::steady_clock::time_point noticeEnd;
 
-  const auto changeGame = [&] {
+  const auto cleanUp = [&] {
     engine.assets.forgetSceneWatches();
-    owned.reset(); // màn cũ đi trước, để nó còn dọn được những gì nó thêm vào
+    game.reset(); // màn cũ đi trước, để nó còn dọn được những gì nó thêm vào
     const FrameBuffer &old = engine.render.getFrameBuffer();
+    engine.stage.abandonStep();
     engine.stage.clear(); // trước khi bỏ bộ vẽ cũ, vật của màn đang nằm trong đó
     engine.render = Render(old.getWidth(), old.getHeight());
+    engine.stage.clearTypes();
     engine.timers.clear();
     engine.audio.stopAll();
+    engine.audio.setPaused(false);
     engine.shortcuts.clear();
     engine.actions.clear();
     engine.stats.clear();
     engine.speed = 1;
     engine.paused = false;
-    owned = std::move(engine.next);
-    game = owned.get();
-    game->start(engine);
-    engine.assets.releaseUnused();
+    engine.nextStage.reset();
+    engine.nextProgress.reset();
   };
   const FrameBuffer &frame = engine.render.getFrameBuffer();
 
@@ -259,7 +286,7 @@ static void play(const GameConfig &config, Engine &engine, Game &first) {
   };
 
   // Lỗi trong code của game: đang mở cửa sổ công cụ thì đứng lại cho xem, không thì thoát như cũ
-  const auto guarded = [&](const char *where, auto work) {
+  const auto guarded = [&](const char *where, auto work) -> bool {
     try {
       work();
     } catch (const std::exception &error) {
@@ -279,12 +306,40 @@ static void play(const GameConfig &config, Engine &engine, Game &first) {
         throw;
       hold.held = true;
       hold.error = error.what();
+      return false;
     }
+    return true;
+  };
+
+  const auto changeGame = [&] {
+    std::unique_ptr<Game> next = std::move(engine.next); // cleanUp không được đụng tới nó
+    cleanUp();
+    game = std::move(next);
+    if (!guarded("start", [&] { game->start(engine); })) { // mới dựng dở, không chơi tiếp được
+      cleanUp();
+      game = std::make_unique<BrokenGame>();
+    }
+    engine.assets.releaseUnused();
+  };
+
+  const auto openStage = [&] {
+    engine.timers.clear();
+    engine.audio.stopAll();
+    if (const auto progress = std::exchange(engine.nextProgress, std::nullopt))
+      engine.stage.resume(*progress);
+    else
+      engine.stage.load(*std::exchange(engine.nextStage, std::nullopt));
+    engine.assets.releaseUnused();
   };
 
   using Clock = std::chrono::steady_clock;
   FixedStep clock(config.stepsPerSecond);
   auto previousTime = Clock::now();
+  // vừa nạp một màn lâu cả giây, đừng bắt game chạy đuổi theo và đừng coi là khựng
+  const auto forgetWait = [&] {
+    previousTime = Clock::now();
+    Profiler::get().skipFrames();
+  };
   auto titleTime = previousTime, refreshTime = previousTime;
 
   // Game loop / Vòng lặp game
@@ -369,6 +424,8 @@ static void play(const GameConfig &config, Engine &engine, Game &first) {
     }
     engine.render.setLiveSmooth(engine.settings.photoSmooth);
     engine.audio.setMasterVolume(engine.settings.volume);
+    for (const auto &[group, volume] : engine.settings.volumes)
+      engine.audio.setGroupVolume(group, volume);
 
     {
       ProfileScope scope("game");
@@ -382,14 +439,30 @@ static void play(const GameConfig &config, Engine &engine, Game &first) {
           guarded("updatePaused", [&] { game->updatePaused(engine); });
         } else {
           guarded("update", [&] {
-            engine.timers.update(engine.step);
-            game->update(engine);
+            engine.stage.beginStep();
+            try {
+              engine.timers.update(engine.step);
+              engine.stage.runBehaviors(engine);
+              game->update(engine);
+              engine.stage.endStep(engine);
+            } catch (...) {
+              engine.stage.abandonStep();
+              throw;
+            }
             engine.stage.update(engine.step);
           });
         }
         engine.input.endStep();
-        if (engine.next)
+        if (engine.next) {
           changeGame();
+          forgetWait();
+          break;
+        }
+        if (engine.nextStage || engine.nextProgress) {
+          openStage();
+          forgetWait();
+          break;
+        }
       }
       if (const Camera *camera = engine.render.getScene().get_camera())
         engine.audio.setListener(camera->pos, camera->getForward(), camera->getUp());
@@ -427,9 +500,16 @@ static void play(const GameConfig &config, Engine &engine, Game &first) {
     engine.stats.endFrame();
     if (Profiler::get().endFrame())
       reportSlowFrame();
+    if (framesLeft > 0 && --framesLeft == 0)
+      engine.running = false;
 
     if (currentTime - titleTime >= std::chrono::seconds(1)) {
       keepSettings();
+      if (engine.tuning.isDirty())
+        guarded("lưu bảng chỉnh số", [&] {
+          saveData(tuningFile, engine.tuning.toData());
+          engine.assets.noteSaved(tuningFile);
+        });
       std::wstring hint = hasMouse() ? L"Esc thả chuột" : L"bấm chuột để nhìn quanh";
       if (const PathTracer *tracer = engine.render.getPhoto())
         hint = L"Chụp ảnh, lượt " + std::to_wstring(tracer->getPasses()) + L", F4 thoát";
@@ -465,7 +545,7 @@ static std::wstring quoted(const std::string &text) {
   return out + L'"';
 }
 
-int runGame(int argc, char **argv, const GameConfig &config, Game &game) {
+int runGame(int argc, char **argv, const GameConfig &config, std::unique_ptr<Game> game) {
   setSaveName(config.saveName);
   const std::vector<std::string> options(argv + 1, argv + argc);
   if (wantsTerminal(options, config) && !findOption(options, "--here")) {
@@ -475,10 +555,22 @@ int runGame(int argc, char **argv, const GameConfig &config, Game &game) {
     if (openOwnTerminal(arguments))
       return 0;
   }
+  std::filesystem::path marker;
   try {
     const std::filesystem::path log = savePath("log.txt");
+    const std::filesystem::path unfinished = savePath("dang-chay.txt");
+    // Còn file này là lần trước chưa kịp đóng game đàng hoàng. Cất nhật ký lần đó, kẻo mở lại vài lần
+    // là mất.
+    const bool cut = std::filesystem::exists(unfinished);
+    std::error_code ignored;
+    if (cut)
+      std::filesystem::copy_file(log, savePath("log-lan-tat-dot-ngot.txt"), std::filesystem::copy_options::overwrite_existing, ignored);
     Log::openFile(log);
-    installCrashHandler(log.parent_path());
+    installCrashHandler(log.parent_path(), !findOption(options, "--headless"));
+    if (cut)
+      Log::warn("Lần chạy trước tắt đột ngột, nhật ký của nó là log-lan-tat-dot-ngot.txt (hoặc còn một bản khác đang mở)");
+    std::ofstream(unfinished) << "game đang chạy";
+    marker = unfinished;
   } catch (const std::exception &) {
     // không ghi được nhật ký ra file thì vẫn chơi được
   }
@@ -495,12 +587,15 @@ int runGame(int argc, char **argv, const GameConfig &config, Game &game) {
       Log::warn(std::string("Không đọc được cài đặt, dùng mặc định: ") + error.what());
     }
     Log::info("Mở game" + (engine.audio.isSilent() ? std::string(", không ra tiếng") : std::string()));
-    play(config, engine, game);
+    play(config, engine, std::move(game));
     Log::info("Đóng game bình thường");
   } catch (const std::exception &error) {
     Log::error(std::string("Game phải dừng: ") + error.what());
-    showError(config.title, error.what());
+    if (!findOption(options, "--headless"))
+      showError(config.title, error.what());
     return 1;
   }
+  std::error_code ignored;
+  std::filesystem::remove(marker, ignored);
   return 0;
 }

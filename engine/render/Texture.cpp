@@ -31,12 +31,13 @@ Texture::Texture(int size, std::vector<Texel> texels) : size(size), id(nextId())
       texels.size() != static_cast<size_t>(size) * size)
     throw std::invalid_argument("Texture must be square with a power-of-two size");
 
-  bool hasHole = false, hasGlass = false;
+  // Ảnh lá cây vẽ mép mịn có vài điểm mờ ở viền, vẫn là lá. Phải mờ nhiều hơn chỗ thủng thì mới là kính.
+  size_t holes = 0, glassy = 0;
   for (const Texel &t : texels) {
-    hasHole = hasHole || t.alpha == 0;
-    hasGlass = hasGlass || (t.alpha > 0 && t.alpha < 255);
+    holes += t.alpha < 16;
+    glassy += t.alpha >= 16 && t.alpha < 240;
   }
-  kind = hasGlass ? Kind::TRANSLUCENT : hasHole ? Kind::CUTOUT : Kind::SOLID;
+  kind = glassy > 0 && glassy >= holes / 2 ? Kind::TRANSLUCENT : holes > 0 || glassy > 0 ? Kind::CUTOUT : Kind::SOLID;
 
   levels.push_back(std::move(texels));
   for (int half = size / 2; half >= 1; half /= 2) {

@@ -1,6 +1,7 @@
 #include "engine/anim/AnimatedModel.h"
 #include "engine/platform/Parallel.h"
 #include <algorithm>
+#include <cstring>
 #include <cmath>
 #include <stdexcept>
 #include <utility>
@@ -94,6 +95,7 @@ void AnimatedModel::rebuild() {
   }
   if (newBones != boneNames) {
     over.clip = -1;
+    overBlend = 1;
     before.clear();
     std::map<int, Model> kept; // game giữ tham chiếu tới các Model này nên phải dời nguyên cả nút
     while (!anchors.empty()) {
@@ -115,6 +117,7 @@ void AnimatedModel::rebuild() {
   clipNames = std::move(newClips);
   boneNames = std::move(newBones);
   version = file->version;
+  pulled.clear();
 }
 
 void AnimatedModel::addTo(Scene &scene) {
@@ -147,9 +150,15 @@ void AnimatedModel::play(const std::string &name, float fadeSeconds, bool loop, 
   before = pose;
   fade = fadeSeconds > 0 ? 0.0f : 1.0f;
   fadeTime = fadeSeconds;
-  current = {clip, 0, speed, loop};
+  current = {clip, speed < 0 ? file->clips[clip].length : 0, speed, loop};
   mix.clear();
   mixClips.clear();
+}
+
+void AnimatedModel::replay(const std::string &name, float fadeSeconds, float speed) {
+  clipOrThrow(*file, name);
+  current.clip = -1;
+  play(name, fadeSeconds, false, speed);
 }
 
 void AnimatedModel::playMix(const std::vector<MixPoint> &points, float value, float fadeSeconds) {
@@ -225,26 +234,46 @@ void AnimatedModel::advanceMix(float seconds) {
     pass(louder, from * file->clips[louder].length, phase * file->clips[louder].length, raw >= 1, false);
 }
 
-void AnimatedModel::playOver(const std::string &name, const std::string &fromBone, float speed) {
+void AnimatedModel::playOver(const std::string &name, const std::string &fromBone, float speed, bool loop) {
   const int root = file->findBone(fromBone);
   if (root < 0)
     throw std::invalid_argument("Model has no bone named " + fromBone);
-  over = {clipOrThrow(*file, name), 0, speed, false};
+  const int clip = clipOrThrow(*file, name);
+  if (over.clip >= 0) {
+    overBefore = pose;
+    if (overBlend >= 1)
+      overMoved.assign(file->bones.size(), false);
+    for (size_t i = 0; i < overBones.size(); i++)
+      overMoved[i] = overMoved[i] || overBones[i];
+    overBlend = 0;
+  }
+  overLeaving = false;
+  over = {clip, speed < 0 ? file->clips[clip].length : 0, speed, loop};
   overBones.assign(file->bones.size(), false);
   for (size_t i = root; i < file->bones.size(); i++) {
     const int parent = file->bones[i].parent;
     overBones[i] = static_cast<int>(i) == root || (parent >= 0 && overBones[parent]);
+    if (overBlend < 1)
+      overMoved[i] = overMoved[i] || overBones[i];
   }
 }
 
+void AnimatedModel::stopOver(float fadeSeconds) {
+  overLeaving = over.clip >= 0;
+  overFade = (std::max)(0.001f, fadeSeconds);
+}
+
 bool AnimatedModel::isFinished() const {
-  return current.clip >= 0 && !current.loop && current.time >= file->clips[current.clip].length;
+  return current.clip >= 0 && !current.loop &&
+         (current.speed < 0 ? current.time <= 0 : current.time >= file->clips[current.clip].length);
 }
 
 void AnimatedModel::showPart(const std::string &name, bool shown) {
   for (size_t i = 0; i < models.size(); i++)
     if (file->parts[i].name == name)
       models[i].mesh = shown ? std::make_shared<Mesh>(file->parts[i].mesh) : nullptr;
+  pulled.clear();
+  pullMeshes(); // không thì mảnh vừa hiện nằm sai chỗ một khung hình
 }
 
 void AnimatedModel::setMaterial(const std::shared_ptr<Material> &material) {
@@ -332,19 +361,32 @@ void AnimatedModel::update(float seconds) {
 
   if (over.clip >= 0) {
     advance(over, seconds);
-    const float left = file->clips[over.clip].length - over.time;
-    // vào nhanh, gần hết thì nhả dần về động tác toàn thân
-    const float wanted = std::clamp(left / (std::max)(0.01f, over.speed) / 0.18f, 0.0f, 1.0f);
-    overWeight = (std::min)(wanted, overWeight + seconds / overFade);
+    const float left = over.speed < 0 ? over.time : file->clips[over.clip].length - over.time;
+    if (overLeaving) {
+      overWeight -= seconds / overFade;
+    } else {
+      // vào nhanh, gần hết thì nhả dần về động tác toàn thân
+      const float wanted = over.loop ? 1.0f : std::clamp(left / (std::max)(0.01f, std::abs(over.speed)) / 0.18f, 0.0f, 1.0f);
+      overWeight = (std::min)(wanted, overWeight + seconds / 0.1f);
+    }
+    overWeight = (std::max)(0.0f, overWeight);
     std::vector<Pose> top = pose;
     apply(over.clip, over.time, top);
     for (size_t i = 0; i < pose.size(); i++)
       if (overBones[i])
         pose[i] = mixPose(pose[i], top[i], overWeight);
-    if (left <= 0) {
+    if (overLeaving ? overWeight <= 0 : !over.loop && left <= 0) {
       over.clip = -1;
       overWeight = 0;
+      overLeaving = false;
     }
+  }
+  if (overBlend < 1 && overBefore.size() == pose.size()) {
+    overBlend = (std::min)(1.0f, overBlend + seconds / 0.1f);
+    const float t = overBlend * overBlend * (3 - 2 * overBlend);
+    for (size_t i = 0; i < pose.size(); i++)
+      if (overMoved[i])
+        pose[i] = mixPose(overBefore[i], pose[i], t);
   }
 
   // cha đứng trước con nên một lượt là đủ
@@ -357,8 +399,26 @@ void AnimatedModel::update(float seconds) {
   pullMeshes();
 }
 
+// Ma trận này có lật gương, hay kéo dài các trục không đều nhau không. Có thì pháp tuyến phải tính khác.
+static bool isSkewed(const Mat4 &m) {
+  const auto column = [&](int i) { return Vec3(m.m[0][i], m.m[1][i], m.m[2][i]); };
+  const Vec3 x = column(0), y = column(1), z = column(2);
+  const float a = Vec3::multi(x, x), b = Vec3::multi(y, y), c = Vec3::multi(z, z), most = (std::max)({a, b, c}) * 0.02f;
+  return std::abs(a - b) > most || std::abs(b - c) > most || Vec3::multi(x * y, z) < 0;
+}
+
 // Kéo từng đỉnh theo xương: ma trận của xương x ma trận đưa đỉnh về xương lúc dán, pha theo độ dính
 void AnimatedModel::pullMeshes() {
+  const bool still = pulled.size() == bones.size() && std::memcmp(pulled.data(), bones.data(), bones.size() * sizeof(Mat4)) == 0;
+  if (still) { // đồ vật đứng yên, hay động tác đã hết
+    for (Model &model : models) {
+      model.position = position;
+      model.orientation = orientation;
+      model.scale = Vec3(scale, scale, scale);
+    }
+    return;
+  }
+  pulled = bones;
   parallelFor(static_cast<int>(models.size()), [&](int first, int last) {
     std::vector<Mat4> joints;
     for (int n = first; n < last; n++) {
@@ -374,6 +434,7 @@ void AnimatedModel::pullMeshes() {
         joints.push_back(bones[part.bone]);
       for (size_t k = 0; k < part.joints.size(); k++)
         joints.push_back(bones[part.joints[k]] * part.toJoint[k]);
+      const bool skewed = std::any_of(joints.begin(), joints.end(), isSkewed);
 
       for (size_t i = 0; i < part.mesh.vertices.size(); i++) {
         float m[3][4] = {};
@@ -395,6 +456,13 @@ void AnimatedModel::pullMeshes() {
         to.positon = Vec3(m[0][0] * p.x + m[0][1] * p.y + m[0][2] * p.z + m[0][3],
                           m[1][0] * p.x + m[1][1] * p.y + m[1][2] * p.z + m[1][3],
                           m[2][0] * p.x + m[2][1] * p.y + m[2][2] * p.z + m[2][3]);
+        if (skewed) { // nhân chéo hai cột còn lại, như Model::getNormalMatrix
+          const Vec3 x(m[0][0], m[1][0], m[2][0]), y(m[0][1], m[1][1], m[2][1]), z(m[0][2], m[1][2], m[2][2]);
+          const Vec3 u = y * z, v = z * x, w = x * y;
+          const float side = Vec3::multi(w, z) < 0 ? -1.0f : 1.0f; // lật gương
+          to.normalize = ((u * d.x + v * d.y + w * d.z) * side).normalize();
+          continue;
+        }
         to.normalize = Vec3(m[0][0] * d.x + m[0][1] * d.y + m[0][2] * d.z,
                             m[1][0] * d.x + m[1][1] * d.y + m[1][2] * d.z,
                             m[2][0] * d.x + m[2][1] * d.y + m[2][2] * d.z).normalize();

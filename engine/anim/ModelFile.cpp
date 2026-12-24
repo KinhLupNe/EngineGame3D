@@ -41,8 +41,9 @@ static Pose poseOf(const cgltf_node &node) {
     const Vec3 x(m[0], m[1], m[2]), y(m[4], m[5], m[6]), z(m[8], m[9], m[10]);
     const auto length = [](const Vec3 &v) { return std::sqrt(Vec3::multi(v, v)); };
     pose.move = Vec3(m[12], m[13], m[14]);
-    pose.scale = Vec3(length(x), length(y), length(z));
-    pose.turn = Quat::fromAxes(x.normalize(), y.normalize(), z.normalize());
+    const float side = Vec3::multi(x * y, z) < 0 ? -1.0f : 1.0f; // lật gương thì coi như trục x âm
+    pose.scale = Vec3(length(x) * side, length(y), length(z));
+    pose.turn = Quat::fromAxes(x.normalize() * side, y.normalize(), z.normalize());
     return pose;
   }
   if (node.has_translation)
@@ -360,6 +361,18 @@ static ModelFile::Part readPart(const cgltf_node &node, const cgltf_primitive &p
       part.glue.push_back(glue);
     }
   }
+  // Vật bị lật gương (Mirror trong Blender mà chưa Apply) thì mặt trước hóa mặt sau, phải đổi chiều lại
+  bool mirrored = false;
+  for (const cgltf_node *above = &node; above && !node.skin; above = above->parent) {
+    const Vec3 s = poseOf(*above).scale;
+    mirrored = mirrored != (s.x * s.y * s.z < 0);
+  }
+  if (mirrored)
+    for (size_t k = 0; k < mesh.indices.size(); k += 3) {
+      std::swap(mesh.indices[k + 1], mesh.indices[k + 2]);
+      if (!mesh.cornerUVs.empty())
+        std::swap(mesh.cornerUVs[k + 1], mesh.cornerUVs[k + 2]);
+    }
   if (surface.bothSides && isOpen(mesh))
     addBackSide(mesh, part.glue);
   return part;

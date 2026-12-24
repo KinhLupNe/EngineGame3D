@@ -1,4 +1,5 @@
 #include "engine/platform/TerminalDisplay.h"
+#include "engine/platform/CrashHandler.h"
 #include <algorithm>
 #include <filesystem>
 #define WIN32_LEAN_AND_MEAN
@@ -213,6 +214,7 @@ TerminalDisplay::TerminalDisplay(TerminalMode mode, int shrink) : mode(mode), sh
   originalCodePage = GetConsoleOutputCP();
   SetConsoleOutputCP(CP_UTF8);
   SetConsoleCtrlHandler(onConsoleClose, TRUE);
+  beforeDying(restoreTerminal);
   send("\x1b[?1049h\x1b[?25l"); // màn hình phụ, giấu con trỏ
   host = GetForegroundWindow();
   closing = false;
@@ -299,7 +301,7 @@ void TerminalDisplay::poll(Input &input) {
       } else if (record.EventType == MOUSE_EVENT) {
         const MOUSE_EVENT_RECORD &event = record.Event.MouseEvent;
         if (event.dwEventFlags == MOUSE_WHEELED) {
-          input.turnWheel(static_cast<short>(HIWORD(event.dwButtonState)) / WHEEL_DELTA);
+          input.turnWheel(static_cast<short>(HIWORD(event.dwButtonState)));
         } else if (mouse.isActive()) {
           input.setKey(Key::MouseLeft, event.dwButtonState & FROM_LEFT_1ST_BUTTON_PRESSED);
           input.setKey(Key::MouseRight, event.dwButtonState & RIGHTMOST_BUTTON_PRESSED);

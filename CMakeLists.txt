@@ -9,6 +9,11 @@ endif ()
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+# Đọc quá cuối danh sách, đọc optional rỗng... thì dừng ngay và báo đúng dòng, kể cả bản chạy nhanh
+if (MSVC)
+    add_compile_definitions(_MSVC_STL_HARDENING=1 _MSVC_STL_USE_ABORT_AS_DOOM_FUNCTION=1)
+endif ()
+
 # ---------------- Jolt Physics (giấy phép MIT), CMake tự tải về khi build lần đầu ----------------
 include(FetchContent)
 # Thư viện C++ của Microsoft nằm luôn trong file chạy, máy người chơi khỏi phải cài thêm gì
@@ -176,6 +181,9 @@ add_game(studio games/studio/main.cpp)
 add_executable(engine_tests tests/engine_tests.cpp engine/platform/utf8.manifest)
 target_link_libraries(engine_tests PRIVATE engine physics voxel)
 target_compile_definitions(engine_tests PRIVATE KNIGHT_FILE="${CMAKE_SOURCE_DIR}/games/physics_demo/assets/knight.glb")
+add_executable(world_tests tests/world_tests.cpp engine/platform/utf8.manifest)
+target_link_libraries(world_tests PRIVATE engine physics)
+target_compile_definitions(world_tests PRIVATE KNIGHT_FILE="${CMAKE_SOURCE_DIR}/games/physics_demo/assets/knight.glb")
 add_executable(feature_tests tests/feature_tests.cpp engine/platform/utf8.manifest)
 target_link_libraries(feature_tests PRIVATE engine physics)
 target_compile_definitions(feature_tests PRIVATE KNIGHT_FILE="${CMAKE_SOURCE_DIR}/games/physics_demo/assets/knight.glb")

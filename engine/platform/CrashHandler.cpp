@@ -14,8 +14,11 @@
 static wchar_t dumpPath[MAX_PATH];
 static bool wantBox = false;
 static std::atomic<bool> reporting = false;
+static void (*lastWork)() = nullptr;
 
-static const DWORD CPP_EXCEPTION = 0xE06D7363;
+void beforeDying(void (*work)()) { lastWork = work; }
+
+static const DWORD CPP_EXCEPTION = 0xE06D7363, HEAP_CORRUPTION = 0xC0000374;
 
 // Moi lời nhắn trong std::exception vừa bị ném mà không ai bắt. Trình biên dịch để lại danh sách
 // kiểu của nó, trong đó có std::exception thì đọc được.
@@ -46,6 +49,7 @@ static std::string reasonOf(const EXCEPTION_RECORD &record) {
   case EXCEPTION_INT_DIVIDE_BY_ZERO: return "chia số nguyên cho 0";
   case EXCEPTION_ILLEGAL_INSTRUCTION: return "lệnh máy không hợp lệ";
   case CPP_EXCEPTION: return "lỗi được ném ra mà không ai bắt: " + thrownMessage(record);
+  case HEAP_CORRUPTION: return "bộ nhớ bị ghi đè lung tung hoặc bị xóa hai lần. Chỗ gây lỗi thường nằm trước đó";
   case STATUS_FATAL_APP_EXIT: return "chương trình tự dừng (abort)";
   default:
     std::snprintf(text, sizeof(text), "mã 0x%08lx", record.ExceptionCode);
@@ -112,7 +116,11 @@ struct Thrown {
 };
 static thread_local Thrown lastThrown;
 
+static LONG WINAPI report(EXCEPTION_POINTERS *pointers);
+
 static LONG CALLBACK noteThrow(EXCEPTION_POINTERS *pointers) {
+  if (pointers->ExceptionRecord->ExceptionCode == HEAP_CORRUPTION)
+    report(pointers); // Windows tắt chương trình luôn, không hỏi tới bộ lọc bên dưới
   // throw; để ném tiếp lỗi cũ thì không có kiểu đi kèm, giữ nguyên chỗ ném ban đầu
   if (pointers->ExceptionRecord->ExceptionCode == CPP_EXCEPTION &&
       pointers->ExceptionRecord->ExceptionInformation[2])
@@ -144,6 +152,14 @@ static LONG WINAPI report(EXCEPTION_POINTERS *pointers) {
     Sleep(10000); // luồng khác đang ghi rồi, nó sẽ kết thúc cả chương trình
     return EXCEPTION_EXECUTE_HANDLER;
   }
+  // ghi file sap.dmp trước, vì mấy việc sau còn xin thêm bộ nhớ mà bộ nhớ có thể đang hỏng
+  const HANDLE file = CreateFileW(dumpPath, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
+  if (file != INVALID_HANDLE_VALUE) {
+    MINIDUMP_EXCEPTION_INFORMATION info{GetCurrentThreadId(), pointers, FALSE};
+    MiniDumpWriteDump(GetCurrentProcess(), GetCurrentProcessId(), file, MiniDumpNormal, &info,
+                      nullptr, nullptr);
+    CloseHandle(file);
+  }
   std::string reason = reasonOf(*pointers->ExceptionRecord);
   // ném lỗi ra khỏi một luồng phụ thì C++ gọi abort, nhưng lỗi vẫn còn hỏi lại được
   if (pointers->ExceptionRecord->ExceptionCode == static_cast<DWORD>(STATUS_FATAL_APP_EXIT))
@@ -154,16 +170,11 @@ static LONG WINAPI report(EXCEPTION_POINTERS *pointers) {
         reason = std::string("lỗi được ném ra mà không ai bắt: ") + error.what();
       } catch (...) {
       }
+  if (lastWork)
+    lastWork();
   Log::error("GAME SẬP: " + reason);
   logStack(*pointers->ContextRecord);
 
-  const HANDLE file = CreateFileW(dumpPath, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
-  if (file != INVALID_HANDLE_VALUE) {
-    MINIDUMP_EXCEPTION_INFORMATION info{GetCurrentThreadId(), pointers, FALSE};
-    MiniDumpWriteDump(GetCurrentProcess(), GetCurrentProcessId(), file, MiniDumpNormal, &info,
-                      nullptr, nullptr);
-    CloseHandle(file);
-  }
   if (wantBox) {
     const std::string text = "Game bị sập: " + reason + "\n\nChi tiết nằm trong file:\n";
     wchar_t wide[1024] = {};
@@ -194,4 +205,6 @@ void installCrashHandler(const std::filesystem::path &folder, bool showBox) {
   AddVectoredExceptionHandler(0, noteThrow);
   _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
   std::signal(SIGABRT, onAbort);
+  // gọi sai một hàm của thư viện C thì mặc định chương trình biến mất không một lời
+  _set_invalid_parameter_handler([](const wchar_t *, const wchar_t *, const wchar_t *, unsigned, uintptr_t) { std::abort(); });
 }

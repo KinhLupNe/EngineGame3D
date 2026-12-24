@@ -34,7 +34,7 @@ public:
   }
 
   void setDir(const Vec3 &dir) {
-    this->dir = dir;
+    this->dir = dir.normalize(); // dài hơn 1 thì nắng chói hơn mà lúc dò tia lại không
   }
 };
 #endif

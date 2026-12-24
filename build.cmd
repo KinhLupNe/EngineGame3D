@@ -34,6 +34,16 @@ cmake --build out\build\%PRESET% || goto ERR
 if /i "%~1"=="test" (
   out\build\%PRESET%\engine_tests.exe || exit /b 1
   out\build\%PRESET%\feature_tests.exe || exit /b 1
+  out\build\%PRESET%\world_tests.exe || exit /b 1
+  rem chạy thật từng game một giây, không mở cửa sổ, không đụng vào ván lưu của mình
+  set "ENGINE_SAVE_FOLDER=%TEMP%\enginegame3d_smoke"
+  for %%G in (hust physics_demo studio) do (
+    out\build\%PRESET%\games\%%G\%%G.exe --headless --mute --play --frames=60 || (
+      echo [HỎNG]  chạy thử game %%G, xem %TEMP%\enginegame3d_smoke
+      exit /b 1
+    )
+    echo [ok]    chạy thử game %%G
+  )
   exit /b 0
 )
 echo.

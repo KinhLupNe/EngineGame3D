@@ -3,6 +3,7 @@
 #include "engine/scene/Pick.h"
 #include "third_party/imgui/imgui_internal.h"
 #include <algorithm>
+#include <ctime>
 #include <stdexcept>
 
 Editor::Editor(Engine &engine, GameHold &hold, const std::wstring &title, bool startHeld)
@@ -24,7 +25,12 @@ Editor::Editor(Engine &engine, GameHold &hold, const std::wstring &title, bool s
     engine.stage.setDesign(engine.stage.toData());
   d.seenFile = engine.stage.getFileName();
   d.stageName = d.seenFile.empty() ? d.freeStageName() : d.seenFile;
-  d.current = d.snapshot();
+  d.current = d.saved = d.snapshot();
+  try {
+    d.draft = loadData(savePath("ban-nhap.json"));
+  } catch (const std::exception &error) {
+    Log::error(std::string("Không đọc được bản nháp: ") + error.what());
+  }
   if (startHeld)
     d.beforeWarmUp = d.current;
   if (const Camera *camera = engine.render.getScene().get_camera())
@@ -34,8 +40,11 @@ Editor::Editor(Engine &engine, GameHold &hold, const std::wstring &title, bool s
 
 // Đóng cửa sổ mà chưa lưu thì chỗ vừa dựng vẫn còn trong game. Mở lại phải còn thấy nó.
 Editor::~Editor() {
-  if (!impl->running && impl->engine.stage.isOpen())
+  if (!impl->running && impl->engine.stage.isOpen()) {
     impl->engine.stage.setDesign(impl->engine.stage.toData());
+    impl->current = impl->snapshot();
+  }
+  impl->keepDraft();
 }
 
 bool Editor::isOpen() const { return impl->frame.isOpen(); }
@@ -93,6 +102,9 @@ void Editor::draw() {
     d.seenFile = now;
     if (!now.empty())
       d.stageName = now;
+    d.undo.clear(); // các bước cũ là của màn trước, hoàn tác rồi lưu thì đè lên màn này
+    d.redo.clear();
+    d.undoAtRun = 0;
   }
   if (d.hold.held)
     d.engine.stage.update(0); // đang đứng yên mà kéo đèn thì ánh sáng vẫn theo
@@ -161,6 +173,8 @@ void Editor::Impl::noteChange() {
   const bool busy = ImGui::IsAnyItemActive() || ImGuizmo::IsUsing() || ImGui::IsMouseDown(ImGuiMouseButton_Left);
   const bool finished = wasBusy && !busy;
   wasBusy = busy;
+  if (finished)
+    engine.stage.touch(); // vừa kéo giãn hay đổi kiểu vật lý thì thân va chạm phải theo
   if (!hold.held || !finished)
     return;
   std::string now = snapshot();
@@ -171,6 +185,48 @@ void Editor::Impl::noteChange() {
     undo.erase(undo.begin());
   redo.clear();
   current = std::move(now);
+  if (!running && ImGui::GetTime() - draftTime > 10)
+    keepDraft();
+}
+
+// Ghi chỗ chưa lưu ra một file riêng, để mở màn khác, tắt nhầm hay game sập thì vẫn lấy lại được
+void Editor::Impl::keepDraft() {
+  if (!isDirty())
+    return;
+  draftTime = ImGui::GetCurrentContext() ? ImGui::GetTime() : 0;
+  try {
+    Data data;
+    data["file"] = stageName;
+    const std::time_t now = std::time(nullptr);
+    std::tm local{};
+    localtime_s(&local, &now);
+    char text[32];
+    std::strftime(text, sizeof(text), "%H:%M ngày %d/%m", &local);
+    data["time"] = text;
+    data["all"] = Data::fromText(current);
+    saveData(savePath("ban-nhap.json"), data);
+  } catch (const std::exception &error) {
+    Log::error(std::string("Không ghi được bản nháp: ") + error.what());
+  }
+}
+
+void Editor::Impl::takeDraft() {
+  const Data data = *std::exchange(draft, std::nullopt);
+  if (!engine.stage.isOpen())
+    engine.stage.start(false);
+  running = false;
+  hold.held = true;
+  undo.push_back(snapshot());
+  redo.clear();
+  restore(data["all"].toText());
+  stageName = data["file"].text(stageName);
+  Log::info("Đã lấy lại bản chưa lưu của " + stageName + ". Bấm Ctrl+S để lưu hẳn.");
+}
+
+void Editor::Impl::dropDraft() {
+  draft.reset();
+  std::error_code ignored;
+  std::filesystem::remove(savePath("ban-nhap.json"), ignored);
 }
 
 void Editor::Impl::stepBack() {
@@ -196,8 +252,11 @@ void Editor::Impl::run() {
     return;
   if (!running) {
     running = true;
+    undoAtRun = undo.size();
     if (engine.stage.isOpen())
       engine.stage.setDesign(engine.stage.toData());
+    current = snapshot();
+    keepDraft(); // game có thể sập ngay sau đây
     engine.stage.restart();
   }
   hold.error.clear();
@@ -214,6 +273,8 @@ void Editor::Impl::stop() {
     engine.stage.fromData(Data(engine.stage.getDesign()));
   running = false;
   hold.error.clear();
+  undo.resize((std::min)(undo.size(), undoAtRun)); // hoàn tác không được lôi đống thùng đã đổ trở lại
+  redo.clear();
   current = snapshot();
 }
 
@@ -230,12 +291,19 @@ void Editor::Impl::save() {
     engine.materials.save(engine.assets.path("materials.json"));
     seenFile = engine.stage.getFileName();
     filesTime = -100;
+    if (!running)
+      current = snapshot();
+    saved = current;
+    if (!draft)
+      dropDraft();
   } catch (const std::exception &error) {
     Log::error(std::string("Không lưu được: ") + error.what());
   }
 }
 
 void Editor::Impl::openStage(const std::string &name) {
+  keepDraft();
+  const bool lost = isDirty();
   stageName = name;
   engine.stage.load(name);
   seenFile = engine.stage.getFileName();
@@ -244,7 +312,10 @@ void Editor::Impl::openStage(const std::string &name) {
   hold.held = true;
   undo.clear();
   redo.clear();
-  current = snapshot();
+  undoAtRun = 0;
+  current = saved = snapshot();
+  if (lost)
+    draft = loadData(savePath("ban-nhap.json"));
 }
 
 // tên chưa có file nào dùng, để màn mới không ghi đè màn cũ

@@ -25,12 +25,13 @@ private:
   int mouseX = 0;
   int mouseY = 0;
   int wheel = 0;
+  int wheelRest = 0; // phần lẻ chưa đủ một nấc
 
 public:
   // ---------------- game hỏi ----------------
 
-  // đang giữ
-  bool isDown(Key key) const { return down[static_cast<uint8_t>(key)]; }
+  // đang giữ. Chạm nhẹ một cái rồi nhả ngay giữa hai bước vẫn tính là giữ một bước.
+  bool isDown(Key key) const { return down[static_cast<uint8_t>(key)] || wasPressed(key); }
 
   // vừa bấm xuống, giữ lâu cũng chỉ tính một lần
   bool wasPressed(Key key) const { return pressed[static_cast<uint8_t>(key)]; }
@@ -71,7 +72,14 @@ public:
     mouseY += dy;
   }
 
-  void turnWheel(int notches) { wheel += notches; }
+  static constexpr int NOTCH = 120; // Windows ghi một nấc lăn là 120
+
+  // Bàn di gửi từng mẩu nhỏ hơn một nấc, phải cộng dồn
+  void turnWheel(int units) {
+    wheelRest += units;
+    wheel += wheelRest / NOTCH;
+    wheelRest %= NOTCH;
+  }
 
   // chuyển sang chương trình khác thì sẽ không nhận được lúc nhả phím
   void releaseAll() { down.fill(false); }

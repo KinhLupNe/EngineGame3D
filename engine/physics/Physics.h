@@ -17,12 +17,15 @@
 using BodyId = uint32_t;
 constexpr BodyId NO_BODY = 0xFFFFFFFF;
 
+struct ShapePart;
+
 // Hình dùng để tính va chạm, tâm nằm ở giữa. Hình trụ và viên nhộng đứng theo trục y.
 struct Shape {
-  enum class Kind { BOX, SPHERE, CYLINDER, CAPSULE, MESH };
+  enum class Kind { BOX, SPHERE, CYLINDER, CAPSULE, MESH, HULL, COMPOUND };
   Kind kind = Kind::BOX;
   Vec3 size;
   const Mesh *mesh = nullptr;
+  std::shared_ptr<const std::vector<ShapePart>> parts; // cho COMPOUND
 
   static Shape box(const Vec3 &size) { return {Kind::BOX, size}; }
 
@@ -39,12 +42,29 @@ struct Shape {
 
   // hình bất kỳ theo từng tam giác, ví dụ địa hình. Chỉ dùng cho vật đứng yên.
   static Shape triangles(const Mesh &mesh) { return {Kind::MESH, Vec3(), &mesh}; }
+
+  // Bọc kín mọi đỉnh của lưới như bọc giấy, chỗ lõm bị lấp. Rơi, lăn được: thùng, ghế, đá tải trên mạng.
+  static Shape hull(const Mesh &mesh) { return {Kind::HULL, Vec3(), &mesh}; }
+
+  // nhiều hình dính liền thành một vật, ví dụ cái bàn là một mặt và bốn chân
+  static Shape compound(std::vector<ShapePart> parts);
 };
+
+struct ShapePart {
+  Shape shape;
+  Vec3 position; // so với gốc của vật
+  Quat orientation;
+};
+
+inline Shape Shape::compound(std::vector<ShapePart> parts) {
+  return {Kind::COMPOUND, Vec3(), nullptr, std::make_shared<const std::vector<ShapePart>>(std::move(parts))};
+}
 
 enum class Motion {
   FIXED,  // đứng yên mãi: sàn, tường
   FREE,   // chịu trọng lực và va đập
-  GUIDED  // game tự lái bằng moveTo, đẩy được vật khác: thang máy, cửa tự động
+  GUIDED  // game tự lái, chở và đẩy được vật khác: thang máy, cửa tự động. Dời model đã attach, hoặc
+          // gọi moveTo.
 };
 
 struct BodySettings {
@@ -108,18 +128,25 @@ public:
   // những vật đang ở trong vùng này
   std::vector<BodyId> getInside(BodyId zone) const;
 
-  // gỡ luôn các khớp nối với nó
+  // gỡ luôn các khớp nối với nó. Vật đang nằm lên nó thì thức dậy mà rơi.
   void remove(BodyId body);
 
-  // Model đi theo vật từ giờ trở đi. Dời model bằng tay thì vật cũng dời theo ở bước sau, model bị
-  // hủy thì vật tự thôi ghi vào nó.
+  // Model đi theo vật từ giờ trở đi. Dời model bằng tay thì vật cũng dời theo ở bước sau: vật GUIDED
+  // thì đi tới đó và chở theo mọi thứ đứng trên, loại khác thì nhảy cái vèo. Model bị hủy thì vật tự
+  // thôi ghi vào nó.
   void attach(BodyId body, Model &model);
+
+  // vật này còn trong thế giới không
+  bool has(BodyId body) const;
 
   Vec3 getPosition(BodyId body) const;
 
   Quat getOrientation(BodyId body) const;
 
   Vec3 getVelocity(BodyId body) const;
+
+  // đặt sang chỗ khác ngay, không quét qua quãng ở giữa
+  void setPosition(BodyId body, const Vec3 &position, const Quat &orientation);
 
   Motion getMotion(BodyId body) const;
 
@@ -131,7 +158,8 @@ public:
   // đẩy vào một điểm trên vật, lệch tâm thì vật xoay
   void push(BodyId body, const Vec3 &impulse, const Vec3 &point);
 
-  // chỉ cho vật GUIDED: đi tới đó trong đúng seconds giây
+  // Chỉ cho vật GUIDED: đi tới đó trong đúng seconds giây rồi dừng, gọi một lần là đủ. seconds = 0 là
+  // tới nơi ngay trong bước kế tiếp.
   void moveTo(BodyId body, const Vec3 &position, const Quat &orientation, float seconds);
 
   // ---------------- khớp nối, a = NO_BODY là nối vào thế giới ----------------
@@ -168,7 +196,7 @@ public:
     Vec3 normal; // vuông góc với mặt chạm, đi từ b sang a
   };
 
-  // những cú chạm mới xảy ra trong bước vừa rồi, không kể vùng cảm ứng
+  // những cú chạm mới xảy ra trong bước vừa rồi, mạnh trước nhẹ sau, không kể vùng cảm ứng
   const std::vector<Contact> &getContacts() const;
 
   // số vật còn đang động đậy, vật nằm yên thì gần như không tốn gì
@@ -213,7 +241,12 @@ public:
 
   Vec3 getPosition() const;
 
+  // Vận tốc thật của bước vừa rồi: đẩy vào tường thì là 0, đứng trên bệ đang chạy thì là của bệ.
   Vec3 getVelocity() const;
+
+  // mặt đang đứng chạy nhanh cỡ nào, không đứng trên gì thì là 0. Lấy getVelocity trừ đi thì ra tốc độ
+  // bước chân.
+  Vec3 getGroundVelocity() const;
 
   bool isOnGround() const;
 

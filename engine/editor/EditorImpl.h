@@ -67,6 +67,11 @@ struct Editor::Impl {
   // ---- hoàn tác
   std::string current;             // trạng thái đã ghi nhận gần nhất
   std::vector<std::string> undo, redo;
+  size_t undoAtRun = 0;            // lúc bấm Chạy có bao nhiêu bước, phần sau là của game chứ không phải của mình
+  // ---- chống mất công: chỗ chưa lưu được ghi ra một bản nháp
+  std::string saved;               // trạng thái lúc mở hay lưu gần nhất
+  double draftTime = -100;
+  std::optional<Data> draft;       // bản nháp còn sót từ lần trước, chờ người dùng quyết
   bool wasBusy = false;            // khung trước đang kéo hay gõ dở
 
   // ---- file
@@ -95,6 +100,10 @@ struct Editor::Impl {
   std::string snapshot() const;
   void restore(const std::string &text);
   void noteChange();
+  bool isDirty() const { return current != saved; }
+  void keepDraft();
+  void takeDraft();
+  void dropDraft();
   void stepBack();
   void stepForward();
   void addObject(StageKind kind, const std::string &file = "");

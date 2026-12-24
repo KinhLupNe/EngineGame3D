@@ -13,9 +13,9 @@ private:
   double accumulated = 0.0;
 
 public:
-  // maxSteps: số bước tối đa mỗi lần. Khựng lâu hơn thế thì bỏ phần dư,
+  // maxSteps: số bước tối đa mỗi lần. Để cao thì lúc máy đuối nó càng phải tính dồn, càng đuối hơn. Khựng lâu hơn thế thì bỏ phần dư,
   // game đứng lại một chút chứ không chạy vùn vụt để đuổi theo.
-  explicit FixedStep(double stepsPerSecond, int maxSteps = 5)
+  explicit FixedStep(double stepsPerSecond, int maxSteps = 3)
     : stepSeconds(1.0 / stepsPerSecond), maxSteps(maxSteps) {
   }
 

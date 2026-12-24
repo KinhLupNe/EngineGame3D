@@ -58,7 +58,7 @@ void CursorCover::poll(Input &input) {
       input.setKey(Key::MouseRight, message.message == WM_RBUTTONDOWN);
       break;
     case WM_MOUSEWHEEL:
-      input.turnWheel(GET_WHEEL_DELTA_WPARAM(message.wParam) / WHEEL_DELTA);
+      input.turnWheel(GET_WHEEL_DELTA_WPARAM(message.wParam));
       break;
     default:
       DispatchMessageW(&message);

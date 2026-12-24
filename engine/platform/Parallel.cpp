@@ -2,8 +2,10 @@
 #include <algorithm>
 #include <atomic>
 #include <condition_variable>
+#include <exception>
 #include <mutex>
 #include <thread>
+#include <utility>
 #include <vector>
 
 static thread_local bool insideWork = false;
@@ -16,15 +18,24 @@ private:
   const std::function<void(int, int)> *work = nullptr;
   int count = 0, chunk = 1;
   std::atomic<int> next = 0;
-  int busy = 0;
+  int busy = 0;       // bao nhiêu luồng phụ đang làm lượt này
+  bool open = false;  // còn nhận thêm người vào làm
   unsigned round = 0;
   bool stopping = false;
+  std::exception_ptr error; // lỗi đầu tiên, ném lại ở luồng gọi
 
   // ai rảnh thì lấy phần kế tiếp, phần nặng phần nhẹ tự cân bằng
   void takeWork() {
     insideWork = true;
-    for (int first; (first = next.fetch_add(chunk)) < count;)
-      (*work)(first, (std::min)(first + chunk, count));
+    try {
+      for (int first; (first = next.fetch_add(chunk)) < count;)
+        (*work)(first, (std::min)(first + chunk, count));
+    } catch (...) {
+      next = count; // thôi không ai lấy thêm nữa
+      const std::lock_guard lock(mutex);
+      if (!error)
+        error = std::current_exception();
+    }
     insideWork = false;
   }
 
@@ -32,10 +43,11 @@ private:
     unsigned seen = 0;
     std::unique_lock lock(mutex);
     while (true) {
-      wake.wait(lock, [&] { return stopping || round != seen; });
+      wake.wait(lock, [&] { return stopping || (open && round != seen); });
       if (stopping)
         return;
       seen = round;
+      busy++;
       lock.unlock();
       takeWork();
       lock.lock();
@@ -68,13 +80,17 @@ public:
       count = total;
       chunk = (std::max)(1, total / (static_cast<int>(threads.size() + 1) * 4));
       next = 0;
-      busy = static_cast<int>(threads.size());
+      error = nullptr;
+      open = true;
       round++;
     }
     wake.notify_all();
     takeWork(); // luồng gọi cũng làm chứ không ngồi chờ
     std::unique_lock lock(mutex);
+    open = false; // ai dậy trễ thì thôi, việc hết rồi
     finished.wait(lock, [&] { return busy == 0; });
+    if (error)
+      std::rethrow_exception(std::exchange(error, nullptr));
   }
 };
 

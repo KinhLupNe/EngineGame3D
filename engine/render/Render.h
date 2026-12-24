@@ -48,6 +48,7 @@ private:
     float distance;
     uint32_t face;
     ClipPolygon polygon;
+    Tile area; // vùng màn hình nó chạm tới
   };
 
   // camera đã tính sẵn, để từ một điểm ảnh lần ngược ra vị trí trong thế giới
@@ -230,12 +231,14 @@ private:
 
   float lengthAt(int x, int y, const View &view) const;
 
-  // gọi draw(x, y, surface) cho mọi điểm của đa giác
+  // gọi draw(x, y, surface) cho mọi điểm của đa giác nằm trong tile
   template <typename Draw>
-  void rasterizePolygon(const ClipPolygon &polygon, uint32_t face, const View &view, Draw draw);
+  void rasterizePolygon(const ClipPolygon &polygon, uint32_t face, const View &view, const Tile &tile, Draw draw);
 
   // khoảng cách tính theo hướng nhìn thẳng
   static float distanceAt(float depth, const View &view);
+
+  static ScreenPoint toScreen(const View &view, const Vec4 &position);
 
   // màu của ảnh dán tại điểm này, slant là độ nghiêng của mặt: 1 là nhìn thẳng, 0 là nhìn ngang
   static const Texel &texelAt(const Face &face, const Surface &surface, float distance,

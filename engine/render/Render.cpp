@@ -8,6 +8,9 @@
 #include <cmath>
 
 static const uint32_t NO_FACE = 0xFFFFFFFF;
+// Màn hình chia thành chừng này ô cho các nhân CPU tô. Chia ô vuông chứ không chia dải ngang, vì cảnh
+// ngoài trời thì gần như mọi vật dồn vào mấy dòng quanh chân trời.
+static const int COLUMNS = 10, ROWS = 12;
 
 void Render::drawFrame(bool plain) {
   if (!scene.get_camera()) {
@@ -180,6 +183,7 @@ void Render::drawParticles(const View &view) {
         continue;
       sprite.alpha = (s.alphaStart + (s.alphaEnd - s.alphaStart) * t) *
                      (s.fadeIn > 0 ? (std::min)(1.0f, t / s.fadeIn) : 1.0f);
+      sprite.alpha *= std::clamp((distance - view.zNear) / (size * 2), 0.0f, 1.0f); // đi xuyên qua thì tan dần
       sprite.color = mixColor(s.colorStart, s.colorEnd, t);
       sprite.glow = s.glow;
       sprite.additive = s.additive;
@@ -375,9 +379,12 @@ void Render::assignLights(const View &view) {
   });
 }
 
-float Render::distanceAt(float depth, const View &view) {
-  return 2 * view.zFar * view.zNear /
-         (view.zFar + view.zNear - (depth * 2 - 1) * (view.zFar - view.zNear));
+float Render::distanceAt(float depth, const View &view) { return -view.zNear / depth; }
+
+ScreenPoint Render::toScreen(const View &view, const Vec4 &position) {
+  ScreenPoint point = Pipeline::toScreen(view.viewport, position);
+  point.z = -view.zNear / position.w; // từ -1 ở mặt cắt gần tới sát 0 ở xa vô tận
+  return point;
 }
 
 bool Render::isInView(const Vec3 &center, float radius, const View &view) {
@@ -615,14 +622,18 @@ void Render::drawSurfaces(const View &view) {
       std::copy(results[i].faces.begin(), results[i].faces.end(), faces.begin() + results[i].firstFace);
   });
 
-  // Mỗi nhân tô vài ô của màn hình. Chia ô vuông chứ không chia dải ngang, vì cảnh ngoài trời
-  // thì gần như mọi vật dồn vào mấy dòng quanh chân trời.
   const int width = frameBuffer.getWidth(), height = frameBuffer.getHeight();
-  static const int COLUMNS = 10, ROWS = 12;
   parallelFor(COLUMNS * ROWS, [&](int first, int last) {
     for (int i = first; i < last; i++)
       drawTile(Tile::part(i, COLUMNS, ROWS, width, height), view);
   });
+}
+
+// Ở xa, bản thu nhỏ của hàng rào chỉ còn "đục 25%". Ngưỡng cố định thì nó đặc hẳn hay biến mất, ngưỡng
+// rải theo ô 4 x 4 thì cứ bốn điểm còn một điểm. Ảnh gốc chỉ có 0 và 255 nên ở gần không đổi gì.
+static int holeLimit(int x, int y) {
+  static const int BAYER[16] = {0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5};
+  return BAYER[(y & 3) * 4 + (x & 3)] * 16 + 8;
 }
 
 void Render::drawTile(const Tile &tile, const View &view) {
@@ -654,7 +665,7 @@ void Render::drawTile(const Tile &tile, const View &view) {
                           const Surface surface{z, number, (bP + wq * (bQ - bP) + wr * (bR - bP)) * w,
                                                 (cP + wq * (cQ - cP) + wr * (cR - cP)) * w};
                           if (hasHoles &&
-                              texelAt(face, surface, distanceAt(z, view), 1, view).alpha < 128)
+                              texelAt(face, surface, distanceAt(z, view), 1, view).alpha < holeLimit(x, y))
                             return; // rơi trúng lỗ thủng, nhìn xuyên ra sau
                           nearest = surface;
                         });
@@ -680,6 +691,23 @@ void Render::prepareBatch(const Batch &batch, const View &view, BatchResult &res
       continue;
     ClipPolygon polygon(positions[i0], positions[i1], positions[i2]);
     if (!Pipeline::primitiveClipping(polygon))
+      continue;
+
+    // Độ sâu ghi theo 1/khoảng cách, chính xác đều cả gần lẫn xa: tranh dán sát tường không nhấp nháy
+    ScreenPoint points[ClipPolygon::MAX_VERTICES];
+    float inverse[ClipPolygon::MAX_VERTICES];
+    float left = 1e9f, right = -1e9f, bottom = 1e9f, top = -1e9f;
+    for (int i = 0; i < polygon.count; i++) {
+      points[i] = toScreen(view, polygon.vertices[i].position);
+      inverse[i] = 1 / polygon.vertices[i].position.w;
+      left = (std::min)(left, points[i].x);
+      right = (std::max)(right, points[i].x);
+      bottom = (std::min)(bottom, points[i].y);
+      top = (std::max)(top, points[i].y);
+    }
+    // Nằm lọt giữa các tâm điểm ảnh thì không tô được điểm nào. Vật nhiều tam giác ở xa hầu hết như vậy.
+    static const float ROUNDING = 0.5f / SUBPIXELS;
+    if (std::ceil(left - ROUNDING) > std::floor(right + ROUNDING) || std::ceil(bottom - ROUNDING) > std::floor(top + ROUNDING))
       continue;
 
     // Mặt phẳng và mặt trời ở xa vô tận nên cả tam giác nhận nắng như nhau.
@@ -709,16 +737,11 @@ void Render::prepareBatch(const Batch &batch, const View &view, BatchResult &res
     }
     if (model.getLook().refraction > 0 || (face.texture && face.texture->getKind() == Texture::Kind::TRANSLUCENT)) {
       const float distance = (positions[i0].w + positions[i1].w + positions[i2].w) / 3;
-      result.translucents.push_back({distance, faceIndex, polygon});
+      const ScreenPoint box[3] = {{left, bottom, 0}, {right, top, 0}, {left, top, 0}};
+      result.translucents.push_back({distance, faceIndex, polygon, Tile::around(box, view.width, view.height)});
       continue;
     }
 
-    ScreenPoint points[ClipPolygon::MAX_VERTICES];
-    float inverse[ClipPolygon::MAX_VERTICES];
-    for (int i = 0; i < polygon.count; i++) {
-      points[i] = Pipeline::toScreen(view.viewport, polygon.vertices[i].position);
-      inverse[i] = 1 / polygon.vertices[i].position.w;
-    }
     for (int i = 1; i + 1 < polygon.count; i++) {
       ScreenTriangle t;
       const int corners[3] = {0, i, i + 1};
@@ -738,12 +761,12 @@ void Render::prepareBatch(const Batch &batch, const View &view, BatchResult &res
 }
 
 template <typename Draw>
-void Render::rasterizePolygon(const ClipPolygon &polygon, uint32_t face, const View &view,
+void Render::rasterizePolygon(const ClipPolygon &polygon, uint32_t face, const View &view, const Tile &tile,
                               Draw draw) {
-  const int width = frameBuffer.getWidth(), height = frameBuffer.getHeight();
+  const int width = frameBuffer.getWidth();
   ScreenPoint points[ClipPolygon::MAX_VERTICES];
   for (int i = 0; i < polygon.count; i++)
-    points[i] = Pipeline::toScreen(view.viewport, polygon.vertices[i].position);
+    points[i] = toScreen(view, polygon.vertices[i].position);
 
   for (int i = 1; i + 1 < polygon.count; i++) {
     // Trên màn hình chỉ có 1/w và (giá trị/w) là thay đổi đều, nên nội suy hai thứ đó
@@ -754,7 +777,7 @@ void Render::rasterizePolygon(const ClipPolygon &polygon, uint32_t face, const V
     const float bP = p.b * invP, bQ = q.b * invQ, bR = r.b * invR;
     const float cP = p.c * invP, cQ = q.c * invQ, cR = r.c * invR;
 
-    rasterizeTriangle(points[0], points[i], points[i + 1], width, height,
+    rasterizeTriangle(points[0], points[i], points[i + 1], tile,
                       [&](int x, int y, float z, float wq, float wr) {
                         if (z >= surfaces[static_cast<size_t>(y) * width + x].depth)
                           return;
@@ -905,18 +928,27 @@ Pixel Render::shade(int x, int y, const Surface &surface, const View &view,
 void Render::drawTranslucents(const View &view) {
   std::sort(translucents.begin(), translucents.end(),
             [](const Translucent &a, const Translucent &b) { return a.distance > b.distance; });
-  for (const Translucent &item : translucents)
-    rasterizePolygon(item.polygon, item.face, view, [&](int x, int y, const Surface &surface) {
-      uint8_t alpha;
-      const Pixel front = shade(x, y, surface, view, alpha);
-      const Pixel &behind = frameBuffer.at(x, y);
-      const auto over = [&](int a, int b) {
-        return static_cast<uint8_t>((a * alpha + b * (255 - alpha) + 127) / 255);
-      };
-      Pixel result({over(front.r, behind.r), over(front.g, behind.g), over(front.b, behind.b)},
-                   (std::max)(uint8_t{1}, over(front.light, behind.light)));
-      frameBuffer.set(x, y, result);
-    });
+  // mỗi nhân làm vài ô, trong một ô thì vẫn đúng thứ tự xa trước gần sau
+  parallelFor(COLUMNS * ROWS, [&](int first, int last) {
+    for (int i = first; i < last; i++) {
+      const Tile tile = Tile::part(i, COLUMNS, ROWS, view.width, view.height);
+      for (const Translucent &item : translucents) {
+        if (!item.area.touches(tile))
+          continue;
+        rasterizePolygon(item.polygon, item.face, view, tile, [&](int x, int y, const Surface &surface) {
+          uint8_t alpha;
+          const Pixel front = shade(x, y, surface, view, alpha);
+          const Pixel &behind = frameBuffer.at(x, y);
+          const auto over = [&](int a, int b) {
+            return static_cast<uint8_t>((a * alpha + b * (255 - alpha) + 127) / 255);
+          };
+          Pixel result({over(front.r, behind.r), over(front.g, behind.g), over(front.b, behind.b)},
+                       (std::max)(uint8_t{1}, over(front.light, behind.light)));
+          frameBuffer.set(x, y, result);
+        });
+      }
+    }
+  });
 }
 
 void Render::drawLines(const std::vector<Line> &lines, const View &view) {

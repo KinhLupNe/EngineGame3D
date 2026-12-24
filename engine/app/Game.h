@@ -10,6 +10,7 @@
 #include "engine/app/Settings.h"
 #include "engine/app/Stats.h"
 #include "engine/app/Timers.h"
+#include "engine/app/Tuning.h"
 #include "engine/audio/Audio.h"
 #include "engine/draw/Canvas.h"
 #include "engine/platform/Input.h"
@@ -50,6 +51,7 @@ struct Engine {
   //   engine.shortcuts = {{"Lăn chuột", "lùi xa, lại gần"}};
   std::vector<Shortcut> shortcuts;
   Stats stats;   // thông số của game, hiện trong cửa sổ Log (F3)
+  Tuning tuning; // xem tune
   Timers timers; // hẹn giờ, tính theo thời gian trong game
   MaterialLibrary materials{assets}; // vật liệu, tự đọc từ assets/materials.json
   Stage stage{render, assets, materials}; // màn chơi dựng bằng cửa sổ biên tập
@@ -70,12 +72,26 @@ struct Engine {
   // hẹn giờ đều dọn sạch. Nhạc nền vẫn chạy tiếp.
   void change(std::unique_ptr<Game> next);
 
+  // Mở màn khác (file dựng bằng cửa sổ biên tập) sau khi xong bước này, vẫn trong cùng một Game. Hẹn giờ
+  // và tiếng động của màn cũ bị bỏ. Xong thì stage.getRun() đổi, game đưa người chơi về chỗ xuất phát.
+  //   engine.open(door->note("sang màn").text());
+  void open(const std::string &stage);
+
+  // mở lại ván đã lưu bằng stage.progress, cũng đợi xong bước này
+  void resume(const Data &progress);
+
+  // Một con số chỉnh được bằng thanh trượt lúc đang chơi, xem Tuning.h
+  float tune(const std::string &name, float normal, float low, float high) { return tuning.get(name, normal, low, high); }
+
   float getAspect() const {
     const FrameBuffer &frame = render.getFrameBuffer();
     return static_cast<float>(frame.getWidth()) / static_cast<float>(frame.getHeight());
   }
 
-  std::unique_ptr<Game> next; // màn sắp chuyển tới, dùng change để đặt
+  // sắp chuyển tới đâu, dùng change, open, resume để đặt
+  std::unique_ptr<Game> next;
+  std::optional<std::string> nextStage;
+  std::optional<Data> nextProgress;
 };
 
 // Một màn chơi. Game nhỏ thì chỉ có một.
@@ -101,6 +117,8 @@ public:
 //               Windows Terminal từ 1.24 thì là một nửa mỗi chiều cho đỡ chậm.
 //   --mute      không ra tiếng
 //   --tools     bản đóng gói cũng mở được F3, F12
+//   --frames=60 chạy đủ chừng đó khung hình rồi tự thoát, để thử game mà không cần người
+//   --headless  không mở cửa sổ nào, dùng kèm --frames
 //   --cpu       chế độ chụp ảnh tính bằng CPU thay vì card màn hình
 //   --here      dùng luôn terminal đang gõ lệnh, không mở cái mới chữ nhỏ
 // F2 đổi độ phân giải ngay trong lúc chơi. F3 mở cửa sổ Log: tốc độ, thông số, lỗi.
@@ -108,5 +126,5 @@ public:
 // F6 vừa chơi vừa dò tia (path tracing) bằng card màn hình.
 // F12 mở cửa sổ biên tập kiểu Godot, mở game với --editor thì có sẵn và game đứng yên chờ.
 // Esc thả chuột, bấm lần nữa để thoát.
-int runGame(int argc, char **argv, const GameConfig &config, Game &game);
+int runGame(int argc, char **argv, const GameConfig &config, std::unique_ptr<Game> game);
 #endif

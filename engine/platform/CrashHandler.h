@@ -11,6 +11,9 @@
 // vào folder để mở bằng Visual Studio. showBox: hiện hộp báo cho người chơi biết.
 void installCrashHandler(const std::filesystem::path &folder, bool showBox = true);
 
+// Việc phải làm trước khi chương trình tắt vì sập, ví dụ trả terminal về như cũ. Chỉ nhớ một việc.
+void beforeDying(void (*work)());
+
 // Lỗi (throw) gần nhất ở luồng này được ném ra từ hàm nào, dòng nào, hàm nào gọi nó. Mỗi dòng một
 // hàm, gần nhất trước. Gọi trong catch, vì lúc đó không còn cách nào khác để biết.
 std::string describeLastThrow();

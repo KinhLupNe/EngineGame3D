@@ -49,7 +49,7 @@ struct Tile {
 // Gọi draw(x, y, z, wb, wc) cho từng điểm nằm trong tam giác và trong màn hình.
 // wb, wc là tỉ lệ của đỉnh b và c tại điểm đó, dùng để nội suy thứ khác ngoài z.
 //
-// Tọa độ được làm tròn về lưới 1/16 điểm ảnh rồi tính hoàn toàn bằng số nguyên.
+// Tọa độ được làm tròn về lưới 1/256 điểm ảnh (thô hơn thì mép gần nằm ngang nhích từng nấc dài) rồi tính hoàn toàn bằng số nguyên.
 // Số nguyên không có sai số, nên điểm nằm đúng trên cạnh chung chia được rạch ròi:
 // tam giác nào có cạnh đó là cạnh trái hoặc cạnh trên thì được tô. Nhờ vậy các mặt
 // khít nhau, không thủng lỗ li ti mà cũng không tranh nhau một điểm.
@@ -61,12 +61,14 @@ struct Tile {
 // nên chỉ tính đầy đủ ở đầu dòng rồi cộng dồn. z cũng thay đổi đều: sau khi chia phối cảnh,
 // z của một mặt phẳng là đường thẳng trên màn hình, không cần nội suy 1/z. Riêng z, wb, wc là
 // số thực nên không cộng dồn mà tính từ cột đầu của tam giác, để ô nào tô cũng ra cùng kết quả.
+inline constexpr int SUBPIXELS = 256;
+
 template <typename Draw>
 void rasterizeTriangle(const ScreenPoint &a, const ScreenPoint &b,
                        const ScreenPoint &c, const Tile &tile, Draw draw) {
-  const int64_t SUB = 16;
+  const int64_t SUB = SUBPIXELS;
   const auto snap = [](float v) {
-    return static_cast<int64_t>(std::floor(v * 16.0f + 0.5f));
+    return static_cast<int64_t>(std::floor(v * SUBPIXELS + 0.5f));
   };
   const int64_t ax = snap(a.x), ay = snap(a.y);
   const int64_t bx = snap(b.x), by = snap(b.y);

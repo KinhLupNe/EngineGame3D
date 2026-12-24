@@ -6,10 +6,13 @@
 #define SETTINGS_H
 #include "engine/data/Data.h"
 #include <algorithm>
+#include <map>
+#include <string>
 #include <string>
 
 struct Settings {
   float volume = 1;           // âm lượng chung, 0 là im
+  std::map<std::string, float> volumes; // riêng từng nhóm tiếng, nhóm nào không có ở đây thì là 1
   int width = 0, height = 0;  // độ phân giải, 0 là để game tự chọn
 
   bool logWindow = false;     // cửa sổ Log đang mở (F3), lần sau vào game mở lại
@@ -27,6 +30,8 @@ struct Settings {
   Data toData() const {
     Data data;
     data["volume"] = volume;
+    for (const auto &[group, own] : volumes)
+      data["volumes"][group] = own;
     data["width"] = width;
     data["height"] = height;
     data["logWindow"] = logWindow;
@@ -44,6 +49,8 @@ struct Settings {
   static Settings fromData(const Data &data) {
     Settings s;
     s.volume = std::clamp(data["volume"].number(s.volume), 0.0f, 1.0f);
+    for (const auto &[group, own] : data["volumes"].entries())
+      s.volumes[group] = std::clamp(own.number(1), 0.0f, 1.0f);
     s.width = data["width"].whole();
     s.height = data["height"].whole();
     if (s.width < 16 || s.height < 16 || s.width > 4096 || s.height > 4096)

@@ -53,6 +53,10 @@ struct WindowDisplay::Impl {
         return TRUE;
       }
       return DefWindowProcW(window, message, wParam, lParam);
+    case WM_SYSCOMMAND:
+      if ((wParam & 0xFFF0) == SC_KEYMENU)
+        return 0; // bấm Alt, F10 không được làm game đứng hình
+      return DefWindowProcW(window, message, wParam, lParam);
     case WM_ERASEBKGND:
       return 1; // khung hình phủ kín cửa sổ, xóa nền chỉ gây nháy
     default:
@@ -64,6 +68,12 @@ struct WindowDisplay::Impl {
       case WM_KEYUP:
         self->input->setKey(static_cast<uint8_t>(wParam), message == WM_KEYDOWN);
         return 0;
+      case WM_SYSKEYDOWN: // phím bấm trong lúc giữ Alt, và F10
+      case WM_SYSKEYUP:
+        self->input->setKey(static_cast<uint8_t>(wParam), message == WM_SYSKEYDOWN);
+        if (wParam == VK_F4)
+          break; // Alt+F4 vẫn đóng cửa sổ
+        return 0;
       case WM_LBUTTONDOWN:
       case WM_LBUTTONUP:
         self->onMouseButton(Key::MouseLeft, message == WM_LBUTTONDOWN);
@@ -73,7 +83,7 @@ struct WindowDisplay::Impl {
         self->onMouseButton(Key::MouseRight, message == WM_RBUTTONDOWN);
         return 0;
       case WM_MOUSEWHEEL:
-        self->input->turnWheel(GET_WHEEL_DELTA_WPARAM(wParam) / WHEEL_DELTA);
+        self->input->turnWheel(GET_WHEEL_DELTA_WPARAM(wParam));
         return 0;
       default:
         break;

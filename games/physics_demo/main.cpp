@@ -541,7 +541,7 @@ public:
       facing += turn * (std::min)(1.0f, seconds * 12);
     }
     // chọn động tác theo tốc độ thật, chạy nhanh thì chân guồng nhanh theo
-    const Vec3 velocity = player->getVelocity();
+    const Vec3 velocity = player->getVelocity() - player->getGroundVelocity();
     const float speed = std::sqrt(velocity.x * velocity.x + velocity.z * velocity.z);
     if (player->isOnGround() && airTime > 0.3f) { // vừa đáp xuống
       dust.position = player->getPosition() + Vec3(0, 0.1f, 0);
@@ -660,9 +660,9 @@ public:
     const Vec3 forward(-std::sin(rig.yaw), 0, -std::cos(rig.yaw));
     const Vec3 right(std::cos(rig.yaw), 0, -std::sin(rig.yaw));
     const Vec3 wanted = (forward * actions.axis("tới trước", "lùi lại") +
-                         right * actions.axis("sang phải", "sang trái")).normalize() * (actions.isDown("chạy") ? 7.5f : 4.5f);
+                         right * actions.axis("sang phải", "sang trái")).normalize() * (actions.isDown("chạy") ? engine.tune("tốc độ chạy", 7.5f, 1, 20) : engine.tune("tốc độ đi", 4.5f, 1, 20));
     walk = walk + (wanted - walk) * (player->isOnGround() ? 0.25f : 0.05f);
-    player->move(walk, actions.isDown("nhảy") ? 5.0f : 0, engine.step);
+    player->move(walk, actions.isDown("nhảy") ? engine.tune("lực nhảy", 5, 0, 15) : 0, engine.step);
     if (player->getPosition().y < -20)
       player->teleport(Vec3(0, 0.1f, 14));
 
@@ -716,9 +716,8 @@ public:
 };
 
 int main(int argc, char **argv) {
-  PhysicsDemo game;
   GameConfig config;
   config.title = L"Vật lý";
   config.saveName = "physics_demo";
-  return runGame(argc, argv, config, game);
+  return runGame(argc, argv, config, std::make_unique<PhysicsDemo>());
 }

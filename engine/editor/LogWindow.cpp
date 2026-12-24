@@ -88,6 +88,7 @@ struct LogWindow::Impl {
   void drawTimeline(const std::deque<Profiler::Frame> &frames);
   void drawParts();
   void drawStats();
+  void drawTuning();
   void drawMachine();
   void drawLog();
   void writeRecord();
@@ -182,6 +183,7 @@ void LogWindow::Impl::chooseLayout(ImGuiID space) {
   ImGui::DockBuilderDockWindow("Nhật ký###log", low);
   ImGui::DockBuilderDockWindow("Phần việc", right);
   ImGui::DockBuilderDockWindow("Của game", rightLow);
+  ImGui::DockBuilderDockWindow("Chỉnh số", rightLow);
   ImGui::DockBuilderDockWindow("Cảnh và máy", rightLowest);
   ImGui::DockBuilderFinish(space);
 }
@@ -200,6 +202,7 @@ void LogWindow::draw() {
   d.drawFrames();
   d.drawParts();
   d.drawStats();
+  d.drawTuning();
   d.drawMachine();
   d.drawLog();
   d.frame.end();
@@ -540,6 +543,35 @@ void LogWindow::Impl::drawStats() {
       }
       ImGui::EndTable();
     }
+  }
+  ImGui::End();
+}
+
+void LogWindow::Impl::drawTuning() {
+  // bố cục lưu từ trước khi có bảng này thì đặt nó thành thẻ cạnh bảng kia
+  if (const ImGuiWindow *window = ImGui::FindWindowByName("Của game");
+      window && window->DockId != 0 && !ImGui::FindWindowSettingsByID(ImHashStr("Chỉnh số")))
+    ImGui::SetNextWindowDockID(window->DockId, ImGuiCond_FirstUseEver);
+  if (ImGui::Begin("Chỉnh số")) {
+    const auto items = engine.tuning.getItems();
+    if (items.empty())
+      ImGui::TextWrapped("Game này chưa có số nào để chỉnh. Trong code thay số viết chết bằng engine.tune(\"lực nhảy\", 5, 0, 15).");
+    for (const Tuning::Item &item : items) {
+      ImGui::PushID(item.name.c_str());
+      float value = item.value;
+      ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.45f);
+      if (ImGui::SliderFloat(item.name.c_str(), &value, item.low, item.high, "%.2f"))
+        engine.tuning.set(item.name, value);
+      ImGui::SetItemTooltip("trong code là %g. Giữ Ctrl rồi bấm vào để gõ số", item.normal);
+      if (item.value != item.normal) {
+        ImGui::SameLine();
+        if (ImGui::SmallButton("về gốc"))
+          engine.tuning.set(item.name, item.normal);
+      }
+      ImGui::PopID();
+    }
+    if (!items.empty())
+      ImGui::TextDisabled("tự lưu vào assets/chinh-so.json");
   }
   ImGui::End();
 }

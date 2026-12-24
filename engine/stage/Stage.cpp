@@ -3,10 +3,12 @@
 #include "engine/render/DayCycle.h"
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
+#include <stdexcept>
 #include <utility>
 
 static const char *KIND_KEYS[] = {"group", "box", "ball", "cylinder", "quad", "figure", "lamp", "spot", "particles", "zone", "decal"};
-static const char *BODY_KEYS[] = {"none", "fixed", "free"};
+static const char *BODY_KEYS[] = {"none", "fixed", "free", "guided"};
 
 const char *nameOf(StageKind kind) {
   static const char *NAMES[] = {"nhóm", "hộp", "cầu", "trụ", "tấm", "mô hình", "đèn tròn", "đèn nón", "hạt", "vùng cảm ứng", "vết dán"};
@@ -39,6 +41,10 @@ static std::shared_ptr<Mesh> meshFor(StageKind kind) {
 
 StageObject &Stage::make(StageKind kind, int id) {
   touch();
+  // vật sinh ra lúc chơi mang số thật lớn, để không trùng với vật thêm vào màn sau này
+  static const int BORN_IN_PLAY = 1'000'000;
+  if (inStep && id == lastId + 1)
+    id = (std::max)(id, BORN_IN_PLAY);
   auto fresh = std::make_unique<StageObject>();
   StageObject &object = *fresh;
   object.id = id;
@@ -67,7 +73,26 @@ StageObject &Stage::make(StageKind kind, int id) {
   return object;
 }
 
+StageObject *Stage::findAny(int id) const {
+  for (const auto &object : objects)
+    if (object->id == id)
+      return object.get();
+  return nullptr;
+}
+
+void Stage::forbidInStep(const char *what) const {
+  if (inStep)
+    throw std::logic_error(std::string("Đang giữa một bước, các vật còn đang chạy. ") + what);
+}
+
 void Stage::clear() {
+  forbidInStep("Muốn sang màn khác thì gọi engine.open.");
+  lastId = 0;
+  level++;
+  visits.clear();
+  outbox.clear();
+  heard.clear();
+  plain = {};
   objects.clear(); // vật tự rời khỏi cảnh
   restart();
   design = {};
@@ -99,16 +124,14 @@ StageObject &Stage::add(StageKind kind, const std::string &name) {
 
 StageObject *Stage::find(const std::string &name) const {
   for (const auto &object : objects)
-    if (object->model.name == name)
+    if (!object->leaving && object->model.name == name)
       return object.get();
   return nullptr;
 }
 
 StageObject *Stage::find(int id) const {
-  for (const auto &object : objects)
-    if (object->id == id)
-      return object.get();
-  return nullptr;
+  StageObject *object = findAny(id);
+  return object && !object->leaving ? object : nullptr;
 }
 
 StageObject *Stage::ownerOf(const Model *model) const {
@@ -124,13 +147,16 @@ StageObject *Stage::ownerOf(const Model *model) const {
 }
 
 void Stage::remove(int id) {
-  StageObject *object = find(id);
+  StageObject *object = findAny(id);
   if (!object)
     return;
+  object->leaving = true;
   const std::vector<Model *> children = object->model.getChildren();
   for (const Model *child : children)
     if (const StageObject *inner = ownerOf(child))
       remove(inner->id);
+  if (inStep)
+    return; // endStep hủy sau
   std::erase_if(objects, [&](const auto &item) { return item->id == id; });
   touch();
 }
@@ -138,6 +164,8 @@ void Stage::remove(int id) {
 void Stage::setFile(StageObject &object, const std::string &file) {
   object.file = file;
   object.figure = nullptr;
+  if (object.kind == StageKind::FIGURE)
+    object.model.mesh = nullptr;
   if (object.decal)
     object.decal->texture = nullptr;
   if (file.empty())
@@ -151,6 +179,11 @@ void Stage::setFile(StageObject &object, const std::string &file) {
     object.figure->addTo(render.getScene());
   } catch (const std::exception &error) {
     Log::error("Vật \"" + object.model.name + "\": " + error.what());
+    if (object.kind == StageKind::FIGURE) { // hiện khối hồng để thấy ngay chỗ thiếu mà bấm vào sửa
+      object.model.mesh = meshFor(StageKind::BOX);
+      object.model.color = {255, 0, 200};
+      object.model.glow = 0.5f;
+    }
   }
 }
 
@@ -238,6 +271,18 @@ void Stage::update(float seconds) {
 
 static Data quatData(const Quat &q) { return Data::List{q.x, q.y, q.z, q.w}; }
 
+// gộp cả rotation mà code hay dùng, vì file chỉ ghi một góc xoay
+static Quat turnOf(const Model &model) {
+  if (model.rotation == Vec3(0, 0, 0))
+    return model.orientation;
+  Model alone;
+  alone.rotation = model.rotation;
+  alone.orientation = model.orientation;
+  const Mat4 m = alone.getWorldMatrix();
+  const auto column = [&](int i) { return Vec3(m.m[0][i], m.m[1][i], m.m[2][i]).normalize(); };
+  return Quat::fromAxes(column(0), column(1), column(2));
+}
+
 static Data objectData(const StageObject &object) {
   const Model &m = object.model;
   Data item;
@@ -245,15 +290,15 @@ static Data objectData(const StageObject &object) {
   item["name"] = m.name;
   item["kind"] = KIND_KEYS[static_cast<int>(object.kind)];
   item["position"] = m.position;
-  if (!m.orientation.isIdentity())
-    item["turn"] = quatData(m.orientation);
+  if (const Quat turn = turnOf(m); !turn.isIdentity())
+    item["turn"] = quatData(turn);
   if (m.scale != Vec3(1, 1, 1))
     item["scale"] = m.scale;
   if (!m.visible)
     item["visible"] = false;
   if (m.material) {
     item["material"] = m.material->name;
-  } else if (m.mesh) {
+  } else if (m.mesh && object.kind != StageKind::FIGURE) {
     item["color"] = colorData(m.color);
     item["gloss"] = m.gloss;
     item["glow"] = m.glow;
@@ -263,6 +308,8 @@ static Data objectData(const StageObject &object) {
     item["group"] = object.group;
   if (object.notes.size() > 0)
     item["notes"] = object.notes;
+  if (!object.type.empty())
+    item["type"] = object.type;
   if (object.decal) {
     item["image"] = object.file;
     item["tint"] = colorData(object.decal->color);
@@ -271,6 +318,10 @@ static Data objectData(const StageObject &object) {
   if (object.body != StageBody::NONE) {
     item["body"] = BODY_KEYS[static_cast<int>(object.body)];
     item["mass"] = object.mass;
+    if (object.friction != 0.6f)
+      item["friction"] = object.friction;
+    if (object.bounce != 0)
+      item["bounce"] = object.bounce;
   }
   if (object.kind == StageKind::FIGURE) {
     item["file"] = object.file;
@@ -353,7 +404,10 @@ static void readObject(Stage &stage, MaterialLibrary &materials, StageObject &ob
     object.body = kindFrom(item["body"].text(), BODY_KEYS, StageBody::NONE);
   object.mass = item["mass"].number();
   object.group = item["group"].text();
+  object.friction = item["friction"].number(0.6f);
+  object.bounce = item["bounce"].number();
   object.notes = item["notes"];
+  object.type = item["type"].text();
   if (object.decal) {
     stage.setFile(object, item["image"].text());
     object.decal->color = colorFrom(item["tint"], object.decal->color);
@@ -394,7 +448,9 @@ static void readObject(Stage &stage, MaterialLibrary &materials, StageObject &ob
 }
 
 void Stage::fromData(const Data &data) {
+  forbidInStep("Muốn mở lại ván đã lưu thì gọi engine.resume.");
   objects.clear();
+  lastId = 0;
   restart();
   open = true;
   ownSky = data["ownSky"].flag(true);
@@ -495,6 +551,109 @@ StageObject &Stage::duplicate(int id) {
   return result;
 }
 
+// ---------------------------- hành vi ----------------------------
+
+const Data &StageObject::note(const std::string &name) const {
+  const Data &own = notes[name];
+  if (own.isEmpty() && defaults)
+    for (const auto &[key, value] : *defaults)
+      if (key == name)
+        return value;
+  return own;
+}
+
+void Stage::behave(const std::string &type, Factory make, Data::Map notes) {
+  types[type] = {std::move(make), std::move(notes)};
+  for (const auto &object : objects)
+    if (object->type == type)
+      object->defaults = &types[type].notes;
+}
+
+std::vector<std::string> Stage::getTypes() const {
+  std::vector<std::string> names;
+  for (const auto &[name, type] : types)
+    names.push_back(name);
+  return names;
+}
+
+const Data::Map *Stage::getTypeNotes(const std::string &type) const {
+  const auto found = types.find(type);
+  return found == types.end() ? nullptr : &found->second.notes;
+}
+
+void Stage::setType(StageObject &object, const std::string &type) {
+  object.behaviorType = type;
+  object.behavior = nullptr;
+  object.defaults = getTypeNotes(type);
+  if (type.empty())
+    return;
+  if (!object.defaults) {
+    Log::warn("Vật \"" + object.model.name + "\" có loại \"" + type + "\" mà game chưa khai bằng stage.behave");
+    return;
+  }
+  object.behavior = types[type].make();
+  object.behavior->self = &object;
+}
+
+void Stage::runBehaviors(Engine &engine) {
+  std::vector<StageObject *> all; // hành vi có thể thêm vật mới, vật mới thì chạy từ bước sau
+  for (const auto &object : objects)
+    all.push_back(object.get());
+  std::vector<StageObject *> fresh;
+  for (StageObject *object : all)
+    if (!object->leaving && object->behaviorType != object->type) {
+      setType(*object, object->type);
+      if (object->behavior)
+        fresh.push_back(object);
+    }
+  for (StageObject *object : fresh) {
+    object->behavior->start(engine);
+    if (!object->state.isEmpty())
+      object->behavior->load(std::exchange(object->state, Data()));
+  }
+  for (StageObject *object : all)
+    if (!object->leaving && object->behavior)
+      object->behavior->update(engine);
+}
+
+void Stage::endStep(Engine &engine) {
+  // tin gửi trong lúc nghe tin thì để bước sau, kẻo hai vật nói qua nói lại mãi không dừng
+  const auto guests = std::exchange(visits, {});
+  heard = std::exchange(outbox, {});
+  for (const auto &[zone, visit] : guests) {
+    StageObject *object = find(zone);
+    while (object && !object->behavior) // vùng gắn vào lính canh thì lính canh được báo
+      object = object->model.getParent() ? ownerOf(object->model.getParent()) : nullptr;
+    if (object && !object->leaving) {
+      Visit told = visit;
+      told.zone = zone;
+      object->behavior->visited(engine, told);
+    }
+  }
+  std::vector<StageObject *> all;
+  for (const auto &object : objects)
+    all.push_back(object.get());
+  for (const Event &event : heard)
+    for (StageObject *object : all)
+      if (object->behavior && !object->leaving && (event.to == 0 || event.to == object->id))
+        object->behavior->heard(engine, event.name, event.data);
+  std::erase_if(heard, [](const Event &event) { return event.to != 0; });
+  abandonStep();
+}
+
+void Stage::abandonStep() {
+  inStep = false;
+  if (std::erase_if(objects, [](const auto &object) { return object->leaving; }) > 0)
+    touch();
+}
+
+// ---------------------------- lưu ván đang chơi ----------------------------
+
+void Stage::setDesign(Data data) {
+  design = std::move(data);
+  plain = design.isEmpty() ? Data() : toData();
+}
+
 // ---------------------------- vật mẫu ----------------------------
 
 // Số đọc từ file rồi chuẩn hóa lại có thể lệch chút xíu ở cuối, chừng đó không tính là đã sửa
@@ -554,6 +713,76 @@ static Data merged(const Data &base, const Data &changes) {
   return withoutKeys(result, [&](const std::string &key) { return std::as_const(result)[key].isEmpty(); });
 }
 
+Data Stage::progress() const {
+  Data result;
+  const std::u8string file = path.lexically_relative(assets.path("")).generic_u8string();
+  result["file"] = std::string(file.begin(), file.end());
+  const Data now = toData(), &before = plain["objects"], &after = now["objects"];
+  const auto indexOf = [](const Data &list) {
+    std::map<int, const Data *> index;
+    for (size_t i = 0; i < list.size(); i++)
+      index[list[i]["id"].whole()] = &list[i];
+    return index;
+  };
+  const auto old = indexOf(before);
+  const auto current = indexOf(after);
+  Data gone{Data::List{}}, added{Data::List{}};
+  Data::Map changed, states;
+  for (const auto &[id, item] : old)
+    if (!current.contains(id))
+      gone.push(id);
+  for (const auto &[id, item] : current) {
+    const auto found = old.find(id);
+    if (found == old.end()) {
+      added.push(*item);
+      continue;
+    }
+    Data own = difference(*item, *found->second);
+    if ((*item)["parent"].whole() != (*found->second)["parent"].whole())
+      own["parent"] = (*item)["parent"].whole();
+    if (own.size() > 0)
+      changed.emplace_back(std::to_string(id), std::move(own));
+  }
+  for (const auto &object : objects)
+    if (object->behavior)
+      if (Data state = object->behavior->save(); !state.isEmpty())
+        states.emplace_back(std::to_string(object->id), std::move(state));
+  const auto notSky = [](const std::string &key) { return key == "objects" || key == "version"; };
+  result["sky"] = difference(withoutKeys(now, notSky), withoutKeys(plain, notSky));
+  result["gone"] = gone;
+  result["added"] = added;
+  result["changed"] = Data::fromMap(std::move(changed));
+  result["states"] = Data::fromMap(std::move(states));
+  return result;
+}
+
+bool Stage::resume(const Data &progress) {
+  if (!load(progress["file"].text()))
+    return false;
+  const Data base = plain, original = design;
+  Data next = merged(base, progress["sky"]);
+  std::vector<int> gone;
+  for (size_t i = 0; i < progress["gone"].size(); i++)
+    gone.push_back(progress["gone"][i].whole());
+  Data list{Data::List{}};
+  for (size_t i = 0; i < base["objects"].size(); i++) {
+    const Data &item = base["objects"][i];
+    const int id = item["id"].whole();
+    if (std::find(gone.begin(), gone.end(), id) == gone.end())
+      list.push(merged(item, progress["changed"][std::to_string(id)]));
+  }
+  for (size_t i = 0; i < progress["added"].size(); i++)
+    list.push(progress["added"][i]);
+  next["objects"] = list;
+  fromData(next);
+  design = original; // fromData không đụng tới, nhưng nói rõ cho chắc: bản dựng vẫn là của màn
+  plain = base;
+  for (const auto &[id, state] : progress["states"].entries())
+    if (StageObject *object = find(std::atoi(id.c_str())))
+      object->state = state;
+  return true;
+}
+
 std::filesystem::path Stage::prefabPath(const std::string &name) const {
   const std::string file = "prefabs/" + name + ".json";
   return assets.path("") / std::filesystem::path(std::u8string(file.begin(), file.end()));
@@ -593,8 +822,8 @@ Data Stage::instanceData(const StageObject &root) const {
   item["name"] = m.name;
   item["prefab"] = root.prefab;
   item["position"] = m.position;
-  if (!m.orientation.isIdentity())
-    item["turn"] = quatData(m.orientation);
+  if (const Quat turn = turnOf(m); !turn.isIdentity())
+    item["turn"] = quatData(turn);
   item["scale"] = m.scale;
   if (!m.visible)
     item["visible"] = false;
@@ -874,7 +1103,7 @@ bool Stage::load(const std::string &name) {
       }
       fromData(*data);
       (*data)["version"] = FORMAT; // file cũ chưa có số này
-      design = std::move(*data);
+      setDesign(std::move(*data));
       Log::info("Đã mở màn " + name + ", " + std::to_string(objects.size()) + " vật");
       return true;
     }
@@ -892,7 +1121,7 @@ void Stage::save(const std::string &name, const Data &content) {
     keepBeforeSaving(target); // file của màn khác, có thể ghi đè nhầm
   saveData(target, content);
   path = target;
-  design = content;
+  setDesign(content);
   savePrefabs();
   Log::info("Đã lưu màn " + name + ", " + std::to_string(objects.size()) + " vật");
 }

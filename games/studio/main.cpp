@@ -67,9 +67,9 @@ public:
     const Vec3 forward(-std::sin(eyes.yaw), 0, -std::cos(eyes.yaw));
     const Vec3 right(std::cos(eyes.yaw), 0, -std::sin(eyes.yaw));
     const Vec3 wanted = (forward * actions.axis("tới trước", "lùi lại") +
-                         right * actions.axis("sang phải", "sang trái")).normalize() * (actions.isDown("chạy") ? 7.5f : 4.5f);
+                         right * actions.axis("sang phải", "sang trái")).normalize() * (actions.isDown("chạy") ? engine.tune("tốc độ chạy", 7.5f, 1, 20) : engine.tune("tốc độ đi", 4.5f, 1, 20));
     walk = walk + (wanted - walk) * 0.25f;
-    player->move(walk, actions.isDown("nhảy") ? 5.0f : 0, engine.step);
+    player->move(walk, actions.isDown("nhảy") ? engine.tune("lực nhảy", 5, 0, 15) : 0, engine.step);
     if (player->getPosition().y < -30) {
       Log::info("Người chơi rơi ra ngoài màn, đưa về chỗ bắt đầu");
       player->teleport(startPlace(engine));
@@ -94,11 +94,10 @@ public:
 };
 
 int main(int argc, char **argv) {
-  Studio game;
   GameConfig config;
   config.title = L"Phòng dựng";
   config.saveName = "studio";
   config.openEditor = true;
   config.playerTools = true;
-  return runGame(argc, argv, config, game);
+  return runGame(argc, argv, config, std::make_unique<Studio>());
 }

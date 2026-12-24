@@ -1,0 +1,535 @@
+// Bài thử cho chỗ giáp giữa engine và game: vật lý theo màn, hành vi của vật, đổi màn, lưu ván, phím,
+// tiếng, động tác đè. Phần lớn là những lỗi tìm ra lúc đối chiếu engine với sách.
+#include "engine/anim/AnimatedModel.h"
+#include "engine/app/Game.h"
+#include "engine/physics/StageBodies.h"
+#include "engine/platform/FixedStep.h"
+#include "engine/platform/Log.h"
+#include "engine/platform/Parallel.h"
+#include <atomic>
+#include <cstdio>
+#include <fstream>
+
+static int failures = 0;
+
+static void check(const char *name, bool ok) {
+  std::printf("%s  %s\n", ok ? "[ok]  " : "[HỎNG]", name);
+  if (!ok)
+    failures++;
+}
+
+struct TempFolder {
+  std::filesystem::path path = std::filesystem::temp_directory_path() / "enginegame3d_world";
+
+  TempFolder() {
+    clean();
+    std::filesystem::create_directories(path);
+  }
+
+  ~TempFolder() { clean(); }
+
+  void clean() const {
+    std::error_code ignored;
+    std::filesystem::remove_all(path, ignored);
+  }
+};
+
+static bool near(float a, float b, float allowed) { return std::abs(a - b) <= allowed; }
+static float lengthOf(const Vec3 &v) { return std::sqrt(Vec3::multi(v, v)); }
+
+static const float STEP = 1 / 60.0f;
+
+static BodySettings moving(Motion motion) {
+  BodySettings settings;
+  settings.motion = motion;
+  return settings;
+}
+
+static BodyId addFloor(PhysicsWorld &world) { return world.add(Shape::box(Vec3(60, 1, 60)), Vec3(0, -0.5f, 0), {}, moving(Motion::FIXED)); }
+
+static void run(PhysicsWorld &world, int steps) {
+  for (int i = 0; i < steps; i++)
+    world.step(STEP);
+}
+
+static void testPhysicsEdges() {
+  {
+    PhysicsWorld world;
+    addFloor(world);
+    const BodyId low = world.add(Shape::box(Vec3(1, 1, 1)), Vec3(0, 0.5f, 0)), high = world.add(Shape::box(Vec3(1, 1, 1)), Vec3(0, 1.5f, 0));
+    run(world, 200);
+    const bool asleep = world.getAwakeCount() == 0;
+    world.remove(low);
+    run(world, 90);
+    check("vật lý: gỡ thùng dưới thì thùng trên rơi xuống", asleep && near(world.getPosition(high).y, 0.5f, 0.05f));
+  }
+  {
+    PhysicsWorld world;
+    const BodyId lift = world.add(Shape::box(Vec3(3, 0.2f, 3)), Vec3(), {}, moving(Motion::GUIDED));
+    const BodyId crate = world.add(Shape::box(Vec3(1, 1, 1)), Vec3(0, 0.6f, 0));
+    world.moveTo(lift, Vec3(0, 5, 0), {}, 2);
+    run(world, 120);
+    const float there = world.getPosition(lift).y;
+    run(world, 120);
+    check("vật lý: thang máy tới nơi thì dừng", near(there, 5, 0.02f) && near(world.getPosition(lift).y, 5, 0.02f));
+    check("vật lý: thang máy chở được thùng", near(world.getPosition(crate).y, 5.6f, 0.05f));
+  }
+  {
+    PhysicsWorld world;
+    addFloor(world);
+    std::vector<BodyId> tower;
+    for (int i = 0; i < 10; i++)
+      tower.push_back(world.add(Shape::box(Vec3(1, 1, 1)), Vec3(0, 0.5f + i, 0)));
+    for (int i = 0; i < 300; i++)
+      world.step(STEP * 2);
+    check("vật lý: tua nhanh gấp đôi mà tháp không đổ", near(world.getPosition(tower.back()).y, 9.5f, 0.1f));
+  }
+  {
+    PhysicsWorld world;
+    addFloor(world);
+    Mesh cube = Mesh::createBox(Vec3(1, 1, 1));
+    const BodyId rock = world.add(Shape::hull(cube), Vec3(0, 3, 0));
+    const BodyId table = world.add(Shape::compound({{Shape::box(Vec3(2, 0.2f, 2)), Vec3(0, 1, 0)}, {Shape::box(Vec3(0.2f, 1, 0.2f)), Vec3(0, 0.5f, 0)}}), Vec3(5, 1, 0));
+    run(world, 200);
+    check("vật lý: hình bọc kín và hình ghép đều rơi, nằm trên sàn",
+          near(world.getPosition(rock).y, 0.5f, 0.05f) && world.getPosition(table).y < 0.6f && world.getPosition(table).y > -0.1f);
+  }
+}
+
+static void testCharacter() {
+  {
+    PhysicsWorld world;
+    addFloor(world);
+    world.add(Shape::box(Vec3(1, 6, 20)), Vec3(3, 3, 0), {}, moving(Motion::FIXED));
+    Character man(world, Vec3());
+    for (int i = 0; i < 120; i++) {
+      man.move(Vec3(4.5f, 0, 0), 0, STEP);
+      world.step(STEP);
+    }
+    check("nhân vật: đẩy vào tường thì vận tốc là 0", std::abs(man.getVelocity().x) < 0.05f && man.isOnGround());
+  }
+  {
+    PhysicsWorld world;
+    addFloor(world);
+    world.add(Shape::box(Vec3(9, 1, 9)), Vec3(0, 2.5f, 0), {}, moving(Motion::FIXED)); // trần cao 2 m, người cao 1,8
+    Character man(world, Vec3());
+    for (int i = 0; i < 20; i++) {
+      man.move(Vec3(), 0, STEP);
+      world.step(STEP);
+    }
+    int airborne = 0;
+    for (int i = 0; i < 90; i++) {
+      man.move(Vec3(), i == 0 ? 5.0f : 0, STEP);
+      world.step(STEP);
+      airborne += !man.isOnGround();
+    }
+    check("nhân vật: nhảy đụng trần thì rơi xuống ngay", airborne > 3 && airborne < 20);
+  }
+  {
+    PhysicsWorld world;
+    const BodyId raft = world.add(Shape::box(Vec3(6, 0.2f, 6)), Vec3(), {}, moving(Motion::GUIDED));
+    Model shown;
+    world.attach(raft, shown);
+    Character man(world, Vec3(0, 0.1f, 0));
+    float apart = 0;
+    for (int i = 0; i < 200; i++) {
+      shown.position.x += 5 * STEP; // game dời hình, thân đi theo và chở người
+      man.move(Vec3(), i == 60 ? 5.0f : 0, STEP);
+      world.step(STEP);
+      if (i > 30)
+        apart = (std::max)(apart, std::abs(man.getPosition().x - shown.position.x - (i > 30 ? 0 : 0)));
+    }
+    check("nhân vật: nhảy trên bệ đang chạy thì vẫn rơi xuống bệ", man.isOnGround() && apart < 0.6f);
+    check("nhân vật: biết bệ dưới chân chạy nhanh cỡ nào", near(man.getGroundVelocity().x, 5, 0.1f) &&
+                                                                near(man.getVelocity().x - man.getGroundVelocity().x, 0, 0.1f));
+  }
+}
+
+struct World {
+  TempFolder folder;
+  Engine engine{{"--mute"}};
+  Assets assets{folder.path};
+  MaterialLibrary materials{assets};
+  Stage stage{engine.render, assets, materials};
+  PhysicsWorld physics;
+  StageBodies bodies;
+
+  World() { stage.start(); }
+
+  StageObject &put(StageKind kind, const char *name, const Vec3 &position, StageBody body, const Vec3 &scale = Vec3(1, 1, 1)) {
+    StageObject &object = stage.add(kind, name);
+    object.model.position = position;
+    object.model.scale = scale;
+    object.body = body;
+    return object;
+  }
+
+  // một bước đầy đủ như engine vẫn làm
+  void step(auto work) {
+    engine.step = STEP;
+    stage.beginStep();
+    stage.runBehaviors(engine);
+    work();
+    bodies.update(physics, stage);
+    physics.step(STEP);
+    bodies.tellZones(physics, stage);
+    stage.endStep(engine);
+    stage.update(STEP);
+  }
+
+  void step() {
+    step([] {});
+  }
+};
+
+static void testStageMotion() {
+  World w;
+  w.put(StageKind::BOX, "sàn", Vec3(0, -0.5f, 0), StageBody::FIXED, Vec3(60, 1, 60));
+  StageObject &lift = w.put(StageKind::BOX, "thang máy", Vec3(0, 0.1f, 0), StageBody::GUIDED, Vec3(3, 0.2f, 3));
+  StageObject &crate = w.put(StageKind::BOX, "thùng", Vec3(0, 0.7f, 0), StageBody::FREE);
+  StageObject &rail = w.put(StageKind::BOX, "lan can", Vec3(1.4f, 0.6f, 0), StageBody::FIXED, Vec3(0.2f, 1, 3));
+  rail.model.attachTo(lift.model);
+  rail.model.position = Vec3(0.45f, 3, 0);
+  rail.model.scale = Vec3(0.05f, 5, 1);
+  for (int i = 0; i < 120; i++)
+    w.step([&] { lift.model.position.y += 3 * STEP; });
+  check("màn: vật do code lái chở được thùng lên", near(crate.model.position.y, 6.7f, 0.1f));
+  const auto hit = w.physics.castRay(Vec3(1.35f, 6.7f, 5), Vec3(0, 0, -1), 10);
+  check("màn: vật gắn vào thang máy thì va chạm đi theo", hit && w.bodies.get(rail) == hit->body && w.bodies.get(rail) == w.bodies.get(lift));
+
+  // vùng phát hiện gắn vào lính canh do code dời
+  StageObject &guard = w.put(StageKind::GROUP, "lính canh", Vec3(20, 1, 0), StageBody::NONE);
+  StageObject &eye = w.put(StageKind::ZONE, "mắt", Vec3(), StageBody::NONE, Vec3(2, 2, 2));
+  eye.model.attachTo(guard.model);
+  StageObject &apple = w.put(StageKind::BALL, "táo", Vec3(10, 0.5f, 0), StageBody::FREE);
+  int entered = 0;
+  for (int i = 0; i < 180; i++)
+    w.step([&] {
+      guard.model.position.x -= 5 * STEP;
+      for (const auto &event : w.physics.getZoneEvents())
+        entered += event.entered && w.bodies.find(w.stage, event.zone) == &eye && w.bodies.find(w.stage, event.body) == &apple;
+    });
+  check("màn: vùng cảm ứng gắn vào vật di chuyển thì đi theo", entered == 1);
+
+  // vật treo trên thùng rơi tự do dính liền với thùng
+  StageObject &box = w.put(StageKind::BOX, "hòm", Vec3(-10, 6, 0), StageBody::FREE);
+  StageObject &lid = w.put(StageKind::BOX, "nắp", Vec3(0, 0.6f, 0), StageBody::FIXED, Vec3(1, 0.2f, 1));
+  lid.model.attachTo(box.model);
+  for (int i = 0; i < 200; i++)
+    w.step();
+  const auto top = w.physics.castRay(Vec3(-10, 5, 0), Vec3(0, -1, 0), 10);
+  check("màn: nắp gắn vào hòm thì rơi cùng hòm", near(box.model.position.y, 0.5f, 0.05f) && top && near(top->point.y, 1.2f, 0.06f));
+
+  StageObject &ice = w.put(StageKind::BOX, "cục đá", Vec3(-20, 0.5f, 0), StageBody::FREE);
+  StageObject &wood = w.put(StageKind::BOX, "khúc gỗ", Vec3(-20, 0.5f, 5), StageBody::FREE);
+  ice.friction = 0;
+  w.step();
+  for (const StageObject *object : {&ice, &wood})
+    w.physics.setVelocity(w.bodies.get(*object), Vec3(0, 0, -4));
+  for (int i = 0; i < 60; i++)
+    w.step();
+  check("màn: vật trơn thì trượt xa hơn", lengthOf(ice.model.position - Vec3(-20, 0.5f, 0)) > lengthOf(wood.model.position - Vec3(-20, 0.5f, 5)) + 1);
+}
+
+static std::vector<std::string> diary;
+
+class Coin : public Behavior {
+  int age = 0;
+
+  void start(Engine &) override { diary.push_back("start " + std::to_string(self->note("giá").whole())); }
+
+  void update(Engine &) override { age++; }
+
+  void visited(Engine &, const Visit &visit) override {
+    if (visit.entered && visit.name == "người chơi")
+      diary.push_back("nhặt"), taken = true;
+  }
+
+  void heard(Engine &, const std::string &name, const Data &data) override { diary.push_back(name + " " + data.text()); }
+
+  Data save() const override {
+    Data data;
+    data["age"] = age;
+    return data;
+  }
+
+  void load(const Data &data) override {
+    age = data["age"].whole();
+    diary.push_back("nhớ " + std::to_string(age));
+  }
+
+public:
+  bool taken = false;
+};
+
+static void testBehaviors() {
+  World w;
+  w.stage.behave<Coin>("xu", {{"giá", 1}});
+  for (int i = 0; i < 3; i++) {
+    StageObject &coin = w.put(StageKind::ZONE, "xu", Vec3(i * 3.0f, 0.5f, 0), StageBody::NONE);
+    coin.type = "xu";
+  }
+  w.stage.find("xu 2")->notes["giá"] = 5;
+  StageObject &ball = w.put(StageKind::BALL, "người chơi", Vec3(0, 0.5f, 0), StageBody::GUIDED, Vec3(0.5f, 0.5f, 0.5f));
+  diary.clear();
+  w.step();
+  w.step();
+  check("hành vi: mỗi vật một hành vi riêng, đọc được ghi chú riêng và mặc định",
+        std::count(diary.begin(), diary.end(), "start 1") == 2 && std::count(diary.begin(), diary.end(), "start 5") == 1);
+  check("hành vi: vùng của nó có ai vào thì được báo tên", std::count(diary.begin(), diary.end(), "nhặt") == 1);
+
+  const int notes = static_cast<int>(w.stage.find("xu 3")->notes.size());
+  (void)w.stage.find("xu 3")->note("không có");
+  check("ghi chú: đọc thì không tự sinh thêm", static_cast<int>(w.stage.find("xu 3")->notes.size()) == notes);
+
+  diary.clear();
+  w.step([&] {
+    w.stage.sendAll("trời tối");
+    w.stage.send(w.stage.find("xu 3")->id, "riêng", "thư");
+  });
+  check("hành vi: gửi tin cho tất cả, cho một vật, và game cũng nghe được",
+        std::count(diary.begin(), diary.end(), "trời tối ") == 3 && std::count(diary.begin(), diary.end(), "riêng thư") == 1 &&
+            w.stage.getEvents().size() == 1 && w.stage.getEvents()[0].name == "trời tối");
+
+  // xóa ngay trong vòng lặp
+  const StageRef ref = w.stage.refOf(*w.stage.find("xu"));
+  w.step([&] {
+    for (size_t i = 0; i < w.stage.getObjects().size(); i++)
+      if (w.stage.getObjects()[i]->type == "xu")
+        w.stage.remove(w.stage.getObjects()[i]->id);
+  });
+  check("màn: xóa trong vòng lặp không bỏ sót", w.stage.getObjects().size() == 1 && w.stage.find(ref) == nullptr && w.stage.find("người chơi") == &ball);
+
+  bool refused = false;
+  w.stage.beginStep();
+  try {
+    w.stage.clear();
+  } catch (const std::logic_error &) {
+    refused = true;
+  }
+  w.stage.abandonStep();
+  check("màn: đang giữa bước mà đòi dọn màn thì báo lỗi rõ ràng", refused);
+}
+
+static void testProgress() {
+  World w;
+  w.stage.behave<Coin>("xu");
+  for (int i = 0; i < 3; i++)
+    w.put(StageKind::BOX, "xu", Vec3(i * 3.0f, 0.5f, 0), StageBody::NONE).type = "xu";
+  w.put(StageKind::BOX, "cửa", Vec3(0, 1, 9), StageBody::NONE);
+  w.stage.save("man.json");
+  w.stage.load("man.json");
+  const StageRef old = w.stage.refOf(*w.stage.find("cửa"));
+  for (int i = 0; i < 10; i++)
+    w.step();
+  w.step([&] {
+    w.stage.remove(w.stage.find("xu 2")->id);
+    w.stage.find("cửa")->model.position.y = 4;
+    w.stage.find("cửa")->notes["mở"] = true;
+    w.stage.add(StageKind::BALL, "bóng rơi ra").model.position = Vec3(1, 2, 3);
+  });
+  const Data save = Data::fromText(w.stage.progress().toText());
+  check("ván lưu: chỉ ghi chỗ khác so với màn", save["gone"].size() == 1 && save["changed"].size() == 1 && save["added"].size() == 1 &&
+                                                    save.toText().size() < w.stage.toData().toText().size());
+
+  // người làm game sửa màn sau khi người chơi đã lưu
+  w.stage.load("man.json");
+  w.stage.find("xu 3")->model.position.y = 7;
+  w.put(StageKind::BOX, "tường mới", Vec3(), StageBody::NONE);
+  w.stage.save("man.json");
+
+  diary.clear();
+  const bool opened = w.stage.resume(save);
+  w.step();
+  const StageObject *door = w.stage.find("cửa"), *ball = w.stage.find("bóng rơi ra");
+  check("ván lưu: mở lại đúng như lúc lưu", opened && !w.stage.find("xu 2") && w.stage.find("xu") && door && door->model.position.y == 4 &&
+                                                door->note("mở").flag() && ball && ball->model.position == Vec3(1, 2, 3));
+  check("ván lưu: chỗ mới sửa trong màn vẫn có mặt", w.stage.find("tường mới") && w.stage.find("xu 3")->model.position.y == 7);
+  check("ván lưu: hành vi nhớ lại được", std::count(diary.begin(), diary.end(), "nhớ 11") == 2);
+  check("màn: giữ vật của màn cũ thì sang màn mới tìm không ra nhầm", w.stage.find(old) == nullptr);
+  check("ván lưu: bản lúc dựng không bị lẫn", w.stage.getDesign()["objects"].size() == 5);
+}
+
+static void testInput() {
+  Input input;
+  for (int i = 0; i < 12; i++)
+    input.turnWheel(30);
+  check("phím: bàn di cuộn từng mẩu nhỏ vẫn cộng đủ nấc", input.getWheel() == 3);
+  input.endStep();
+  input.setKey(Key::Space, true);
+  input.setKey(Key::Space, false);
+  check("phím: chạm nhanh giữa hai bước vẫn tính là đã bấm", input.isDown(Key::Space));
+  input.endStep();
+  check("phím: rồi thôi", !input.isDown(Key::Space));
+
+  int ran = 0;
+  bool caught = false;
+  try {
+    parallelFor(1000, [&](int first, int) {
+      if (first > 100)
+        throw std::runtime_error("lỗi trong việc chia nhân");
+    });
+  } catch (const std::runtime_error &) {
+    caught = true;
+  }
+  std::atomic<int> total = 0;
+  for (int i = 0; i < 200; i++)
+    parallelFor(1000, [&](int first, int last) { total += last - first; });
+  check("chia nhân: lỗi bên trong thì ném ra ngoài, lần sau vẫn chạy đủ", caught && total == 200'000 && ran == 0);
+}
+
+static void testVoices() {
+  Audio audio(Audio::Output::NONE);
+  audio.setListener(Vec3(), Vec3(0, 0, -1));
+  auto tone = std::make_shared<Sound>();
+  for (int i = 0; i < 48000 * 3; i++)
+    tone->samples.push_back(0.5f * std::sin(i * 6.2831853f * 440 / 48000));
+  const auto peak = [&](int frames) {
+    float most = 0;
+    for (const float sample : audio.mix(frames))
+      most = (std::max)(most, std::abs(sample));
+    return most;
+  };
+  const VoiceId speech = audio.play(tone);
+  for (int i = 0; i < 80; i++)
+    audio.playAt(tone, Vec3(200, 0, 0));
+  check("tiếng: nhiều tiếng ở xa không cắt được lời thoại", audio.isPlaying(speech) && audio.getVoiceCount() == 64);
+  audio.stopAll();
+  audio.update(0.1f);
+
+  for (int i = 0; i < 6; i++)
+    audio.play(tone);
+  const float loud = peak(4800);
+  check("tiếng: cộng lại quá to thì ép xuống chứ không vỡ", loud <= 1 && loud > 0.8f);
+  audio.stopAll();
+  audio.update(0.1f);
+  peak(24000); // nhả hết
+
+  const VoiceId world = audio.playAt(tone, Vec3(0, 0, -1));
+  peak(4800);
+  audio.setPaused(true);
+  peak(4800);
+  const float silent = peak(4800);
+  audio.play(tone);
+  peak(960);
+  const float click = peak(4800);
+  audio.stopAll();
+  audio.setPaused(false);
+  check("tiếng: tạm dừng thì thế giới im, nút bấm trong menu vẫn kêu", silent < 0.001f && click > 0.3f && !audio.isPlaying(world));
+
+  audio.update(0.1f);
+  PlaySettings talk;
+  talk.group = "lời thoại";
+  audio.setGroupVolume("lời thoại", 0.2f);
+  audio.play(tone, talk);
+  peak(4800);
+  const float quiet = peak(4800);
+  const auto groups = audio.getGroups();
+  check("tiếng: chỉnh âm lượng riêng từng nhóm", near(quiet, 0.1f, 0.02f) && std::count(groups.begin(), groups.end(), "lời thoại") == 1);
+}
+
+static void testOverlay() {
+  AnimatedModel knight(loadModelFile(KNIGHT_FILE));
+  knight.play("Idle");
+  knight.update(0.5f);
+  const auto hand = [&] { return knight.getBonePosition("handslot.r"); };
+  const auto biggest = [&](int steps) {
+    float most = 0;
+    for (int i = 0; i < steps; i++) {
+      const Vec3 before = hand();
+      knight.update(STEP);
+      most = (std::max)(most, lengthOf(hand() - before));
+    }
+    return most;
+  };
+  knight.playOver("1H_Melee_Attack_Chop", "spine");
+  const float normal = biggest(25);
+  knight.playOver("1H_Melee_Attack_Chop", "spine");
+  const float again = biggest(12);
+  check("động tác đè: chém liên tiếp thì tay không giật", normal > 0.02f && again < 0.2f);
+  biggest(120);
+  check("động tác đè: xong thì tự nhả", !knight.isPlayingOver());
+
+  knight.playOver("Blocking", "spine", 1, true);
+  biggest(400);
+  const bool held = knight.isPlayingOver();
+  knight.stopOver();
+  const float release = biggest(40);
+  check("động tác đè: giơ khiên giữ được mãi, nhả thì êm", held && !knight.isPlayingOver() && release < 0.12f);
+
+  knight.play("Hit_A", 0, false);
+  biggest(120);
+  const bool done = knight.isFinished();
+  knight.replay("Hit_A");
+  check("động tác: trúng đòn lần hai thì làm lại được", done && !knight.isFinished());
+
+  // mảnh vừa cho hiện phải nằm đúng tay ngay
+  knight.showPart("1H_Sword", false);
+  knight.update(STEP);
+  knight.showPart("1H_Sword", true);
+  const Vec3 shown = knight.getPart("1H_Sword").mesh->vertices[0].positon;
+  knight.update(0);
+  check("mô hình: cho hiện một mảnh thì nó ở đúng chỗ ngay", lengthOf(shown - knight.getPart("1H_Sword").mesh->vertices[0].positon) < 0.02f);
+}
+
+static void testMirror() {
+  const TempFolder folder;
+  const Mesh cube = Mesh::createCube(1, 1, 1);
+  std::vector<float> places;
+  for (const Vertex &v : cube.vertices)
+    places.insert(places.end(), {v.positon.x, v.positon.y, v.positon.z});
+  std::ofstream(folder.path / "m.bin", std::ios::binary)
+      .write(reinterpret_cast<const char *>(places.data()), places.size() * 4)
+      .write(reinterpret_cast<const char *>(cube.indices.data()), cube.indices.size() * 4);
+  const auto outward = [&](const char *node) {
+    std::ofstream(folder.path / "m.gltf")
+        << R"({"asset":{"version":"2.0"},"nodes":[{"mesh":0,)" << node << R"(}],"meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":1}]}],
+        "accessors":[{"bufferView":0,"componentType":5126,"count":)" << cube.vertices.size() << R"(,"type":"VEC3","min":[-1,-1,-1],"max":[1,1,1]},
+        {"bufferView":1,"componentType":5125,"count":)" << cube.indices.size() << R"(,"type":"SCALAR"}],"bufferViews":[{"buffer":0,"byteLength":)"
+        << places.size() * 4 << R"(},{"buffer":0,"byteOffset":)" << places.size() * 4 << R"(,"byteLength":)" << cube.indices.size() * 4
+        << R"(}],"buffers":[{"uri":"m.bin","byteLength":)" << places.size() * 4 + cube.indices.size() * 4 << "}]}";
+    AnimatedModel model(loadModelFile(folder.path / "m.gltf"));
+    const Mesh &mesh = *model.getParts()[0].mesh;
+    Vec3 middle;
+    for (const Vertex &v : mesh.vertices)
+      middle = middle + v.positon * (1.0f / mesh.vertices.size());
+    int count = 0;
+    for (size_t k = 0; k < mesh.indices.size(); k += 3) {
+      const Vec3 &a = mesh.vertices[mesh.indices[k]].positon, &b = mesh.vertices[mesh.indices[k + 1]].positon, &c = mesh.vertices[mesh.indices[k + 2]].positon;
+      count += Vec3::multi((b - a) * (c - b), a + b + c - middle * 3) > 0;
+    }
+    return count == static_cast<int>(mesh.indices.size() / 3);
+  };
+  check("mô hình: lật gương thì mặt ngoài vẫn quay ra ngoài",
+        outward(R"("scale":[1,1,1])") && outward(R"("scale":[-1,1,1])") && outward(R"("scale":[-1,2,-1])") &&
+            outward(R"("matrix":[-1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1])"));
+}
+
+static void testTuning() {
+  Tuning tuning;
+  const float first = tuning.get("lực nhảy", 5, 0, 15);
+  tuning.get("tốc độ", 3, 0, 9);
+  tuning.set("lực nhảy", 8);
+  const Data saved = tuning.toData();
+  Tuning later;
+  later.fromData(Data::fromText(saved.toText()));
+  check("chỉnh số: chỉ lưu số đã kéo, mở lại vẫn còn", first == 5 && saved.size() == 1 && later.get("lực nhảy", 5, 0, 15) == 8 &&
+                                                           later.get("tốc độ", 4, 0, 9) == 4);
+}
+
+int main() {
+  std::setvbuf(stdout, nullptr, _IONBF, 0);
+  const std::pair<const char *, void (*)()> TESTS[] = {
+      {"vật lý", testPhysicsEdges}, {"nhân vật", testCharacter}, {"màn chuyển động", testStageMotion}, {"hành vi", testBehaviors},
+      {"ván lưu", testProgress}, {"phím", testInput}, {"tiếng", testVoices}, {"động tác đè", testOverlay},
+      {"lật gương", testMirror}, {"chỉnh số", testTuning}};
+  for (const auto &[name, test] : TESTS)
+    try {
+      test();
+    } catch (const std::exception &error) {
+      std::printf("[HỎNG] %s dừng giữa chừng: %s\n", name, error.what());
+      failures++;
+    }
+  std::printf(failures ? "\n%d bài hỏng\n" : "\nTất cả đều đạt\n", failures);
+  return failures != 0;
+}

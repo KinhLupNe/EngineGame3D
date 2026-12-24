@@ -11,12 +11,15 @@
 #include "engine/render/Render.h"
 #include "engine/scene/Decal.h"
 #include "engine/scene/Particles.h"
+#include "engine/stage/Behavior.h"
 #include "engine/stage/MaterialLibrary.h"
+#include <functional>
 #include <map>
 
 enum class StageKind { GROUP, BOX, BALL, CYLINDER, QUAD, FIGURE, LAMP, SPOT, PARTICLES, ZONE, DECAL, COUNT };
 
-enum class StageBody { NONE, FIXED, FREE, COUNT };
+// GUIDED: code dời model.position thì nó đi tới đó, chở và đẩy được thứ khác: thang máy, cửa trượt
+enum class StageBody { NONE, FIXED, FREE, GUIDED, COUNT };
 
 struct StageObject {
   int id = 0; // không đổi suốt đời vật, kể cả khi hoàn tác
@@ -29,6 +32,7 @@ struct StageObject {
   // vật lý, game dùng addStage trong Physics để dựng
   StageBody body = StageBody::NONE;
   float mass = 0; // 0 là tự tính theo thể tích
+  float friction = 0.6f, bounce = 0; // trơn như băng là 0, nảy như bạt nhún là gần 1
   std::string group; // nhóm va chạm. ZONE cũng dùng, để chọn nó để ý tới ai.
 
   std::string file; // FIGURE: file .glb trong assets. DECAL: file ảnh
@@ -47,14 +51,39 @@ struct StageObject {
   Data missing;       // mẫu không đọc được: giữ nguyên dữ liệu để lần lưu sau không làm mất
 
   // Ghi chú cho game, gõ ở cuối bảng Thuộc tính, lưu cùng màn. Tên gì, nghĩa gì là do game:
-  //   engine.stage.load(door->notes["sang màn"].text());
+  //   engine.open(door->note("sang màn").text());
+  // Đọc thì dùng note. notes["..."] là để ghi, chưa có thì nó tạo ra.
   Data notes;
+
+  // không có thì lấy giá trị khai trong Stage::behave, không nữa thì là dữ liệu trống
+  const Data &note(const std::string &name) const;
+
+  std::string type; // tên hành vi, xem Behavior.h
+  std::unique_ptr<Behavior> behavior; // stage tự tạo khi game chạy
+  std::string behaviorType;           // hành vi trên là của loại nào
+  const Data::Map *defaults = nullptr; // ghi chú mặc định của loại này
+  Data state;           // đọc từ ván lưu, chờ hành vi được tạo
+  bool leaving = false; // đã bị xóa, đợi hết bước này
 
   uint64_t made = 0; // mỗi lần dựng một số, để biết vật cùng id đã bị dựng lại
 };
 
+// Giữ một vật qua nhiều bước. Vật bị xóa, hay đã sang màn khác, thì tìm ra nullptr chứ không ra nhầm.
+struct StageRef {
+  int id = 0, level = 0;
+};
+
 class Stage {
 public:
+  using Factory = std::function<std::unique_ptr<Behavior>()>;
+
+  struct Event {
+    std::string name;
+    Data data;
+    int from = 0; // số của vật đã gửi, nếu nó cho biết
+    int to = 0;   // 0 là gửi cho tất cả
+  };
+
   using Apart = std::vector<std::pair<std::string, std::string>>;
 
   struct Environment {
@@ -72,7 +101,16 @@ private:
   MaterialLibrary &materials;
   std::vector<std::unique_ptr<StageObject>> objects;
   int lastId = 0;
-  int version = 0, run = 0;
+  int version = 0, run = 0, level = 0;
+  struct Type {
+    Factory make;
+    Data::Map notes;
+  };
+  std::map<std::string, Type> types;
+  bool inStep = false; // game đang chạy dở một bước, không được hủy vật nào
+  std::vector<Event> outbox, heard;
+  std::vector<std::pair<int, Visit>> visits; // (số của vùng, ai)
+  Data plain; // như design nhưng ghi theo cách của toData, để so xem ván đang chơi khác gì
   uint64_t lastMade = 0;
   Data design; // xem getDesign
   Environment environment;
@@ -106,6 +144,13 @@ private:
 
   void place(StageObject &object, float seconds);
 
+  // kể cả vật đang chờ xóa
+  StageObject *findAny(int id) const;
+
+  void forbidInStep(const char *what) const;
+
+  void setType(StageObject &object, const std::string &type);
+
 public:
   Stage(Render &render, Assets &assets, MaterialLibrary &materials)
     : render(render), assets(assets), materials(materials) {
@@ -123,7 +168,8 @@ public:
 
   StageObject &add(StageKind kind, const std::string &name = "");
 
-  // con của nó mất theo
+  // Con của nó mất theo. Giữa lúc game chạy thì vật ở lại tới hết bước rồi mới bị hủy, nên xóa trong
+  // vòng lặp qua getObjects hay xóa chính mình đều được. find thì không thấy nó nữa.
   void remove(int id);
 
   // chép cả con, đứng cùng chỗ, trả về bản sao
@@ -132,6 +178,48 @@ public:
   // nullptr nếu không có
   StageObject *find(const std::string &name) const;
   StageObject *find(int id) const;
+  StageObject *find(const StageRef &ref) const { return ref.level == level ? find(ref.id) : nullptr; }
+
+  StageRef refOf(const StageObject &object) const { return {object.id, level}; }
+
+  // ---------------- hành vi, xem Behavior.h ----------------
+
+  // Khai một loại hành vi. notes: những ghi chú nó cần, kèm giá trị mặc định, sẽ hiện sẵn trong bảng
+  // Thuộc tính. Đổi sang Game khác thì phải khai lại.
+  template <typename T> void behave(const std::string &type, Data::Map notes = {}) {
+    behave(type, [] { return std::make_unique<T>(); }, std::move(notes));
+  }
+  void behave(const std::string &type, Factory make, Data::Map notes = {});
+
+  // các loại đã khai, để hiện ra cho người dùng chọn
+  std::vector<std::string> getTypes() const;
+  const Data::Map *getTypeNotes(const std::string &type) const;
+
+  // Báo tin cho hành vi của một vật, hay của mọi vật. Tới nơi vào cuối bước này.
+  void send(int id, const std::string &name, Data data = {}, int from = 0) { outbox.push_back({name, std::move(data), from, id}); }
+  void sendAll(const std::string &name, Data data = {}, int from = 0) { outbox.push_back({name, std::move(data), from, 0}); }
+
+  // những tin gửi cho tất cả ở bước trước, để Game::update cũng nghe được
+  const std::vector<Event> &getEvents() const { return heard; }
+
+  // StageBodies gọi: vùng có số này vừa có khách
+  void addVisit(int zone, Visit visit) { visits.emplace_back(zone, std::move(visit)); }
+
+  // Engine tự gọi quanh mỗi bước: beginStep, runBehaviors, Game::update, endStep.
+  void beginStep() { inStep = true; }
+  void runBehaviors(Engine &engine);
+  void endStep(Engine &engine); // chuyển tin, rồi hủy những vật đã xóa
+  void abandonStep(); // bước này gặp lỗi giữa chừng
+  void clearTypes() { types.clear(); }
+
+  // ---------------- lưu ván đang chơi ----------------
+  // Chỉ gồm chỗ khác so với màn: vật nào đã mất, vật nào dời đi, hành vi nhớ gì. Sau này sửa màn thì
+  // ván cũ vẫn dùng được.
+  //   save["màn"] = engine.stage.progress();     rồi   engine.resume(save["màn"]);
+  Data progress() const;
+
+  // Mở lại màn rồi áp các chỗ khác vào. Trong lúc chơi thì dùng engine.resume.
+  bool resume(const Data &progress);
 
   // vật nào chứa model này, tính cả các mảnh của nhân vật
   StageObject *ownerOf(const Model *model) const;
@@ -204,7 +292,8 @@ public:
 
   void fromData(const Data &data);
 
-  // Tên file tính từ assets. Không có file, hay file hỏng, thì mở màn trống, trả về false.
+  // Tên file tính từ assets. Không có file, hay file hỏng, thì mở màn trống, trả về false. Dùng trong
+  // Game::start. Giữa lúc chơi thì dùng engine.open, vì các vật đang chạy dở.
   bool load(const std::string &name);
 
   // ghi màn như đang thấy
@@ -217,7 +306,7 @@ public:
   // Trống nếu màn dựng bằng code.
   const Data &getDesign() const { return design; }
 
-  void setDesign(Data data) { design = std::move(data); }
+  void setDesign(Data data);
 
   // tên file của lần load hay save gần nhất, trống nếu chưa có
   std::string getFileName() const { return path.filename().string(); }
