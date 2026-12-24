@@ -239,6 +239,10 @@ public:
 
   void teleport(const Vec3 &position);
 
+  // Đổi ngay tốc độ lên xuống, kể cả khi đang ở trên không: nhảy lần hai, bệ nhún, bị hất tung. Nhả nút
+  // nhảy sớm thì gọi với số nhỏ hơn để nhảy thấp.
+  void launch(float rise);
+
   Vec3 getPosition() const;
 
   // Vận tốc thật của bước vừa rồi: đẩy vào tường thì là 0, đứng trên bệ đang chạy thì là của bệ.

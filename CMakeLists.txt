@@ -186,6 +186,10 @@ add_game(studio games/studio/main.cpp)
 add_game(showcase games/showcase/main.cpp)
 target_link_libraries(showcase PRIVATE craft)
 
+# game vượt chướng ngại vật trên các đảo bay
+add_game(leo_may games/leo_may/main.cpp)
+target_link_libraries(leo_may PRIVATE craft)
+
 # ---------------- bài thử cho engine: build.cmd test ----------------
 add_executable(engine_tests tests/engine_tests.cpp engine/platform/utf8.manifest)
 target_link_libraries(engine_tests PRIVATE engine physics voxel)

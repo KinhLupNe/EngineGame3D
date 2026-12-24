@@ -10,6 +10,14 @@ Lời nhắn : Dự án code chay lớn nhất mà tôi từng code, từ lượ
 
 ## Demo
 
+Khúc phim phô diễn, path tracing lúc chạy (`showcase.exe`):
+
+![Khúc phim phô diễn](./assets/demo-phim.png)
+
+Leo Mây, game vượt chướng ngại vật (`leo_may.exe`):
+
+![Leo Mây](./assets/demo-leo-may.png)
+
 ![Hiện trong cửa sổ](./assets/demo-cua-so.png)
 
 ![Ban đêm có đuốc](./assets/demo-dem.png)
@@ -116,10 +124,13 @@ engine/       Phần dùng chung cho mọi thể loại game, không gọi tới
   platform/   Cửa sổ, terminal, phím và chuột, nhịp thời gian, đọc ảnh, tìm file assets
 modules/      Phần phụ, game nào cần thì bật trong CMakeLists.txt
   voxel/      Thế giới ghép từ khối vuông, chia mảnh, bắn tia; loại khối do game tự khai báo
+  craft/      Dựng hình, vẽ ảnh, tạo tiếng và nhạc bằng công thức, khỏi kèm file
 games/        Mỗi game một thư mục, có assets riêng
   studio/     Phòng dựng màn chơi, cũng là khung mẫu cho game mới
   hust/       Chữ HUST bằng khối, đi lại, đập và đặt khối
   physics_demo/  Cảnh thử vật lý: kim tự tháp thùng, domino, dốc, cửa, bắn bóng
+  leo_may/    Leo Mây: game vượt chướng ngại vật trên các đảo bay, ba chặng từ sáng tới đêm
+  showcase/   Khúc phim ngắn phô diễn engine, camera tự bay
 third_party/  Mã của bên khác, giấy phép xem THIRD_PARTY.md
 tests/        Bài thử cho engine, chạy bằng build.cmd test
 ```
@@ -171,6 +182,24 @@ Game tự mở một terminal riêng chữ nhỏ, đủ 320 x 180 điểm. Termi
 Có rất nhiều game mà tôi sẽ phát triển dựa vào engine này, bạn vào thư mục game, chỉ cần gọi ra là trải nghiệm game đó
 
 Cảnh vật lý: chạy `out\build\x64-release\games\physics_demo\physics_demo.exe`. Chuột trái bắn bóng, chuột phải bắn thùng, `F` chém kiếm, `V` đổi góc nhìn thứ nhất và thứ ba, lăn chuột để lùi xa hay lại gần, giữ `C` để phóng to, `R` dựng lại. `N` đổi ngày đêm, `L` bật tắt đèn pin, `M` bật tắt sương để thấy luồng đèn và tia nắng, giữ `G` để quay chậm, `P` tạm dừng, `K` lưu chỗ đứng, `J` về chỗ đã lưu. Mọi phím đổi được trong bảng Phím tắt. Xem khung va chạm: bật trong cửa sổ Log hoặc cửa sổ biên tập. Thêm `--night` để vào thẳng ban đêm, `--mist` để có sương sẵn.
+
+### Leo Mây
+
+`games\leo_may\leo_may.exe`. Tới cổng vàng càng nhanh càng tốt, nhặt xu dọc đường. Rơi thì về cờ gần nhất.
+
+| Phím | Việc |
+|---|---|
+| `W A S D` | chạy |
+| `dấu cách` | nhảy, bấm lần nữa giữa không trung thì nhảy lần hai. Nhả sớm thì nhảy thấp |
+| chuột, mũi tên | nhìn quanh, không đụng tới thì camera tự xoay theo |
+| lăn chuột | lùi xa, lại gần |
+| `P`, `R` | tạm dừng, chơi lại từ đầu |
+
+`--co=3` bắt đầu từ cờ số 3. `--may` cho máy tự chơi, `--may=30` thì tua nhanh 30 lần, `build.cmd test` dùng nó để biết đường còn đi được tới đích.
+
+### Khúc phim phô diễn
+
+`games\showcase\showcase.exe`, dài hơn một phút rồi chiếu lại. Bật sẵn path tracing, bấm `F6` để so với cách vẽ thường, hoặc mở bằng `--thuong`. `C` cầm camera tự bay, `P` dừng, `R` chiếu lại, `H` ẩn chú thích. `--tu=40` xem từ giây 40.
 
 ### Cửa sổ Log
 

@@ -1,0 +1,13 @@
+{
+  "Walking_A": [
+    {"time": 0.13, "name": "chân"},
+    {"time": 0.66, "name": "chân"}
+  ],
+  "Running_A": [
+    {"time": 0.167, "name": "chân"},
+    {"time": 0.567, "name": "chân"}
+  ],
+  "1H_Melee_Attack_Slice_Diagonal": [
+    {"time": 0.45, "name": "kiếm trúng"}
+  ]
+}

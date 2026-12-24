@@ -737,6 +737,14 @@ void Character::teleport(const Vec3 &position) {
   impl->carried = impl->real = Vec3();
 }
 
+void Character::launch(float rise) {
+  if (isOnGround()) { // rời đất thì vẫn trôi theo bệ vừa đứng
+    const JPH::Vec3 ground = impl->character->GetGroundVelocity();
+    impl->carried = Vec3(ground.GetX(), 0, ground.GetZ());
+  }
+  impl->rising = rise;
+}
+
 Vec3 Character::getPosition() const {
   return fromJolt(JPH::Vec3(impl->character->GetPosition()));
 }
