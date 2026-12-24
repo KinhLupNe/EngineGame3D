@@ -13,11 +13,12 @@
 struct Settings {
   float volume = 1;           // âm lượng chung, 0 là im
   std::map<std::string, float> volumes; // riêng từng nhóm tiếng, nhóm nào không có ở đây thì là 1
+  // Hai thứ này không lưu: mở game lên lúc nào cũng từ mức nhẹ nhất, muốn đẹp hơn thì bấm F1, F6
   int width = 0, height = 0;  // độ phân giải, 0 là để game tự chọn
+  bool rayTraced = false;     // vừa chơi vừa dò tia bằng card màn hình (F6)
 
   bool showFps = true;        // số hình/giây ở góc trên bên trái màn hình game
   bool logWindow = false;     // cửa sổ Log đang mở (F3), lần sau vào game mở lại
-  bool rayTraced = false;     // vừa chơi vừa dò tia bằng card màn hình (F6)
 
   // chế độ chụp ảnh (F4)
   bool photoGpu = true;       // tính bằng card màn hình, không thì CPU
@@ -33,11 +34,8 @@ struct Settings {
     data["volume"] = volume;
     for (const auto &[group, own] : volumes)
       data["volumes"][group] = own;
-    data["width"] = width;
-    data["height"] = height;
     data["showFps"] = showFps;
     data["logWindow"] = logWindow;
-    data["rayTraced"] = rayTraced;
     data["photoGpu"] = photoGpu;
     data["photoSmooth"] = photoSmooth;
     data["aperture"] = aperture;
@@ -53,13 +51,8 @@ struct Settings {
     s.volume = std::clamp(data["volume"].number(s.volume), 0.0f, 1.0f);
     for (const auto &[group, own] : data["volumes"].entries())
       s.volumes[group] = std::clamp(own.number(1), 0.0f, 1.0f);
-    s.width = data["width"].whole();
-    s.height = data["height"].whole();
-    if (s.width < 16 || s.height < 16 || s.width > 4096 || s.height > 4096)
-      s.width = s.height = 0;
     s.showFps = data["showFps"].flag(s.showFps);
     s.logWindow = data["logWindow"].flag(s.logWindow);
-    s.rayTraced = data["rayTraced"].flag(s.rayTraced);
     s.photoGpu = data["photoGpu"].flag(s.photoGpu);
     s.photoSmooth = data["photoSmooth"].flag(s.photoSmooth);
     s.aperture = std::clamp(data["aperture"].number(s.aperture), 0.0f, 2.0f);

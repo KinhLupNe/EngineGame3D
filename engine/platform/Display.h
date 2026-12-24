@@ -9,6 +9,12 @@
 #include <atomic>
 #include <string>
 
+// Các mức độ phân giải, F1 lên từng mức. Mở game thì ở mức đầu.
+struct Resolution {
+  int width, height;
+};
+inline constexpr Resolution RESOLUTIONS[] = {{160, 90}, {240, 134}, {320, 180}, {400, 224}, {532, 300}};
+
 class Display {
 protected:
   std::atomic<int> shownFrames = 0;

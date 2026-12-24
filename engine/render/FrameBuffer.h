@@ -7,6 +7,8 @@
 #define FRAMEBUFFER_H
 #include "engine/render/Color.h"
 #include "engine/render/Matter.h"
+#include <string>
+#include <utility>
 #include <vector>
 
 // Thứ tự b, g, r đúng kiểu ảnh của Windows nên cửa sổ dùng thẳng, khỏi đổi.
@@ -27,8 +29,17 @@ struct Pixel {
   bool operator==(const Pixel &) const = default;
 };
 
+// Dòng chữ để nguyên dạng chữ, terminal tự in bằng ký tự của nó. x là mép trái, y là giữa dòng, đếm từ góc trên trái.
+struct Caption {
+  int x = 0, y = 0;
+  std::u32string text;
+  Color color;
+};
+
 class FrameBuffer {
 private:
+  bool wantsCaptions = false;
+  std::vector<Caption> captions;
   int width = 0;
   int height = 0;
   std::vector<Pixel> pixels;
@@ -56,6 +67,19 @@ public:
   void setMatter(int x, int y, Matter matter) { matters[static_cast<size_t>(y) * width + x] = matter; }
 
   const std::vector<Pixel> &getPixels() const { return pixels; }
+
+  // Bật thì chữ nhỏ của Canvas không tô thành điểm ảnh mà gom vào đây. Dùng khi terminal vẽ bằng ký tự và ít
+  // điểm ảnh: chữ nhỏ ghép từ ký tự thì không ai đọc nổi. Gọi trước mỗi lần vẽ chữ, nó xóa luôn chữ cũ.
+  void startCaptions(bool wanted) {
+    wantsCaptions = wanted;
+    captions.clear();
+  }
+
+  bool takesCaptions() const { return wantsCaptions; }
+
+  void addCaption(Caption caption) { captions.push_back(std::move(caption)); }
+
+  const std::vector<Caption> &getCaptions() const { return captions; }
 
   int getWidth() const { return width; }
 

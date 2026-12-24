@@ -430,8 +430,14 @@ std::filesystem::path savePath(const std::string &name) {
   if (length == 0 || length >= MAX_PATH)
     throw std::runtime_error("Could not find the user data folder");
   GetModuleFileNameW(nullptr, program, MAX_PATH);
-  const std::filesystem::path own = saveName.empty() ? std::filesystem::path(program).stem()
-                                                     : std::filesystem::path(std::u8string(saveName.begin(), saveName.end()));
+  std::filesystem::path own(std::u8string(saveName.begin(), saveName.end()));
+  if (saveName.empty()) {
+    std::wstring file = std::filesystem::path(program).stem().wstring();
+    for (const std::wstring_view tail : {L"_terminal", L"_do_hoa"}) // hai bản của một game dùng chung ván lưu
+      if (file.ends_with(tail))
+        file.resize(file.size() - tail.size());
+    own = file;
+  }
   const auto home = std::filesystem::path(folder) / "EngineGame3D" / own;
   std::filesystem::create_directories(home);
   return home / name;

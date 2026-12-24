@@ -117,26 +117,31 @@ static void reportSlowFrame() {
   Log::warn(text);
 }
 
-static bool wantsTerminal(const std::vector<std::string> &options, const GameConfig &config) {
-  return !findOption(options, "--window") && !findOption(options, "--headless") && (config.terminal || findOption(options, "--terminal"));
+// Mỗi game có hai file chạy từ cùng một mã, chỉ khác loại ghi trong file: loại console thì hiện trong
+// terminal, loại cửa sổ thì hiện trong cửa sổ đồ họa
+static bool isWindowProgram() {
+  const auto *start = reinterpret_cast<const std::byte *>(GetModuleHandleW(nullptr));
+  const auto *header = reinterpret_cast<const IMAGE_NT_HEADERS *>(start + reinterpret_cast<const IMAGE_DOS_HEADER *>(start)->e_lfanew);
+  return header->OptionalHeader.Subsystem == IMAGE_SUBSYSTEM_WINDOWS_GUI;
+}
+
+static bool wantsTerminal(const std::vector<std::string> &options) {
+  return !findOption(options, "--headless") && (findOption(options, "--terminal") || (!findOption(options, "--window") && !isWindowProgram()));
+}
+
+static bool wantsWindow(const std::vector<std::string> &options) {
+  return !findOption(options, "--headless") && (findOption(options, "--window") || !wantsTerminal(options));
 }
 
 static void play(const GameConfig &config, Engine &engine, std::unique_ptr<Game> game) {
-  const bool hasWindow = !engine.option("--terminal") && !engine.option("--headless"), hasTerminal = wantsTerminal(engine.options, config);
+  const bool hasWindow = wantsWindow(engine.options), hasTerminal = wantsTerminal(engine.options);
   const bool tools = isDeveloping() || config.playerTools || engine.option("--tools");
   if (DWORD other; !hasTerminal && GetConsoleProcessList(&other, 1) == 1)
     FreeConsole(); // Windows tự mở một console trống cho riêng mình, không ai cần nó
   if (!tools)
     engine.settings.logWindow = false;
-  // chỉ có terminal thì vẽ đúng cỡ nó hiện luôn, vừa nhanh vừa đẹp hơn vẽ to rồi thu nhỏ
-  // console cũ của Windows in chữ nhiều màu rất chậm, nên chỉ hiện một nửa mỗi chiều
-  const int shrink = engine.option("--gpu-console") ? 1 : 2;
-  int width = hasWindow ? config.width : config.width / shrink;
-  int height = hasWindow ? config.height : config.height / shrink;
-  if (engine.settings.width > 0) {
-    width = engine.settings.width;
-    height = engine.settings.height;
-  }
+  int width = config.width, height = config.height;
+  engine.settings.rayTraced = engine.option("--path-tracing").has_value();
   if (const auto text = engine.option("--size"))
     if (std::sscanf(text->c_str(), "%dx%d", &width, &height) != 2 || width < 16 || height < 16 ||
         width > 4096 || height > 4096)
@@ -200,14 +205,14 @@ static void play(const GameConfig &config, Engine &engine, std::unique_ptr<Game>
     window = std::make_unique<WindowDisplay>(config.title, frame.getWidth(), frame.getHeight());
   if (hasTerminal)
     terminal = std::make_unique<TerminalDisplay>(
-        engine.option("--ascii") ? TerminalMode::ASCII : TerminalMode::COLOR, hasWindow ? shrink : 1);
+        engine.option("--color") ? TerminalMode::COLOR : TerminalMode::ASCII);
   std::vector<Display *> displays;
   if (window)
     displays.push_back(window.get());
   if (terminal)
     displays.push_back(terminal.get());
 
-  // đổi độ phân giải bằng F2 hay trong bảng Cài đặt đều qua đây
+  // đổi độ phân giải bằng F1 hay trong bảng Cài đặt đều qua đây
   int wantedWidth = engine.settings.width, wantedHeight = engine.settings.height;
   const auto followSize = [&] {
     const Settings &s = engine.settings;
@@ -391,7 +396,7 @@ static void play(const GameConfig &config, Engine &engine, std::unique_ptr<Game>
         display->releaseMouse();
       engine.running = engine.running && mouseHeld;
     }
-    if (engine.input.takePress(Key::F1) && terminal)
+    if (engine.input.takePress(Key::F2) && terminal)
       terminal->toggleMode();
     if (engine.input.takePress(Key::F4)) {
       if (photo.isActive())
@@ -405,18 +410,25 @@ static void play(const GameConfig &config, Engine &engine, std::unique_ptr<Game>
       notice = engine.settings.rayTraced ? "Path tracing: bật" : "Path tracing: tắt";
       noticeEnd = std::chrono::steady_clock::now() + std::chrono::seconds(2);
     }
-    if (engine.input.takePress(Key::F2)) {
-      // cỡ kế tiếp lớn hơn cỡ đang dùng, hết thì quay về nhỏ nhất
-      static const int SIZES[][2] = {{160, 90}, {214, 120}, {320, 180}, {480, 270}};
-      const int *next = SIZES[0];
-      for (const auto &size : SIZES)
-        if (size[0] > frame.getWidth()) {
-          next = size;
+    if (engine.input.takePress(Key::F1)) {
+      // mức kế tiếp lớn hơn cỡ đang dùng, hết thì quay về nhỏ nhất
+      Resolution next = RESOLUTIONS[0];
+      for (const Resolution &one : RESOLUTIONS)
+        if (one.width > frame.getWidth()) {
+          next = one;
           break;
         }
-      engine.settings.width = next[0];
-      engine.settings.height = next[1];
-      wantedWidth = 0; // kể cả khi trùng cỡ đã lưu mà đang chạy bằng --size
+      engine.settings.width = next.width;
+      engine.settings.height = next.height;
+      wantedWidth = 0; // kể cả khi trùng cỡ đã chọn mà đang chạy bằng --size
+      notice = "Độ phân giải " + std::to_string(next.width) + "x" + std::to_string(next.height);
+      noticeEnd = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    }
+    // ô chữ của terminal không vuông vức, camera bù lại cho hình khỏi méo
+    if (terminal && !window && terminal->getPixelShape() != engine.pixelShape) {
+      engine.pixelShape = terminal->getPixelShape();
+      if (Camera *camera = engine.render.getScene().get_camera())
+        camera->aspect = engine.getAspect();
     }
 
     followSize();
@@ -480,6 +492,7 @@ static void play(const GameConfig &config, Engine &engine, std::unique_ptr<Game>
     engine.render.drawFrame();
     {
       ProfileScope scope("chữ và ảnh");
+      engine.render.getFrameBuffer().startCaptions(terminal && !window && terminal->showsLetters() && frame.getWidth() <= 240);
       Canvas canvas(engine.render.getFrameBuffer());
       if (!photo.isActive())
         guarded("draw", [&] { game->draw(engine, canvas); });
@@ -527,7 +540,7 @@ static void play(const GameConfig &config, Engine &engine, std::unique_ptr<Game>
           saveData(tuningFile, engine.tuning.toData());
           engine.assets.noteSaved(tuningFile);
         });
-      std::wstring keys = std::wstring(terminal ? L"F1 đổi sang ký tự - " : L"") + L"F2 đổi độ phân giải - F6 bật tắt path tracing";
+      std::wstring keys = std::wstring(L"F1 tăng độ phân giải - ") + (!terminal ? L"" : terminal->showsLetters() ? L"F2 đổi sang màu - " : L"F2 đổi sang ký tự - ") + L"F6 bật tắt path tracing";
       if (tools)
         keys = (hasMouse() ? L"Esc thả chuột - " : L"bấm chuột để nhìn quanh - ") + keys + L" - F3 mở bảng log - F4 chụp ảnh";
       if (const PathTracer *tracer = engine.render.getPhoto())
@@ -569,7 +582,7 @@ static std::wstring quoted(const std::string &text) {
 int runGame(int argc, char **argv, const GameConfig &config, std::unique_ptr<Game> game) {
   setSaveName(config.saveName);
   const std::vector<std::string> options(argv + 1, argv + argc);
-  if (wantsTerminal(options, config) && !findOption(options, "--here")) {
+  if (wantsTerminal(options) && !findOption(options, "--here")) {
     std::wstring arguments = L"--here";
     for (const std::string &text : options)
       arguments += L' ' + quoted(text);

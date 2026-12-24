@@ -474,6 +474,27 @@ static void testSharedEdge() {
   check("điểm trên cạnh chung chỉ tô một lần", once == 100 && more == 0);
 }
 
+// ở chế độ ký tự, chữ nhỏ của game được in thành chữ thật, có dấu, đúng dòng
+static void testCaptions() {
+  FrameBuffer frame(40, 20);
+  frame.clear({90, 120, 200});
+  Font font(std::filesystem::path("C:/Windows/Fonts/tahoma.ttf"), 10);
+  frame.startCaptions(true);
+  Canvas(frame).drawText(font, "Bấm để chơi", 20, 4, {{255, 255, 255}, 1, true, Align::CENTER});
+  const std::string text = TerminalEncoder().encode(frame, 40, 10, TerminalMode::ASCII);
+  size_t at = 0;
+  for (const char *letter : {"B", "ấ", "m", " ", "đ", "ể", " ", "c", "h", "ơ", "i"})
+    if (at != std::string::npos)
+      at = text.find(letter, at);
+  check("terminal: chữ nhỏ in thành chữ thật", frame.getCaptions().size() == 1 && at != std::string::npos);
+  frame.startCaptions(false);
+  Canvas(frame).drawText(font, "Bấm", 2, 4);
+  int painted = 0;
+  for (const Pixel &pixel : frame.getPixels())
+    painted += pixel.color() != Color{90, 120, 200};
+  check("terminal: tắt đi thì chữ lại tô bằng điểm ảnh", frame.getCaptions().empty() && painted > 0);
+}
+
 static void testTerminal() {
   FrameBuffer frame(4, 4);
   frame.clear({10, 20, 30});
@@ -2508,15 +2529,16 @@ static void testSettings() {
   Settings s;
   s.volume = 0.3f;
   s.width = 320, s.height = 180;
+  s.rayTraced = true;
   s.photoGpu = false;
   s.aperture = 0.4f;
   s.lens = true;
   const Settings back = Settings::fromData(Data::fromText(s.toData().toText()));
-  check("cài đặt lưu rồi đọc lại đúng, riêng ống kính thì luôn tắt lúc mới mở",
-        back.volume == 0.3f && back.width == 320 && !back.photoGpu && back.aperture == 0.4f && !back.lens);
-  const Settings odd = Settings::fromData(Data::fromText(R"({"volume":99,"width":3,"height":180,"focus":-5,"aperture":"to"})"));
+  check("cài đặt lưu rồi đọc lại đúng, riêng ống kính, độ phân giải, path tracing thì lúc mới mở luôn về mặc định",
+        back.volume == 0.3f && back.width == 0 && !back.rayTraced && !back.photoGpu && back.aperture == 0.4f && !back.lens);
+  const Settings odd = Settings::fromData(Data::fromText(R"({"volume":99,"focus":-5,"aperture":"to"})"));
   check("file cài đặt sai số thì kẹp lại cho dùng được",
-        odd.volume == 1 && odd.width == 0 && odd.height == 0 && odd.focus == 0.1f && odd.aperture == 0.16f);
+        odd.volume == 1 && odd.focus == 0.1f && odd.aperture == 0.16f);
 }
 
 static void runAll() {
@@ -2557,6 +2579,7 @@ static void runAll() {
   testNoHoles();
   testSharedEdge();
   testTerminal();
+  testCaptions();
   testMatters();
   testInput();
   testRaycast();

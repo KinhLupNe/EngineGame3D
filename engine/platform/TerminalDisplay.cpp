@@ -2,8 +2,10 @@
 #include "engine/platform/CrashHandler.h"
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <filesystem>
+#include <optional>
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
@@ -115,7 +117,7 @@ static const float FULL_INK = 0.30f, LIFT = 0.72f; // LIFT dưới 1: kéo chỗ
 
 // Chọn chữ và màu chữ trên nền đen, sao cho mực nhân màu ra đúng màu và độ sáng cần có. Chữ lấy trong bộ
 // của chất liệu, ít mực nhất mà vẫn đủ sáng, nên màu chữ luôn tươi hết mức có thể.
-TerminalEncoder::Cell TerminalEncoder::inkCell(const Color &topColor, const Color &bottomColor, Matter topMatter, Matter bottomMatter, char before) {
+TerminalEncoder::Cell TerminalEncoder::inkCell(const Color &topColor, const Color &bottomColor, Matter topMatter, Matter bottomMatter, char32_t before) {
   const auto shine = [](const Color &c) { return Shine{shineOf(c.r), shineOf(c.g), shineOf(c.b)}; };
   const Shine top = shine(topColor), bottom = shine(bottomColor);
   const float up = top.largest(), down = bottom.largest();
@@ -147,15 +149,16 @@ TerminalEncoder::Cell TerminalEncoder::inkCell(const Color &topColor, const Colo
       break;
   }
   // sáng nhúc nhích một chút thì giữ chữ cũ, kẻo cả màn hình lăn tăn
-  if (before != ' ' && ramp.find(before) != std::string::npos && share(before) >= wanted * 0.97f && share(before) < share(glyph) * 1.35f)
-    glyph = before;
+  if (const char kept = before < 127 ? static_cast<char>(before) : ' '; kept != ' ' && ramp.find(kept) != std::string::npos &&
+      share(kept) >= wanted * 0.97f && share(kept) < share(glyph) * 1.35f)
+    glyph = kept;
   cell.glyph = glyph;
   cell.front = colorOf(seen * (std::min(1.0f, wanted / share(glyph)) / peak));
   return cell;
 }
 
 TerminalEncoder::Cell TerminalEncoder::cellAt(const FrameBuffer &frame, int column, int row,
-                                              int usedColumns, int usedRows, char before) const {
+                                              int usedColumns, int usedRows, char32_t before) const {
   // lấy điểm nằm giữa vùng mà mỗi phần của ô phủ lên
   Matter matters[2];
   const auto sample = [&](int part) {
@@ -173,6 +176,19 @@ TerminalEncoder::Cell TerminalEncoder::cellAt(const FrameBuffer &frame, int colu
   if (!looksSame(top, bottom))
     cell.glyph = '^';
   return cell;
+}
+
+static void appendLetter(std::string &out, char32_t letter) { // UTF-8
+  if (letter < 0x80) {
+    out += static_cast<char>(letter);
+  } else if (letter < 0x800) {
+    out += static_cast<char>(0xC0 | letter >> 6);
+    out += static_cast<char>(0x80 | (letter & 0x3F));
+  } else {
+    out += static_cast<char>(0xE0 | (letter >> 12 & 0x0F));
+    out += static_cast<char>(0x80 | (letter >> 6 & 0x3F));
+    out += static_cast<char>(0x80 | (letter & 0x3F));
+  }
 }
 
 static void appendColor(std::string &out, const char *kind, const Color &color) {
@@ -195,11 +211,34 @@ std::string TerminalEncoder::encode(const FrameBuffer &frame, int columns, int r
   }
 
   // ô chữ cao gấp đôi rộng, nên một ô ứng với 1 x 2 điểm vuông
-  const float scale = std::min(static_cast<float>(columns) / frame.getWidth(),
-                               2.0f * rows / frame.getHeight());
+  float scale = std::min(static_cast<float>(columns) / frame.getWidth(),
+                         2.0f * rows / frame.getHeight());
+  if (scale > 1 && scale < 1.4f)
+    scale = 1; // dư chỗ một chút thì để viền đen, phóng to lẻ thì chữ và nét mảnh bị méo
   const int usedColumns = std::clamp(static_cast<int>(frame.getWidth() * scale + 0.5f), 1, columns);
   const int usedRows = std::clamp(static_cast<int>(frame.getHeight() * scale / 2 + 0.5f), 1, rows);
   const int left = (columns - usedColumns) / 2, top = (rows - usedRows) / 2;
+
+  // chữ in nguyên dạng, mỗi đầu chừa một ô trống cho khỏi dính vào hình
+  std::vector<Cell> written;
+  std::vector<char> covered;
+  if (mode == TerminalMode::ASCII && !frame.getCaptions().empty()) {
+    written.resize(static_cast<size_t>(usedColumns) * usedRows);
+    covered.resize(written.size());
+    for (const Caption &caption : frame.getCaptions()) {
+      const int row = caption.y * usedRows / frame.getHeight(), start = caption.x * usedColumns / frame.getWidth();
+      const int length = static_cast<int>(caption.text.size());
+      if (row < 0 || row >= usedRows || length == 0)
+        continue;
+      for (int i = -1; i <= length; i++) {
+        if (start + i < 0 || start + i >= usedColumns)
+          continue;
+        const size_t at = static_cast<size_t>(row) * usedColumns + start + i;
+        written[at] = {i < 0 || i == length ? U' ' : caption.text[i], caption.color, {}};
+        covered[at] = 1;
+      }
+    }
+  }
 
   bool hasFront = false, hasBack = false;
   Color front, back;
@@ -207,7 +246,8 @@ std::string TerminalEncoder::encode(const FrameBuffer &frame, int columns, int r
     int cursor = -1; // con trỏ đang đứng ở cột nào của dòng này
     for (int column = 0; column < usedColumns; column++) {
       Cell &old = cells[static_cast<size_t>(row) * columns + column];
-      Cell cell = cellAt(frame, column, row, usedColumns, usedRows, restart ? ' ' : old.glyph);
+      const size_t at = static_cast<size_t>(row) * usedColumns + column;
+      Cell cell = !covered.empty() && covered[at] ? written[at] : cellAt(frame, column, row, usedColumns, usedRows, restart ? U' ' : old.glyph);
       if (!restart && cell.glyph == old.glyph && looksSame(cell.front, old.front) &&
           looksSame(cell.back, old.back))
         continue;
@@ -235,7 +275,7 @@ std::string TerminalEncoder::encode(const FrameBuffer &frame, int columns, int r
       if (mode == TerminalMode::COLOR && cell.glyph == '^')
         out += "\xe2\x96\x80"; // ký tự nửa ô trên, U+2580
       else
-        out += cell.glyph;
+        appendLetter(out, cell.glyph);
     }
   }
   if (!out.empty())
@@ -282,12 +322,22 @@ static HWND classicConsole() {
   return std::wstring(name) == L"ConsoleWindowClass" ? window : nullptr;
 }
 
-// đổi cỡ chữ và kích thước terminal để chứa đủ width x height điểm ảnh
-static void fitConsole(HANDLE output, int width, int height) {
-  const int columns = width, rows = (height + 1) / 2; // mỗi ô chứa hai điểm chồng nhau
-  COORD largest{};
-  // thử từ chữ to xuống nhỏ, lấy cỡ đầu tiên mà cả khung lọt màn hình
-  for (SHORT size = 24; size >= 3; size--) {
+// Giữ cửa sổ console ở đúng một cỡ, một chỗ, độ phân giải nào cũng vậy. Mỗi độ phân giải dùng cỡ chữ lớn
+// nhất mà cả khung hình còn nằm lọt trong cửa sổ, thừa thì để viền đen.
+class ConsoleFit {
+private:
+  struct Face { // một cỡ chữ, và ô chữ thật sự ra bao nhiêu điểm trên màn hình
+    SHORT size;
+    int width, height;
+  };
+  HANDLE output;
+  HWND window;
+  std::vector<Face> faces; // từ to tới nhỏ
+  RECT place{};            // cửa sổ nằm ở đâu, tính cả viền
+
+  static int rowsOf(int height) { return (height + 1) / 2; } // mỗi ô chứa hai điểm chồng nhau
+
+  void setFont(SHORT size) const {
     CONSOLE_FONT_INFOEX font{};
     font.cbSize = sizeof(font);
     font.dwFontSize = {0, size};
@@ -295,25 +345,126 @@ static void fitConsole(HANDLE output, int width, int height) {
     font.FontWeight = FW_BOLD; // chữ đậm phủ nhiều mực hơn một phần ba, chế độ ký tự sáng hơn hẳn
     wcscpy_s(font.FaceName, L"Consolas");
     SetCurrentConsoleFontEx(output, FALSE, &font);
-    largest = GetLargestConsoleWindowSize(output);
-    if (largest.X >= columns && largest.Y >= rows)
-      break;
   }
 
   // Vùng đệm không được nhỏ hơn cửa sổ, nên nới nó thật rộng, chỉnh cửa sổ rồi mới thu lại.
   // Thu cửa sổ về một ô trước như cách hay gặp thì console đời mới không nới ra lại được.
-  const COORD size{static_cast<SHORT>(std::min<int>(columns, largest.X)),
-                   static_cast<SHORT>(std::min<int>(rows, largest.Y))};
-  const SMALL_RECT full{0, 0, static_cast<SHORT>(size.X - 1), static_cast<SHORT>(size.Y - 1)};
-  SetConsoleScreenBufferSize(output, {std::max<SHORT>(size.X, 500), std::max<SHORT>(size.Y, 300)});
-  SetConsoleWindowInfo(output, TRUE, &full);
-  SetConsoleScreenBufferSize(output, size);
-  // thanh cuộn hiện ra lúc vùng đệm còn lớn hơn cửa sổ, nó chiếm mất mấy ô ở mép
-  ShowScrollBar(GetConsoleWindow(), SB_BOTH, FALSE);
-  SetConsoleWindowInfo(output, TRUE, &full);
-}
+  void setGrid(COORD size) const {
+    const SMALL_RECT full{0, 0, static_cast<SHORT>(size.X - 1), static_cast<SHORT>(size.Y - 1)};
+    SetConsoleScreenBufferSize(output, {std::max<SHORT>(size.X, 700), std::max<SHORT>(size.Y, 300)});
+    SetConsoleWindowInfo(output, TRUE, &full);
+    SetConsoleScreenBufferSize(output, size);
+    // thanh cuộn hiện ra lúc vùng đệm còn lớn hơn cửa sổ, nó chiếm mất mấy ô ở mép
+    ShowScrollBar(window, SB_BOTH, FALSE);
+    SetConsoleWindowInfo(output, TRUE, &full);
+  }
 
-TerminalDisplay::TerminalDisplay(TerminalMode mode, int shrink) : mode(mode), shrink(shrink) {
+  // Xin chữ cao 9 thì ra ô 8 x 18 hay cỡ khác là tùy độ phóng to của màn hình, nên phải thử rồi đo
+  void measure() {
+    const COORD grid{80, 20};
+    for (SHORT size = 24; size >= 3; size--) {
+      setFont(size);
+      setGrid(grid);
+      CONSOLE_SCREEN_BUFFER_INFO now;
+      RECT client;
+      if (!GetConsoleScreenBufferInfo(output, &now) || !GetClientRect(window, &client) ||
+          now.srWindow.Right + 1 != grid.X || now.srWindow.Bottom + 1 != grid.Y ||
+          client.right % grid.X != 0 || client.bottom % grid.Y != 0)
+        continue; // chữ to quá màn hình, không ra đủ lưới
+      const Face face{size, static_cast<int>(client.right) / grid.X, static_cast<int>(client.bottom) / grid.Y};
+      if (faces.empty() || face.width != faces.back().width || face.height != faces.back().height)
+        faces.push_back(face);
+    }
+  }
+
+  const Face *largest(int width, int height, int roomWidth, int roomHeight) const {
+    for (const Face &face : faces)
+      if (width * face.width <= roomWidth && rowsOf(height) * face.height <= roomHeight)
+        return &face;
+    return faces.empty() ? nullptr : &faces.back();
+  }
+
+  void choosePlace() {
+    MONITORINFO screen{};
+    screen.cbSize = sizeof(screen);
+    GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &screen);
+    const RECT &work = screen.rcWork; // không tính thanh tác vụ
+    RECT outer, client;
+    GetWindowRect(window, &outer);
+    GetClientRect(window, &client);
+    const int frameWidth = outer.right - outer.left - client.right, frameHeight = outer.bottom - outer.top - client.bottom;
+    const int roomWidth = work.right - work.left - frameWidth - 16, roomHeight = work.bottom - work.top - frameHeight - 16;
+    int width = 0, height = 0; // vừa đủ chứa hình to nhất trong các mức
+    for (const Resolution &one : RESOLUTIONS)
+      if (const Face *face = largest(one.width, one.height, roomWidth, roomHeight)) {
+        width = std::max(width, one.width * face->width);
+        height = std::max(height, rowsOf(one.height) * face->height);
+      }
+    width = std::min(width, roomWidth) + frameWidth;
+    height = std::min(height, roomHeight) + frameHeight;
+    place.left = (work.left + work.right - width) / 2;
+    place.top = (work.top + work.bottom - height) / 2;
+    place.right = place.left + width;
+    place.bottom = place.top + height;
+  }
+
+public:
+  ConsoleFit(HANDLE output, HWND window) : output(output), window(window) {
+    measure();
+    choosePlace();
+  }
+
+  // Trả về điểm ảnh rộng gấp mấy lần cao, vì ô chữ không cao đúng gấp đôi rộng
+  float fit(int width, int height) {
+    if (faces.empty())
+      return 1;
+    const bool wide = IsZoomed(window); // người chơi phóng to hết cỡ thì để yên cửa sổ, chỉ đổi cỡ chữ
+    RECT room = place, now, client;
+    GetWindowRect(window, &now);
+    GetClientRect(window, &client);
+    const int frameWidth = now.right - now.left - client.right, frameHeight = now.bottom - now.top - client.bottom;
+    if (wide)
+      room = now;
+    const Face &face = *largest(width, height, room.right - room.left - frameWidth, room.bottom - room.top - frameHeight);
+    setFont(face.size);
+    if (!wide)
+      for (int i = 0; i < 20; i++) { // đổi chữ xong console tự co giãn cửa sổ, có khi muộn hơn mình
+        SetWindowPos(window, nullptr, room.left, room.top, room.right - room.left, room.bottom - room.top, SWP_NOZORDER | SWP_NOACTIVATE);
+        Sleep(5);
+        CONSOLE_SCREEN_BUFFER_INFO info;
+        GetWindowRect(window, &now);
+        if (!GetConsoleScreenBufferInfo(output, &info))
+          break;
+        const COORD grid{static_cast<SHORT>(info.srWindow.Right - info.srWindow.Left + 1), static_cast<SHORT>(info.srWindow.Bottom - info.srWindow.Top + 1)};
+        if (EqualRect(&now, &room) && info.dwSize.X == grid.X && info.dwSize.Y == grid.Y)
+          break;
+        SetConsoleScreenBufferSize(output, grid);
+        ShowScrollBar(window, SB_BOTH, FALSE);
+      }
+    return 2.0f * face.width / face.height;
+  }
+
+  // Vừa đổi cỡ chữ xong console còn tự chỉnh lại cửa sổ một hai lần nữa, nên ngay sau đó phải canh thêm một lúc
+  void hold() const {
+    RECT now;
+    if (IsZoomed(window) || IsIconic(window) || !GetWindowRect(window, &now))
+      return;
+    if (now.right - now.left != place.right - place.left || now.bottom - now.top != place.bottom - place.top) {
+      ShowScrollBar(window, SB_BOTH, FALSE);
+      SetWindowPos(window, nullptr, 0, 0, place.right - place.left, place.bottom - place.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+  }
+
+  // người chơi kéo cửa sổ đi chỗ khác thì lần sau vẫn ở chỗ đó
+  void rememberPlace() {
+    RECT now;
+    if (IsZoomed(window) || IsIconic(window) || !GetWindowRect(window, &now))
+      return;
+    OffsetRect(&place, now.left - place.left, now.top - place.top);
+  }
+};
+
+TerminalDisplay::TerminalDisplay(TerminalMode mode) : mode(mode) {
   HANDLE output = GetStdHandle(STD_OUTPUT_HANDLE);
   if (GetConsoleMode(output, &originalMode))
     SetConsoleMode(output, originalMode | ENABLE_PROCESSED_OUTPUT |
@@ -355,8 +506,12 @@ void TerminalDisplay::show(const FrameBuffer &frame) {
 }
 
 void TerminalDisplay::sendFrames() {
+  // đo và đặt cửa sổ bằng điểm thật của màn hình, kể cả khi Windows đang phóng to 125%
+  SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
   TerminalEncoder encoder;
   FrameBuffer frame;
+  std::optional<ConsoleFit> console;
+  std::chrono::steady_clock::time_point holdUntil;
   int fittedWidth = 0, fittedHeight = 0;
   while (true) {
     {
@@ -373,11 +528,18 @@ void TerminalDisplay::sendFrames() {
       if (classicConsole() && !closing) {
         // chỉ đổi cỡ được ở màn hình chính, nên ra đó rồi quay lại màn hình phụ
         send("\x1b[?1049l");
-        fitConsole(GetStdHandle(STD_OUTPUT_HANDLE), fittedWidth / shrink, fittedHeight / shrink);
+        if (console)
+          console->rememberPlace();
+        else
+          console.emplace(GetStdHandle(STD_OUTPUT_HANDLE), classicConsole());
+        pixelShape = console->fit(fittedWidth, fittedHeight);
+        holdUntil = std::chrono::steady_clock::now() + std::chrono::seconds(1);
         send("\x1b[?1049h\x1b[?25l");
       }
       encoder = TerminalEncoder(); // màn hình vừa bị xóa, phải gửi lại từ đầu
     }
+    if (console && std::chrono::steady_clock::now() < holdUntil)
+      console->hold();
     int columns = 160, rows = 45; // khi in ra file, không hỏi được kích thước
     CONSOLE_SCREEN_BUFFER_INFO info;
     if (GetConsoleScreenBufferInfo(GetStdHandle(STD_OUTPUT_HANDLE), &info)) {
@@ -552,7 +714,7 @@ bool openOwnTerminal(const std::wstring &arguments) {
     const std::wstring key = std::wstring(L"Console\\") + CONSOLE_NAME;
     if (RegSetKeyValueW(HKEY_CURRENT_USER, key.c_str(), L"UseDx", REG_DWORD, &on, sizeof(on)) ==
             ERROR_SUCCESS &&
-        startConsole(gpuConsole, arguments + L" --gpu-console", CONSOLE_NAME))
+        startConsole(gpuConsole, arguments, CONSOLE_NAME))
       return true;
   }
   // console cũ mà bật UseDx thì lại càng chậm, nên không được mang cái tên trên

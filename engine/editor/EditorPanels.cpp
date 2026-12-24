@@ -1504,7 +1504,7 @@ void Editor::Impl::drawShortcuts() {
   showBeside("Phím tắt", "Thuộc tính");
   if (ImGui::Begin("Phím tắt")) {
     static const std::vector<Shortcut> ALWAYS = {
-        {"F1", "terminal: ô màu hoặc ký tự"}, {"F2", "đổi độ phân giải"},
+        {"F1", "tăng độ phân giải, hết mức thì về thấp nhất"}, {"F2", "terminal: ký tự hoặc ô màu"},
         {"F3", "mở hoặc đóng cửa sổ Log: tốc độ, thông số, lỗi"}, {"F4", "vào hoặc thoát chế độ chụp ảnh"},
         {"F5", "lưu ảnh màn hình vào thư mục Ảnh"},
         {"F6", "bật tắt path tracing ngay lúc chơi"}, {"F12", "mở hoặc đóng cửa sổ này"},
@@ -1535,7 +1535,7 @@ void Editor::Impl::drawSettings() {
     const FrameBuffer &frame = engine.render.getFrameBuffer();
     const auto sizeName = [](int width, int height) { return std::to_string(width) + " x " + std::to_string(height); };
     if (ImGui::BeginCombo("##cỡ hình", sizeName(frame.getWidth(), frame.getHeight()).c_str())) {
-      for (const auto &[width, height] : {std::pair(160, 90), std::pair(214, 120), std::pair(320, 180), std::pair(480, 270)})
+      for (const auto &[width, height] : RESOLUTIONS)
         if (ImGui::Selectable(sizeName(width, height).c_str(), width == frame.getWidth())) {
           s.width = width;
           s.height = height;

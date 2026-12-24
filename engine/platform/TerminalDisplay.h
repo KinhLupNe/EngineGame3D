@@ -22,7 +22,7 @@ enum class TerminalMode {
 class TerminalEncoder {
 private:
   struct Cell {
-    char glyph = ' '; // ' ' hoặc ký tự ASCII, '^' trong chế độ COLOR là nửa ô trên
+    char32_t glyph = ' '; // '^' trong chế độ COLOR là nửa ô trên
     Color front;
     Color back;
 
@@ -36,9 +36,9 @@ private:
 
   // before: ký tự đang hiện ở ô này
   Cell cellAt(const FrameBuffer &frame, int column, int row, int usedColumns,
-              int usedRows, char before) const;
+              int usedRows, char32_t before) const;
 
-  static Cell inkCell(const Color &top, const Color &bottom, Matter topMatter, Matter bottomMatter, char before);
+  static Cell inkCell(const Color &top, const Color &bottom, Matter topMatter, Matter bottomMatter, char32_t before);
 
 public:
   // khung hình tự co giãn cho vừa columns x rows ô, giữ đúng tỉ lệ
@@ -48,7 +48,7 @@ public:
 class TerminalDisplay : public Display {
 private:
   std::atomic<TerminalMode> mode;
-  int shrink;
+  std::atomic<float> pixelShape = 1;
 
   // Terminal vẽ chậm, nên việc gửi hình chạy ở luồng riêng để game không phải chờ.
   // Game chỉ để lại khung mới nhất, khung cũ chưa kịp gửi thì bỏ.
@@ -69,9 +69,9 @@ private:
   void captureMouse();
 
 public:
-  // shrink: 2 là chỉ hiện một nửa số điểm mỗi chiều. Trong terminal do openOwnTerminal mở thì
-  // cỡ chữ tự chỉnh theo khung hình để mỗi điểm có đúng một chỗ.
-  explicit TerminalDisplay(TerminalMode mode, int shrink = 1);
+  // Trong terminal do openOwnTerminal mở thì cửa sổ giữ nguyên một cỡ, còn cỡ chữ tự chỉnh theo
+  // khung hình để mỗi điểm có đúng một chỗ.
+  explicit TerminalDisplay(TerminalMode mode);
 
   ~TerminalDisplay() override;
 
@@ -93,12 +93,15 @@ public:
   // đang vẽ bằng ký tự, nên khung hình cần kèm chất liệu
   bool showsLetters() const { return mode == TerminalMode::ASCII; }
 
+  // Một điểm ảnh hiện ra rộng gấp mấy lần cao. Khác 1 thì camera phải bù lại, không thì hình tròn thành bầu dục.
+  float getPixelShape() const { return pixelShape; }
+
   void setTitle(const std::wstring &title) override;
 };
 
 // Chạy lại chính chương trình này trong một terminal mới. Các terminal khác không cho
 // chương trình đổi cỡ chữ nên hình sẽ thô. Trả về false nếu không mở được.
 // Máy có Windows Terminal từ 1.24 thì dùng console đi kèm nó, vẽ chữ bằng GPU nên nhanh hơn
-// console cũ của Windows nhiều lần. Khi đó chương trình được thêm tùy chọn --gpu-console.
+// console cũ của Windows nhiều lần.
 bool openOwnTerminal(const std::wstring &arguments);
 #endif

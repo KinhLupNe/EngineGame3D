@@ -2,7 +2,7 @@
  * Leo Mây: hiệp sĩ chạy nhảy qua các đảo bay, ba chặng từ sáng tới đêm, tới cổng vàng thì thắng.
  * W A S D chạy, Space nhảy (bấm nữa giữa không trung thì nhảy lần hai), chuột hay mũi tên để nhìn quanh.
  * Rơi thì về cờ gần nhất. P tạm dừng, R chơi lại từ đầu. Chui qua vòng sáng thì được nhảy thêm một lần giữa trời.
- * Bật sẵn path tracing cho cầu thủy tinh và cầu kim loại đẹp hết cỡ, F6 hay --thuong thì vẽ kiểu thường.
+ * Bấm F6 bật path tracing thì cầu thủy tinh và cầu kim loại đẹp hết cỡ.
  * --may: máy tự chơi, để thử xem đường có đi được tới đích không.
  */
 #include "engine/anim/AnimatedModel.h"
@@ -1765,9 +1765,6 @@ public:
     flagSound = tune({{0, 72}, {0.1f, 76}, {0.2f, 79}, {0.3f, 84}}, 1.6f);
     winSound = tune({{0, 72}, {0.15f, 76}, {0.3f, 79}, {0.45f, 84}, {0.75f, 79}, {0.9f, 84}, {1.1f, 88}, {1.1f, 91}}, 3.4f);
 
-    // cầu thủy tinh, cầu kim loại phải dò tia mới ra hết vẻ. Máy không có card thì tự về cách vẽ thường.
-    if (!engine.option("--thuong"))
-      engine.settings.rayTraced = true;
     engine.render.setFog(55, 190);
     engine.render.setBounce(0.6f);
     engine.render.setShadows(1024, 26);

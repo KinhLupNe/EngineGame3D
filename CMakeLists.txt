@@ -152,19 +152,29 @@ target_link_libraries(voxel PUBLIC engine)
 add_library(craft STATIC modules/craft/Shapes.cpp modules/craft/Synth.cpp)
 target_link_libraries(craft PUBLIC engine)
 
-# ---------------- games: mỗi game một thư mục, một file chạy ----------------
-# add_game(tên file.cpp...): biên dịch games/<tên> và chép assets ra cạnh file chạy
+# ---------------- games: mỗi game một thư mục, hai file chạy ----------------
+# add_game(tên file.cpp... MODULES module...): biên dịch games/<tên> thành <tên>_terminal.exe chạy trong
+# terminal và <tên>_do_hoa.exe chạy trong cửa sổ đồ họa, rồi chép assets ra cạnh chúng. Hai file cùng một mã,
+# chỉ khác loại chương trình (console hay cửa sổ), engine nhìn vào đó mà biết hiện ở đâu.
 function(add_game NAME)
-    add_executable(${NAME} ${ARGN} ${CMAKE_SOURCE_DIR}/engine/platform/utf8.manifest)
-    target_link_libraries(${NAME} PRIVATE engine physics)
-    set_target_properties(${NAME} PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/games/${NAME})
+    cmake_parse_arguments(GAME "" "" "MODULES" ${ARGN})
+    add_library(${NAME}_code OBJECT ${GAME_UNPARSED_ARGUMENTS})
+    target_link_libraries(${NAME}_code PUBLIC engine physics ${GAME_MODULES})
+    set(FOLDER ${CMAKE_BINARY_DIR}/games/${NAME})
+    foreach (PROGRAM ${NAME}_terminal ${NAME}_do_hoa)
+        add_executable(${PROGRAM} ${CMAKE_SOURCE_DIR}/engine/platform/utf8.manifest)
+        target_link_libraries(${PROGRAM} PRIVATE ${NAME}_code)
+        set_target_properties(${PROGRAM} PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${FOLDER} LINKER_LANGUAGE CXX)
+    endforeach ()
+    set_target_properties(${NAME}_do_hoa PROPERTIES WIN32_EXECUTABLE TRUE)
+    target_link_options(${NAME}_do_hoa PRIVATE /ENTRY:mainCRTStartup) # vẫn bắt đầu từ main như bản kia
+    add_custom_target(${NAME} ALL DEPENDS ${NAME}_terminal ${NAME}_do_hoa)
     # có file này là bản build trên máy viết game, "build.cmd pack" không chép nó theo
-    file(GENERATE OUTPUT ${CMAKE_BINARY_DIR}/games/${NAME}/assets-goc.txt
-            CONTENT "${CMAKE_SOURCE_DIR}/games/${NAME}/assets")
+    file(GENERATE OUTPUT ${FOLDER}/assets-goc.txt CONTENT "${CMAKE_SOURCE_DIR}/games/${NAME}/assets")
     if (EXISTS ${CMAKE_SOURCE_DIR}/games/${NAME}/assets)
         add_custom_command(TARGET ${NAME} POST_BUILD
                 COMMAND ${CMAKE_COMMAND} -E copy_directory
-                ${CMAKE_SOURCE_DIR}/games/${NAME}/assets $<TARGET_FILE_DIR:${NAME}>/assets)
+                ${CMAKE_SOURCE_DIR}/games/${NAME}/assets ${FOLDER}/assets)
     endif ()
 endfunction()
 
@@ -173,8 +183,8 @@ add_game(hust
         games/hust/Blocks.cpp
         games/hust/HustGame.cpp
         games/hust/Player.cpp
+        MODULES voxel
 )
-target_link_libraries(hust PRIVATE voxel)
 
 # cảnh thử vật lý, không dùng khối
 add_game(physics_demo games/physics_demo/main.cpp)
@@ -182,13 +192,11 @@ add_game(physics_demo games/physics_demo/main.cpp)
 # phòng dựng màn chơi, mở sẵn cửa sổ biên tập
 add_game(studio games/studio/main.cpp)
 
-# khúc phim phô diễn mọi thứ engine làm được
-add_game(showcase games/showcase/main.cpp)
-target_link_libraries(showcase PRIVATE craft)
+# sân chơi phô diễn mọi thứ engine làm được
+add_game(showcase games/showcase/main.cpp MODULES craft)
 
 # game vượt chướng ngại vật trên các đảo bay
-add_game(leo_may games/leo_may/main.cpp)
-target_link_libraries(leo_may PRIVATE craft)
+add_game(leo_may games/leo_may/main.cpp MODULES craft)
 
 # ---------------- bài thử cho engine: build.cmd test ----------------
 add_executable(engine_tests tests/engine_tests.cpp engine/platform/utf8.manifest)

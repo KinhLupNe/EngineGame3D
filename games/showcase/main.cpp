@@ -1106,8 +1106,6 @@ public:
     bell = soundOf(Synth::BELL, 5, 50, 0.4f);
     boom = soundOf(Synth::BOOM, 2.2f, 30, 0.3f);
 
-    if (!engine.option("--thuong")) // để khoe, nên bật sẵn path tracing. Máy không có card thì tự về cách thường.
-      engine.settings.rayTraced = true;
     engine.render.setShadows(1024, 34);
     engine.render.setBounce(1);
     engine.render.setFog(110, 330);

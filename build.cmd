@@ -38,14 +38,14 @@ if /i "%~1"=="test" (
   rem chạy thật từng game một giây, không mở cửa sổ, không đụng vào ván lưu của mình
   set "ENGINE_SAVE_FOLDER=%TEMP%\enginegame3d_smoke"
   for %%G in (hust physics_demo studio showcase leo_may) do (
-    out\build\%PRESET%\games\%%G\%%G.exe --headless --mute --play --frames=60 || (
+    out\build\%PRESET%\games\%%G\%%G_terminal.exe --headless --mute --play --frames=60 || (
       echo [HỎNG]  chạy thử game %%G, xem %TEMP%\enginegame3d_smoke
       exit /b 1
     )
     echo [ok]    chạy thử game %%G
   )
   rem Leo Mây có máy tự chơi: sửa đường hay sửa nhân vật mà không tới đích được nữa thì biết ngay
-  out\build\%PRESET%\games\leo_may\leo_may.exe --headless --mute --size=160x90 --may=30 --frames=2500 || (
+  out\build\%PRESET%\games\leo_may\leo_may_terminal.exe --headless --mute --size=160x90 --may=30 --frames=2500 || (
     echo [HỎNG]  máy tự chơi Leo Mây không tới được đích, xem %TEMP%\enginegame3d_smoke
     exit /b 1
   )
@@ -54,10 +54,10 @@ if /i "%~1"=="test" (
 )
 echo.
 echo Đã build xong. Chạy:
-echo   out\build\%PRESET%\games\hust\hust.exe
-echo   out\build\%PRESET%\games\physics_demo\physics_demo.exe
-echo   out\build\%PRESET%\games\leo_may\leo_may.exe
-echo   out\build\%PRESET%\games\showcase\showcase.exe
+for %%G in (hust physics_demo leo_may showcase) do (
+  echo   out\build\%PRESET%\games\%%G\%%G_terminal.exe   trong terminal
+  echo   out\build\%PRESET%\games\%%G\%%G_do_hoa.exe     trong cửa sổ đồ họa
+)
 exit /b 0
 
 :NOVS

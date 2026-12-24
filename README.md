@@ -10,11 +10,11 @@ Lời nhắn : Dự án code chay lớn nhất mà tôi từng code, từ lượ
 
 ## Demo
 
-Sân chơi phô diễn, path tracing lúc chạy (`showcase.exe`):
+Sân chơi phô diễn, path tracing lúc chạy (`showcase`):
 
 ![Sân chơi phô diễn](./assets/demo-phim.png)
 
-Leo Mây, game vượt chướng ngại vật (`leo_may.exe`):
+Leo Mây, game vượt chướng ngại vật (`leo_may`):
 
 ![Leo Mây](./assets/demo-leo-may.png)
 
@@ -150,18 +150,20 @@ tests/        Bài thử cho engine, chạy bằng build.cmd test
 
 ## Chạy
 
-Sau khi build, chạy `out\build\x64-release\games\hust\hust.exe`.
+Sau khi build, chạy `out\build\x64-release\games\hust\hust_terminal.exe` hoặc `hust_do_hoa.exe`. Game nào cũng có hai file như vậy, cùng một game, chỉ khác chỗ hiện hình.
 
 | Lệnh | Hiện ở đâu |
 |---|---|
-| `hust.exe` | cả cửa sổ lẫn terminal |
-| `hust.exe --window` | chỉ cửa sổ |
-| `hust.exe --terminal` | chỉ terminal, bằng ô màu |
-| `hust.exe --terminal --ascii` | chỉ terminal, bằng ký tự |
+| `hust_terminal.exe` | terminal, vẽ bằng ký tự |
+| `hust_terminal.exe --color` | terminal, vẽ bằng ô màu |
+| `hust_do_hoa.exe` | cửa sổ đồ họa |
+| `hust_do_hoa.exe --window --terminal` | cả hai cùng lúc |
 
-Game tự mở một terminal riêng chữ nhỏ, đủ 320 x 180 điểm. Terminal này là console của Windows Terminal, vẽ chữ bằng GPU nên mượt. Bản đóng gói có sẵn nó trong thư mục `gpu-console`, bản build thì chép từ Windows Terminal (từ 1.24) trong máy. Không có cả hai, hoặc Windows chạy chip ARM, thì dùng console cũ với 160 x 90 điểm. 
+Lúc nào mở lên cũng ở độ phân giải thấp nhất và tắt path tracing. Cửa sổ nằm gọn giữa màn hình, đổi độ phân giải thì cửa sổ vẫn giữ nguyên cỡ và chỗ đứng, chỉ điểm ảnh to nhỏ khác đi.
 
-**Vẽ bằng ký tự** (`F1`, hay `--ascii`): chỉ có chữ trên nền đen, không tô nền. Chất liệu của vật chọn loại chữ, độ sáng chọn chữ nhiều hay ít mực, còn màu chữ giữ đúng tông màu của hình:
+Bản terminal tự mở một terminal riêng, cỡ chữ tự chỉnh theo độ phân giải. Terminal này là console của Windows Terminal, vẽ chữ bằng GPU nên mượt. Bản đóng gói có sẵn nó trong thư mục `gpu-console`, bản build thì chép từ Windows Terminal (từ 1.24) trong máy. Không có cả hai, hoặc Windows chạy chip ARM, thì dùng console cũ, chậm hơn nhiều ở độ phân giải cao. 
+
+**Vẽ bằng ký tự** (bấm `F2` để đổi qua lại với ô màu): chỉ có chữ trên nền đen, không tô nền. Chất liệu của vật chọn loại chữ, độ sáng chọn chữ nhiều hay ít mực, còn màu chữ giữ đúng tông màu của hình:
 
 | Chất | Chữ | Chất | Chữ |
 |---|---|---|---|
@@ -173,7 +175,7 @@ Game tự mở một terminal riêng chữ nhỏ, đủ 320 x 180 điểm. Termi
 
 Engine tự đoán chất từ màu, độ bóng, độ trong, độ tự sáng (`engine/render/Matter.h`). Đoán sai thì đặt lại bằng `model.matter = Matter::WOOD;` hay ô `chất` trong cửa sổ biên tập. Lượng mực của từng chữ là số đo thật trên màn hình, nằm trong `TerminalDisplay.cpp`.
 
-Bấm `F2` trong game để đổi giữa 160x90, 214x120, 320x180 và 480x270, càng nét càng chậm, hoặc mở bằng `--size=320x180`. Thêm `--hour=21` để bắt đầu lúc 21 giờ trong game. Thêm `--mute` để tắt tiếng. Thêm `--here` nếu muốn chơi ngay trong terminal đang gõ lệnh, khi đó hình tự co cho vừa nên sẽ thô hơn.
+Bấm `F1` trong game để tăng dần 160x90, 240x134, 320x180, 400x224, 532x300 rồi quay về đầu, càng nét càng chậm, hoặc mở bằng `--size=320x180`. Thêm `--hour=21` để bắt đầu lúc 21 giờ trong game. Thêm `--mute` để tắt tiếng. Thêm `--here` nếu muốn chơi ngay trong terminal đang gõ lệnh, khi đó hình tự co cho vừa nên sẽ thô hơn.
 
 | Phím | Việc |
 |---|---|
@@ -183,8 +185,8 @@ Bấm `F2` trong game để đổi giữa 160x90, 214x120, 320x180 và 480x270, 
 | `Ctrl` | giữ để chạy |
 | chuột trái, chuột phải | đập khối đang ngắm, đặt gạch |
 | `F` | bật tắt bay, khi bay thì `dấu cách` lên, `Shift` xuống |
-| `F1` | terminal đổi giữa ô màu và ký tự |
-| `F2` | đổi độ phân giải |
+| `F1` | tăng độ phân giải, hết mức thì về thấp nhất |
+| `F2` | terminal đổi giữa ký tự và ô màu |
 | `F3` | mở hay đóng cửa sổ Log: tốc độ, thông số của game, lỗi |
 | `F4` | chế độ chụp ảnh, bấm lần nữa để chơi tiếp |
 | `F5` | lưu ảnh màn hình vào thư mục Ảnh\EngineGame3D |
@@ -195,11 +197,11 @@ Bấm `F2` trong game để đổi giữa 160x90, 214x120, 320x180 và 480x270, 
 
 Có rất nhiều game mà tôi sẽ phát triển dựa vào engine này, bạn vào thư mục game, chỉ cần gọi ra là trải nghiệm game đó
 
-Cảnh vật lý: chạy `out\build\x64-release\games\physics_demo\physics_demo.exe`. Chuột trái bắn bóng, chuột phải bắn thùng, `F` chém kiếm, `V` đổi góc nhìn thứ nhất và thứ ba, lăn chuột để lùi xa hay lại gần, giữ `C` để phóng to, `R` dựng lại. `N` đổi ngày đêm, `L` bật tắt đèn pin, `M` bật tắt sương để thấy luồng đèn và tia nắng, giữ `G` để quay chậm, `P` tạm dừng, `K` lưu chỗ đứng, `J` về chỗ đã lưu. Mọi phím đổi được trong bảng Phím tắt. Xem khung va chạm: bật trong cửa sổ Log hoặc cửa sổ biên tập. Thêm `--night` để vào thẳng ban đêm, `--mist` để có sương sẵn.
+Cảnh vật lý: chạy `out\build\x64-release\games\physics_demo\physics_demo_terminal.exe` hoặc `physics_demo_do_hoa.exe`. Chuột trái bắn bóng, chuột phải bắn thùng, `F` chém kiếm, `V` đổi góc nhìn thứ nhất và thứ ba, lăn chuột để lùi xa hay lại gần, giữ `C` để phóng to, `R` dựng lại. `N` đổi ngày đêm, `L` bật tắt đèn pin, `M` bật tắt sương để thấy luồng đèn và tia nắng, giữ `G` để quay chậm, `P` tạm dừng, `K` lưu chỗ đứng, `J` về chỗ đã lưu. Mọi phím đổi được trong bảng Phím tắt. Xem khung va chạm: bật trong cửa sổ Log hoặc cửa sổ biên tập. Thêm `--night` để vào thẳng ban đêm, `--mist` để có sương sẵn.
 
 ### Leo Mây
 
-`games\leo_may\leo_may.exe`. Tới cổng vàng càng nhanh càng tốt, nhặt xu dọc đường. Rơi thì về cờ gần nhất. Đường đi có hồ nước với bè nổi, cầu treo, sân đầy cầu kim loại và thủy tinh, tường gạch húc đổ được, bậc kính giẫm là vỡ, trụ đá đẩy đổ làm cầu, cầu trượt vàng. Chui qua vòng sáng thì được nhảy thêm một lần giữa trời. Bật sẵn path tracing cho cầu thủy tinh, cầu kim loại, thêm `--thuong` để vẽ kiểu thường.
+`games\leo_may\leo_may_terminal.exe` hoặc `leo_may_do_hoa.exe`. Tới cổng vàng càng nhanh càng tốt, nhặt xu dọc đường. Rơi thì về cờ gần nhất. Đường đi có hồ nước với bè nổi, cầu treo, sân đầy cầu kim loại và thủy tinh, tường gạch húc đổ được, bậc kính giẫm là vỡ, trụ đá đẩy đổ làm cầu, cầu trượt vàng. Chui qua vòng sáng thì được nhảy thêm một lần giữa trời. Bấm `F6` bật path tracing thì cầu thủy tinh, cầu kim loại đẹp hết cỡ.
 
 | Phím | Việc |
 |---|---|
@@ -213,7 +215,7 @@ Cảnh vật lý: chạy `out\build\x64-release\games\physics_demo\physics_demo.
 
 ### Sân chơi phô diễn
 
-`games\showcase\showcase.exe`. Vào là cầm hiệp sĩ luôn. Thùng gỗ, cầu kim loại, cầu thủy tinh, cờ đô mi nô, trụ đá, thùng nổ, đèn treo, chuông vàng, quả tạ, đồ nổi trên biển đều xô, chém, ném được.
+`games\showcase\showcase_terminal.exe` hoặc `showcase_do_hoa.exe`. Vào là cầm hiệp sĩ luôn. Thùng gỗ, cầu kim loại, cầu thủy tinh, cờ đô mi nô, trụ đá, thùng nổ, đèn treo, chuông vàng, quả tạ, đồ nổi trên biển đều xô, chém, ném được.
 
 | Phím | Việc |
 |---|---|
@@ -223,7 +225,7 @@ Cảnh vật lý: chạy `out\build\x64-release\games\physics_demo\physics_demo.
 | chuột phải, `E` | ném cầu, lần lượt bạc, thủy tinh, vàng, cầu sáng |
 | `C`, `R` | cầm camera bay tự do, làm lại từ đầu |
 
-Bật sẵn path tracing, bấm `F6` để so với cách vẽ thường, hoặc mở bằng `--thuong`.
+Bấm `F6` để bật path tracing, hoặc mở bằng `--path-tracing`: gương, thủy tinh, bóng đổ lúc đó mới đẹp hết cỡ.
 
 ### Cửa sổ Log
 
@@ -256,7 +258,7 @@ const float jump = engine.tune("lực nhảy", 5, 0, 15); // bình thường là
 
 Bấm `F12` ở bất kỳ game nào, hoặc mở game với `--editor`. Cửa sổ này chạy song song với game, sửa gì thấy ngay.
 
-Để dựng màn mới, chạy `out\build\x64-release\games\studio\studio.exe`.
+Để dựng màn mới, chạy `out\build\x64-release\games\studio\studio_do_hoa.exe`.
 
 | Bảng | Để làm gì |
 |---|---|
@@ -472,7 +474,7 @@ int main(int argc, char **argv) {
 }
 ```
 
-Đặt thêm `config.saveName = "tengame"` để ván lưu nằm trong thư mục tên đó. Không đặt thì lấy tên file `.exe`, sau này đổi tên file là người chơi mất ván.
+Đặt thêm `config.saveName = "tengame"` để ván lưu nằm trong thư mục tên đó. Không đặt thì lấy tên file `.exe` (bỏ đuôi `_terminal`, `_do_hoa`), sau này đổi tên file là người chơi mất ván.
 
 ### Đưa game cho người khác
 
@@ -480,9 +482,9 @@ int main(int argc, char **argv) {
 .\build.cmd pack physics_demo
 ```
 
-Ra `out\pack\physics_demo.zip`, giải nén ở máy nào cũng chạy được, không phải cài thêm gì (Windows 10 bản 1903 trở lên). Trong bản này tiêu đề cửa sổ chỉ ghi `F1`, `F2`, `F6`, còn `F3` và `F12` tắt sẵn, mở lại bằng `--tools` hoặc `config.playerTools = true`. Không muốn mở kèm terminal thì đặt `config.terminal = false`.
+Ra `out\pack\physics_demo.zip`, bên trong có `physics_demo_terminal.exe` và `physics_demo_do_hoa.exe`. Giải nén ở máy nào cũng chạy được, không phải cài thêm gì (Windows 10 bản 1903 trở lên). Trong bản này tiêu đề cửa sổ chỉ ghi `F1`, `F2`, `F6`, còn `F3` và `F12` tắt sẵn, mở lại bằng `--tools` hoặc `config.playerTools = true`.
 
-File `out\pack\physics_demo.pdb` đừng gửi đi mà giữ lại: người chơi gửi `sap.dmp` về thì cần nó để biết sập ở dòng nào.
+Hai file `.pdb` trong `out\pack` đừng gửi đi mà giữ lại: người chơi gửi `sap.dmp` về thì cần chúng để biết sập ở dòng nào.
 
 ### Thay ảnh cho khối
 

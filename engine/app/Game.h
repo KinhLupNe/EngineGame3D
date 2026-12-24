@@ -13,6 +13,7 @@
 #include "engine/app/Tuning.h"
 #include "engine/audio/Audio.h"
 #include "engine/draw/Canvas.h"
+#include "engine/platform/Display.h"
 #include "engine/platform/Input.h"
 #include "engine/render/Render.h"
 #include "engine/stage/Stage.h"
@@ -23,14 +24,13 @@
 
 struct GameConfig {
   std::wstring title = L"Game";
-  // kích thước khung hình, điểm ảnh vuông, cửa sổ tự phóng to
-  int width = 320;
-  int height = 180;
+  // Kích thước khung hình lúc mở game, F1 thì tăng dần. Cửa sổ giữ nguyên cỡ.
+  int width = RESOLUTIONS[0].width;
+  int height = RESOLUTIONS[0].height;
   float stepsPerSecond = 60;
   // Tên thư mục chứa ván lưu và cài đặt trong %APPDATA%\EngineGame3D. Đặt rồi thì đừng đổi: đổi là
   // người chơi mất ván đang lưu. Trống thì lấy tên file chạy, tức đổi tên file .exe cũng mất.
   std::string saveName;
-  bool terminal = true; // mở kèm cửa sổ terminal. false thì chỉ khi có --terminal.
   // Bản đóng gói đưa cho người chơi thì F3 (Log) và F12 (biên tập) không mở được, trừ khi đặt true
   // hay chạy với --tools. Bản build trên máy mình thì lúc nào cũng mở được.
   bool playerTools = false;
@@ -85,8 +85,10 @@ struct Engine {
 
   float getAspect() const {
     const FrameBuffer &frame = render.getFrameBuffer();
-    return static_cast<float>(frame.getWidth()) / static_cast<float>(frame.getHeight());
+    return static_cast<float>(frame.getWidth()) / static_cast<float>(frame.getHeight()) * pixelShape;
   }
+
+  float pixelShape = 1; // điểm ảnh hiện ra rộng gấp mấy lần cao, trong terminal thì hơi khác 1
 
   // sắp chuyển tới đâu, dùng change, open, resume để đặt
   std::unique_ptr<Game> next;
@@ -111,17 +113,18 @@ public:
 };
 
 // Gọi từ main, trả về mã thoát. Tùy chọn có sẵn cho mọi game:
-//   --window    chỉ cửa sổ, --terminal chỉ terminal, không ghi gì thì cả hai
-//   --ascii     terminal dùng ký tự thay cho ô màu, đang chơi bấm F1 để đổi
-//   --size=320x180  độ phân giải lúc mở. Nếu chỉ có terminal mà máy không có
-//               Windows Terminal từ 1.24 thì là một nửa mỗi chiều cho đỡ chậm.
+// Mỗi game ra hai file chạy: <tên>_terminal.exe và <tên>_do_hoa.exe (cửa sổ đồ họa).
+//   --window    hiện trong cửa sổ, --terminal trong terminal, bất kể file nào. Ghi cả hai thì hiện cả hai
+//   --color     terminal dùng ô màu thay cho ký tự, đang chơi bấm F2 để đổi
+//   --path-tracing  dò tia ngay từ lúc mở, như bấm F6
+//   --size=320x180  độ phân giải lúc mở, không ghi thì là mức thấp nhất
 //   --mute      không ra tiếng
 //   --tools     bản đóng gói cũng mở được F3, F12
 //   --frames=60 chạy đủ chừng đó khung hình rồi tự thoát, để thử game mà không cần người
 //   --headless  không mở cửa sổ nào, dùng kèm --frames
 //   --cpu       chế độ chụp ảnh tính bằng CPU thay vì card màn hình
 //   --here      dùng luôn terminal đang gõ lệnh, không mở cái mới chữ nhỏ
-// F2 đổi độ phân giải ngay trong lúc chơi. F3 mở cửa sổ Log: tốc độ, thông số, lỗi.
+// F1 tăng độ phân giải, hết mức thì về thấp nhất. F2 đổi giữa ký tự và ô màu trong terminal. F3 mở cửa sổ Log: tốc độ, thông số, lỗi.
 // F4 chế độ chụp ảnh: thời gian đứng lại, bay tự do, vẽ bằng cách dò tia. F5 lưu ảnh màn hình.
 // F6 vừa chơi vừa dò tia (path tracing) bằng card màn hình.
 // F12 mở cửa sổ biên tập kiểu Godot, mở game với --editor thì có sẵn và game đứng yên chờ.
