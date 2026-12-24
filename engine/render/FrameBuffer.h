@@ -29,11 +29,13 @@ struct Pixel {
   bool operator==(const Pixel &) const = default;
 };
 
-// Dòng chữ để nguyên dạng chữ, terminal tự in bằng ký tự của nó. x là mép trái, y là giữa dòng, đếm từ góc trên trái.
+// Dòng chữ để nguyên dạng chữ: terminal in bằng ký tự của nó, cửa sổ viết bằng phông của Windows. y là giữa
+// dòng, đếm từ góc trên trái. x là mép trái, chính giữa hay mép phải của chữ, tùy anchor là 0, 0.5 hay 1.
 struct Caption {
   int x = 0, y = 0;
   std::u32string text;
   Color color;
+  float anchor = 0;
 };
 
 class FrameBuffer {
@@ -68,8 +70,9 @@ public:
 
   const std::vector<Pixel> &getPixels() const { return pixels; }
 
-  // Bật thì chữ nhỏ của Canvas không tô thành điểm ảnh mà gom vào đây. Dùng khi terminal vẽ bằng ký tự và ít
-  // điểm ảnh: chữ nhỏ ghép từ ký tự thì không ai đọc nổi. Gọi trước mỗi lần vẽ chữ, nó xóa luôn chữ cũ.
+  // Bật thì chữ nhỏ của Canvas không tô thành điểm ảnh mà gom vào đây. Dùng khi khung hình ít điểm ảnh: chữ tô
+  // bằng điểm ảnh lúc đó to choán hết hình, còn ghép từ ký tự thì không ai đọc nổi. Gọi trước mỗi lần vẽ chữ,
+  // nó xóa luôn chữ cũ.
   void startCaptions(bool wanted) {
     wantsCaptions = wanted;
     captions.clear();

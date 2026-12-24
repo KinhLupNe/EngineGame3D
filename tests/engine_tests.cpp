@@ -487,6 +487,10 @@ static void testCaptions() {
     if (at != std::string::npos)
       at = text.find(letter, at);
   check("terminal: chữ nhỏ in thành chữ thật", frame.getCaptions().size() == 1 && at != std::string::npos);
+  // dạng tô kín: chữ thật trên nền tối, không được thành khối trắng
+  const std::string solid = TerminalEncoder().encode(frame, 40, 10, TerminalMode::COLOR);
+  check("terminal: dạng tô kín cũng in chữ thật trên nền tối",
+        solid.find("ấ") != std::string::npos && solid.find("48;2;12;12;16m") != std::string::npos && solid.find("48;2;255;255;255m") == std::string::npos);
   frame.startCaptions(false);
   Canvas(frame).drawText(font, "Bấm", 2, 4);
   int painted = 0;

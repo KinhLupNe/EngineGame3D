@@ -13,11 +13,11 @@
 struct Settings {
   float volume = 1;           // âm lượng chung, 0 là im
   std::map<std::string, float> volumes; // riêng từng nhóm tiếng, nhóm nào không có ở đây thì là 1
-  // Hai thứ này không lưu: mở game lên lúc nào cũng từ mức nhẹ nhất, muốn đẹp hơn thì bấm F1, F6
+  // Hai thứ này không lưu: mở game lên lúc nào cũng từ mức nhẹ nhất, muốn đẹp hơn thì bấm F2, F6
   int width = 0, height = 0;  // độ phân giải, 0 là để game tự chọn
   bool rayTraced = false;     // vừa chơi vừa dò tia bằng card màn hình (F6)
 
-  bool showFps = true;        // số hình/giây ở góc trên bên trái màn hình game
+  bool showStatus = true;     // góc trên bên trái: số hình/giây, F1, F2, F6 đang ở chế độ nào, vẽ bằng CPU hay GPU
   bool logWindow = false;     // cửa sổ Log đang mở (F3), lần sau vào game mở lại
 
   // chế độ chụp ảnh (F4)
@@ -34,7 +34,7 @@ struct Settings {
     data["volume"] = volume;
     for (const auto &[group, own] : volumes)
       data["volumes"][group] = own;
-    data["showFps"] = showFps;
+    data["showStatus"] = showStatus;
     data["logWindow"] = logWindow;
     data["photoGpu"] = photoGpu;
     data["photoSmooth"] = photoSmooth;
@@ -51,7 +51,7 @@ struct Settings {
     s.volume = std::clamp(data["volume"].number(s.volume), 0.0f, 1.0f);
     for (const auto &[group, own] : data["volumes"].entries())
       s.volumes[group] = std::clamp(own.number(1), 0.0f, 1.0f);
-    s.showFps = data["showFps"].flag(s.showFps);
+    s.showStatus = data["showStatus"].flag(s.showStatus);
     s.logWindow = data["logWindow"].flag(s.logWindow);
     s.photoGpu = data["photoGpu"].flag(s.photoGpu);
     s.photoSmooth = data["photoSmooth"].flag(s.photoSmooth);

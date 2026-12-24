@@ -1504,7 +1504,7 @@ void Editor::Impl::drawShortcuts() {
   showBeside("Phím tắt", "Thuộc tính");
   if (ImGui::Begin("Phím tắt")) {
     static const std::vector<Shortcut> ALWAYS = {
-        {"F1", "tăng độ phân giải, hết mức thì về thấp nhất"}, {"F2", "terminal: ký tự hoặc ô màu"},
+        {"F1", "terminal: ký tự hoặc ô màu"}, {"F2", "tăng độ phân giải, hết mức thì về thấp nhất"},
         {"F3", "mở hoặc đóng cửa sổ Log: tốc độ, thông số, lỗi"}, {"F4", "vào hoặc thoát chế độ chụp ảnh"},
         {"F5", "lưu ảnh màn hình vào thư mục Ảnh"},
         {"F6", "bật tắt path tracing ngay lúc chơi"}, {"F12", "mở hoặc đóng cửa sổ này"},
@@ -1542,9 +1542,9 @@ void Editor::Impl::drawSettings() {
         }
       ImGui::EndCombo();
     }
-    row("hiện FPS");
-    ImGui::Checkbox("##hiện FPS", &s.showFps);
-    ImGui::SetItemTooltip("số hình/giây ở góc trên bên trái màn hình game");
+    row("dòng trạng thái");
+    ImGui::Checkbox("##dòng trạng thái", &s.showStatus);
+    ImGui::SetItemTooltip("số hình/giây, F1, F2, F6 đang ở chế độ nào, vẽ bằng CPU hay GPU, góc trên bên trái màn hình game");
     row("âm lượng");
     float percent = s.volume * 100;
     if (ImGui::SliderFloat("##âm lượng", &percent, 0, 100, "%.0f%%"))

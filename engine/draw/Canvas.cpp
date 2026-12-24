@@ -83,17 +83,15 @@ void Canvas::drawImage(const Image &image, const Rect &to, const Rect &from, con
 
 void Canvas::drawText(const Font &font, const std::string &text, int x, int y,
                       const TextStyle &style) {
-  if (frame.takesCaptions() && font.getLineHeight() <= 20) { // chữ to thì ghép từ ký tự vẫn đọc được
+  if (frame.takesCaptions() && font.getLineHeight() <= 20) { // chữ to thì tô bằng điểm ảnh vẫn đọc được
     if (style.alpha < 0.3f)
       return;
     int middle = y + font.getLineHeight() / 2;
     size_t at = 0;
     while (at <= text.size()) {
       const size_t end = (std::min)(text.find('\n', at), text.size());
-      Caption caption{x, middle, lettersOf(text.substr(at, end - at)), style.color};
-      const int length = static_cast<int>(caption.text.size()); // mỗi chữ chiếm đúng một điểm ngang
-      if (style.align != Align::LEFT)
-        caption.x -= style.align == Align::CENTER ? length / 2 : length;
+      Caption caption{x, middle, lettersOf(text.substr(at, end - at)), style.color,
+                      style.align == Align::LEFT ? 0 : style.align == Align::CENTER ? 0.5f : 1};
       if (middle >= clip.y && middle < clip.y + clip.height)
         frame.addCaption(std::move(caption));
       middle += font.getLineHeight();

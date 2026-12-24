@@ -222,19 +222,20 @@ std::string TerminalEncoder::encode(const FrameBuffer &frame, int columns, int r
   // chữ in nguyên dạng, mỗi đầu chừa một ô trống cho khỏi dính vào hình
   std::vector<Cell> written;
   std::vector<char> covered;
-  if (mode == TerminalMode::ASCII && !frame.getCaptions().empty()) {
+  if (!frame.getCaptions().empty()) {
     written.resize(static_cast<size_t>(usedColumns) * usedRows);
     covered.resize(written.size());
     for (const Caption &caption : frame.getCaptions()) {
-      const int row = caption.y * usedRows / frame.getHeight(), start = caption.x * usedColumns / frame.getWidth();
       const int length = static_cast<int>(caption.text.size());
+      const int row = caption.y * usedRows / frame.getHeight();
+      const int start = caption.x * usedColumns / frame.getWidth() - static_cast<int>(length * caption.anchor);
       if (row < 0 || row >= usedRows || length == 0)
         continue;
       for (int i = -1; i <= length; i++) {
         if (start + i < 0 || start + i >= usedColumns)
           continue;
         const size_t at = static_cast<size_t>(row) * usedColumns + start + i;
-        written[at] = {i < 0 || i == length ? U' ' : caption.text[i], caption.color, {}};
+        written[at] = {i < 0 || i == length ? U' ' : caption.text[i], caption.color, {12, 12, 16}};
         covered[at] = 1;
       }
     }

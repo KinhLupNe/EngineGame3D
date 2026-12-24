@@ -212,7 +212,7 @@ static void play(const GameConfig &config, Engine &engine, std::unique_ptr<Game>
   if (terminal)
     displays.push_back(terminal.get());
 
-  // đổi độ phân giải bằng F1 hay trong bảng Cài đặt đều qua đây
+  // đổi độ phân giải bằng F2 hay trong bảng Cài đặt đều qua đây
   int wantedWidth = engine.settings.width, wantedHeight = engine.settings.height;
   const auto followSize = [&] {
     const Settings &s = engine.settings;
@@ -396,7 +396,7 @@ static void play(const GameConfig &config, Engine &engine, std::unique_ptr<Game>
         display->releaseMouse();
       engine.running = engine.running && mouseHeld;
     }
-    if (engine.input.takePress(Key::F2) && terminal)
+    if (engine.input.takePress(Key::F1) && terminal)
       terminal->toggleMode();
     if (engine.input.takePress(Key::F4)) {
       if (photo.isActive())
@@ -405,12 +405,9 @@ static void play(const GameConfig &config, Engine &engine, std::unique_ptr<Game>
         photo.enter(engine);
     }
     wantPicture = engine.input.takePress(Key::F5) || wantPicture;
-    if (engine.input.takePress(Key::F6)) {
+    if (engine.input.takePress(Key::F6))
       engine.settings.rayTraced = !engine.settings.rayTraced;
-      notice = engine.settings.rayTraced ? "Path tracing: bật" : "Path tracing: tắt";
-      noticeEnd = std::chrono::steady_clock::now() + std::chrono::seconds(2);
-    }
-    if (engine.input.takePress(Key::F1)) {
+    if (engine.input.takePress(Key::F2)) {
       // mức kế tiếp lớn hơn cỡ đang dùng, hết thì quay về nhỏ nhất
       Resolution next = RESOLUTIONS[0];
       for (const Resolution &one : RESOLUTIONS)
@@ -421,8 +418,6 @@ static void play(const GameConfig &config, Engine &engine, std::unique_ptr<Game>
       engine.settings.width = next.width;
       engine.settings.height = next.height;
       wantedWidth = 0; // kể cả khi trùng cỡ đã chọn mà đang chạy bằng --size
-      notice = "Độ phân giải " + std::to_string(next.width) + "x" + std::to_string(next.height);
-      noticeEnd = std::chrono::steady_clock::now() + std::chrono::seconds(2);
     }
     // ô chữ của terminal không vuông vức, camera bù lại cho hình khỏi méo
     if (terminal && !window && terminal->getPixelShape() != engine.pixelShape) {
@@ -492,7 +487,7 @@ static void play(const GameConfig &config, Engine &engine, std::unique_ptr<Game>
     engine.render.drawFrame();
     {
       ProfileScope scope("chữ và ảnh");
-      engine.render.getFrameBuffer().startCaptions(terminal && !window && terminal->showsLetters() && frame.getWidth() <= 240);
+      engine.render.getFrameBuffer().startCaptions(!displays.empty() && (!terminal || frame.getWidth() <= (terminal->showsLetters() ? 320 : 240)));
       Canvas canvas(engine.render.getFrameBuffer());
       if (!photo.isActive())
         guarded("draw", [&] { game->draw(engine, canvas); });
@@ -508,8 +503,28 @@ static void play(const GameConfig &config, Engine &engine, std::unique_ptr<Game>
         fpsFrames = 0;
         fpsTime = currentTime;
       }
-      if (engine.settings.showFps && !photo.isActive() && fps > 0)
-        canvas.drawText(smallFont(), "FPS " + std::to_string(fps), 4, 3, {{255, 255, 255}});
+      if (engine.settings.showStatus && !photo.isActive()) {
+        // góc trên bên trái: tốc độ, rồi từng thứ đổi được kèm phím của nó
+        std::vector<std::string> lines{"FPS " + std::to_string(fps)};
+        if (terminal)
+          lines.push_back(terminal->showsLetters() ? "F1 Dạng: ký tự ASCII" : "F1 Dạng: tô kín");
+        lines.push_back("F2 Độ phân giải: " + std::to_string(frame.getWidth()) + "x" + std::to_string(frame.getHeight()));
+        lines.push_back(engine.render.isLive() ? "F6 Path tracing: bật" : "F6 Path tracing: tắt");
+        lines.push_back(engine.render.isLive() ? "Vẽ bằng: GPU" : "Vẽ bằng: CPU");
+        const bool captions = frame.takesCaptions(), letters = terminal && terminal->showsLetters();
+        const std::shared_ptr<const Font> bold = letters && !captions ? engine.assets.font("tahomabd.ttf", 12) : nullptr;
+        const Font &font = bold ? *bold : smallFont(); // ghép từ ký tự thì nét phải dày mới đọc ra
+        // chữ thật thì thấp hơn chữ tô, xếp sát lại cho gọn
+        const int step = !captions ? font.getLineHeight() : window ? (std::max)(4, (frame.getHeight() + 29) / 30) : 2;
+        int y = captions ? step - font.getLineHeight() / 2 : 3;
+        for (const std::string &line : lines) {
+          // ghép chữ từ ký tự thì phải có nền trống phía sau mới đọc ra
+          if (!captions && letters)
+            canvas.fillRect({2, y, static_cast<int>(font.measure(line)) + 5, step}, {0, 0, 0});
+          canvas.drawText(font, line, captions ? frame.getWidth() / 80 : 4, y, {{255, 255, 255}});
+          y += step;
+        }
+      }
       if (std::chrono::steady_clock::now() < noticeEnd)
         canvas.drawText(smallFont(), notice, canvas.getWidth() / 2, 6,
                         {{255, 226, 120}, 1, true, Align::CENTER});
@@ -540,7 +555,7 @@ static void play(const GameConfig &config, Engine &engine, std::unique_ptr<Game>
           saveData(tuningFile, engine.tuning.toData());
           engine.assets.noteSaved(tuningFile);
         });
-      std::wstring keys = std::wstring(L"F1 tăng độ phân giải - ") + (!terminal ? L"" : terminal->showsLetters() ? L"F2 đổi sang màu - " : L"F2 đổi sang ký tự - ") + L"F6 bật tắt path tracing";
+      std::wstring keys = std::wstring(terminal ? L"F1 đổi ký tự / tô kín - " : L"") + L"F2 đổi độ phân giải - F6 bật tắt path tracing";
       if (tools)
         keys = (hasMouse() ? L"Esc thả chuột - " : L"bấm chuột để nhìn quanh - ") + keys + L" - F3 mở bảng log - F4 chụp ảnh";
       if (const PathTracer *tracer = engine.render.getPhoto())

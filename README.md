@@ -163,7 +163,7 @@ Lúc nào mở lên cũng ở độ phân giải thấp nhất và tắt path tr
 
 Bản terminal tự mở một terminal riêng, cỡ chữ tự chỉnh theo độ phân giải. Terminal này là console của Windows Terminal, vẽ chữ bằng GPU nên mượt. Bản đóng gói có sẵn nó trong thư mục `gpu-console`, bản build thì chép từ Windows Terminal (từ 1.24) trong máy. Không có cả hai, hoặc Windows chạy chip ARM, thì dùng console cũ, chậm hơn nhiều ở độ phân giải cao. 
 
-**Vẽ bằng ký tự** (bấm `F2` để đổi qua lại với ô màu): chỉ có chữ trên nền đen, không tô nền. Chất liệu của vật chọn loại chữ, độ sáng chọn chữ nhiều hay ít mực, còn màu chữ giữ đúng tông màu của hình:
+**Vẽ bằng ký tự** (bấm `F1` để đổi qua lại với ô màu): chỉ có chữ trên nền đen, không tô nền. Chất liệu của vật chọn loại chữ, độ sáng chọn chữ nhiều hay ít mực, còn màu chữ giữ đúng tông màu của hình:
 
 | Chất | Chữ | Chất | Chữ |
 |---|---|---|---|
@@ -175,7 +175,9 @@ Bản terminal tự mở một terminal riêng, cỡ chữ tự chỉnh theo đ�
 
 Engine tự đoán chất từ màu, độ bóng, độ trong, độ tự sáng (`engine/render/Matter.h`). Đoán sai thì đặt lại bằng `model.matter = Matter::WOOD;` hay ô `chất` trong cửa sổ biên tập. Lượng mực của từng chữ là số đo thật trên màn hình, nằm trong `TerminalDisplay.cpp`.
 
-Bấm `F1` trong game để tăng dần 160x90, 240x134, 320x180, 400x224, 532x300 rồi quay về đầu, càng nét càng chậm, hoặc mở bằng `--size=320x180`. Thêm `--hour=21` để bắt đầu lúc 21 giờ trong game. Thêm `--mute` để tắt tiếng. Thêm `--here` nếu muốn chơi ngay trong terminal đang gõ lệnh, khi đó hình tự co cho vừa nên sẽ thô hơn.
+Góc trên bên trái luôn ghi số hình/giây, `F1`, `F2`, `F6` đang ở chế độ nào, và đang vẽ bằng CPU hay GPU (vẽ thường là CPU, path tracing là GPU). Tắt được trong bảng Cài đặt.
+
+Bấm `F2` trong game để tăng dần 160x90, 240x134, 320x180, 400x224, 532x300 rồi quay về đầu, càng nét càng chậm, hoặc mở bằng `--size=320x180`. Thêm `--hour=21` để bắt đầu lúc 21 giờ trong game. Thêm `--mute` để tắt tiếng. Thêm `--here` nếu muốn chơi ngay trong terminal đang gõ lệnh, khi đó hình tự co cho vừa nên sẽ thô hơn.
 
 | Phím | Việc |
 |---|---|
@@ -185,8 +187,8 @@ Bấm `F1` trong game để tăng dần 160x90, 240x134, 320x180, 400x224, 532x3
 | `Ctrl` | giữ để chạy |
 | chuột trái, chuột phải | đập khối đang ngắm, đặt gạch |
 | `F` | bật tắt bay, khi bay thì `dấu cách` lên, `Shift` xuống |
-| `F1` | tăng độ phân giải, hết mức thì về thấp nhất |
-| `F2` | terminal đổi giữa ký tự và ô màu |
+| `F1` | terminal đổi giữa ký tự và ô màu |
+| `F2` | tăng độ phân giải, hết mức thì về thấp nhất |
 | `F3` | mở hay đóng cửa sổ Log: tốc độ, thông số của game, lỗi |
 | `F4` | chế độ chụp ảnh, bấm lần nữa để chơi tiếp |
 | `F5` | lưu ảnh màn hình vào thư mục Ảnh\EngineGame3D |

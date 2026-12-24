@@ -9,7 +9,7 @@
 #include <atomic>
 #include <string>
 
-// Các mức độ phân giải, F1 lên từng mức. Mở game thì ở mức đầu.
+// Các mức độ phân giải, F2 lên từng mức. Mở game thì ở mức đầu.
 struct Resolution {
   int width, height;
 };

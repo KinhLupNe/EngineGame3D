@@ -24,7 +24,7 @@
 
 struct GameConfig {
   std::wstring title = L"Game";
-  // Kích thước khung hình lúc mở game, F1 thì tăng dần. Cửa sổ giữ nguyên cỡ.
+  // Kích thước khung hình lúc mở game, F2 thì tăng dần. Cửa sổ giữ nguyên cỡ.
   int width = RESOLUTIONS[0].width;
   int height = RESOLUTIONS[0].height;
   float stepsPerSecond = 60;
@@ -115,7 +115,7 @@ public:
 // Gọi từ main, trả về mã thoát. Tùy chọn có sẵn cho mọi game:
 // Mỗi game ra hai file chạy: <tên>_terminal.exe và <tên>_do_hoa.exe (cửa sổ đồ họa).
 //   --window    hiện trong cửa sổ, --terminal trong terminal, bất kể file nào. Ghi cả hai thì hiện cả hai
-//   --color     terminal dùng ô màu thay cho ký tự, đang chơi bấm F2 để đổi
+//   --color     terminal dùng ô màu thay cho ký tự, đang chơi bấm F1 để đổi
 //   --path-tracing  dò tia ngay từ lúc mở, như bấm F6
 //   --size=320x180  độ phân giải lúc mở, không ghi thì là mức thấp nhất
 //   --mute      không ra tiếng
@@ -124,7 +124,7 @@ public:
 //   --headless  không mở cửa sổ nào, dùng kèm --frames
 //   --cpu       chế độ chụp ảnh tính bằng CPU thay vì card màn hình
 //   --here      dùng luôn terminal đang gõ lệnh, không mở cái mới chữ nhỏ
-// F1 tăng độ phân giải, hết mức thì về thấp nhất. F2 đổi giữa ký tự và ô màu trong terminal. F3 mở cửa sổ Log: tốc độ, thông số, lỗi.
+// F1 đổi giữa ký tự và ô màu trong terminal. F2 tăng độ phân giải, hết mức thì về thấp nhất. F3 mở cửa sổ Log: tốc độ, thông số, lỗi.
 // F4 chế độ chụp ảnh: thời gian đứng lại, bay tự do, vẽ bằng cách dò tia. F5 lưu ảnh màn hình.
 // F6 vừa chơi vừa dò tia (path tracing) bằng card màn hình.
 // F12 mở cửa sổ biên tập kiểu Godot, mở game với --editor thì có sẵn và game đứng yên chờ.
