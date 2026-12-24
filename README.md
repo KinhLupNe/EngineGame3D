@@ -208,7 +208,7 @@ Bấm `F12` ở bất kỳ game nào, hoặc mở game với `--editor`. Cửa s
 | Bảng | Để làm gì |
 |---|---|
 | Cảnh | mọi vật, đèn, hạt đang có. Kéo vật này thả lên vật kia là gắn vào nhau |
-| Màn hình | bấm để chọn vật, `W` dời, `E` xoay, `R` co giãn. Giữ chuột phải để bay |
+| Màn hình | bấm để chọn vật, `W` dời, `E` xoay, `R` co giãn. Giữ chuột phải để bay: `W A S D`, `dấu cách` lên, `Shift` xuống, giữ `Ctrl` để nhanh, lăn chuột đổi tốc độ |
 | Thuộc tính | vị trí, vật liệu, vật lý, đèn, hạt, động tác của thứ đang chọn |
 | Vật liệu | kho vật liệu dùng chung. Sửa một cái là mọi vật dùng nó đổi theo. Kéo thả lên vật được |
 | Phím tắt | mọi phím đang dùng được. Phím của game thì bấm vào để đổi, tự lưu |

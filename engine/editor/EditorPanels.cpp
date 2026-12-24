@@ -170,6 +170,8 @@ void Editor::Impl::drawToolbar() {
 }
 
 void Editor::Impl::shortcuts() {
+  if (flying)
+    return; // đang bay thì W A S D, Ctrl là phím bay, đừng để Ctrl+S hay Ctrl+D lọt vào đây
   const ImGuiIO &io = ImGui::GetIO();
   if (ImGui::IsKeyChordPressed(ImGuiMod_Ctrl | ImGuiKey_S))
     save();
@@ -184,7 +186,7 @@ void Editor::Impl::shortcuts() {
   if (ImGui::IsKeyPressed(ImGuiKey_Delete, false))
     removeSelected();
   if (ImGui::IsMouseDown(ImGuiMouseButton_Right) || io.KeyCtrl)
-    return; // đang bay thì W E R là phím bay
+    return;
   if (ImGui::IsKeyPressed(ImGuiKey_W, false))
     tool = ImGuizmo::TRANSLATE;
   if (ImGui::IsKeyPressed(ImGuiKey_E, false))
@@ -429,7 +431,7 @@ void Editor::Impl::drawView() {
   if (ImGui::Checkbox("mắt tự do", &freeEye) && freeEye)
     if (const Camera *camera = engine.render.getScene().get_camera())
       eye = *camera;
-  ImGui::SetItemTooltip("giữ chuột phải trên hình để bay: W A S D, Q xuống, E lên, lăn chuột đổi tốc độ");
+  ImGui::SetItemTooltip("giữ chuột phải trên hình để bay: W A S D, dấu cách lên, Shift xuống, giữ Ctrl để nhanh, lăn chuột đổi tốc độ");
 
   ImGui::SameLine();
   if (ImGui::Checkbox("khung va chạm", &engine.debug))
@@ -488,10 +490,10 @@ void Editor::Impl::drawView() {
       return static_cast<float>(ImGui::IsKeyDown(positive) - ImGui::IsKeyDown(negative));
     };
     const Vec3 way = eye.getForward() * axis(ImGuiKey_W, ImGuiKey_S) + eye.getRight() * axis(ImGuiKey_D, ImGuiKey_A) +
-                     Vec3(0, 1, 0) * axis(ImGuiKey_E, ImGuiKey_Q);
+                     Vec3(0, 1, 0) * axis(ImGuiKey_Space, ImGuiMod_Shift);
     if (io.MouseWheel != 0)
       flySpeed = std::clamp(flySpeed * (1 + io.MouseWheel * 0.15f), 0.5f, 60.0f);
-    eye.pos = eye.pos + way * (flySpeed * (io.KeyShift ? 3 : 1) * (std::min)(0.1f, io.DeltaTime));
+    eye.pos = eye.pos + way * (flySpeed * (io.KeyCtrl ? 3 : 1) * (std::min)(0.1f, io.DeltaTime));
   } else if (viewHovered && freeEye && io.MouseWheel != 0) {
     eye.pos = eye.pos + eye.getForward() * io.MouseWheel;
   }
@@ -1497,7 +1499,7 @@ void Editor::Impl::drawShortcuts() {
         {"W A S D", "bay"}, {"Dấu cách, Shift", "lên, xuống"}, {"Ctrl", "giữ để bay nhanh"},
         {"Lăn chuột", "phóng to, thu nhỏ"}, {"Z", "bật tắt độ sâu trường ảnh, chỉnh trong Cài đặt"}};
     static const std::vector<Shortcut> EDITOR = {
-        {"Chuột trái", "chọn vật, kéo mũi tên"}, {"Giữ chuột phải", "bay bằng W A S D, Q xuống, E lên"},
+        {"Chuột trái", "chọn vật, kéo mũi tên"}, {"Giữ chuột phải", "bay bằng W A S D, dấu cách lên, Shift xuống, Ctrl nhanh"},
         {"W  E  R", "dời, xoay, co giãn"}, {"Giữ Ctrl khi kéo", "bắt theo nấc"}, {"F", "nhìn vào vật đang chọn"},
         {"Ctrl+S", "lưu màn và kho vật liệu"}, {"Ctrl+Z, Ctrl+Y", "hoàn tác, làm lại"},
         {"Ctrl+D", "nhân đôi"}, {"Delete", "xóa"}};
