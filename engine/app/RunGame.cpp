@@ -347,7 +347,8 @@ static void play(const GameConfig &config, Engine &engine, std::unique_ptr<Game>
     previousTime = Clock::now();
     Profiler::get().skipFrames();
   };
-  auto titleTime = previousTime, refreshTime = previousTime;
+  auto titleTime = previousTime, refreshTime = previousTime, fpsTime = previousTime;
+  int fps = 0, fpsFrames = 0; // số đang hiện, và số khung đã vẽ kể từ lần tính trước
 
   // Game loop / Vòng lặp game
   while (engine.running) {
@@ -487,6 +488,14 @@ static void play(const GameConfig &config, Engine &engine, std::unique_ptr<Game>
         noticeEnd = std::chrono::steady_clock::now() + std::chrono::seconds(2);
         wantPicture = false;
       }
+      fpsFrames++;
+      if (const double seconds = std::chrono::duration<double>(currentTime - fpsTime).count(); seconds >= 0.5) {
+        fps = static_cast<int>(fpsFrames / seconds + 0.5);
+        fpsFrames = 0;
+        fpsTime = currentTime;
+      }
+      if (engine.settings.showFps && !photo.isActive() && fps > 0)
+        canvas.drawText(smallFont(), "FPS " + std::to_string(fps), 4, 3, {{255, 255, 255}});
       if (std::chrono::steady_clock::now() < noticeEnd)
         canvas.drawText(smallFont(), notice, canvas.getWidth() / 2, 6,
                         {{255, 226, 120}, 1, true, Align::CENTER});

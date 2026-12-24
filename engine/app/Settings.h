@@ -15,6 +15,7 @@ struct Settings {
   std::map<std::string, float> volumes; // riêng từng nhóm tiếng, nhóm nào không có ở đây thì là 1
   int width = 0, height = 0;  // độ phân giải, 0 là để game tự chọn
 
+  bool showFps = true;        // số hình/giây ở góc trên bên trái màn hình game
   bool logWindow = false;     // cửa sổ Log đang mở (F3), lần sau vào game mở lại
   bool rayTraced = false;     // vừa chơi vừa dò tia bằng card màn hình (F6)
 
@@ -34,6 +35,7 @@ struct Settings {
       data["volumes"][group] = own;
     data["width"] = width;
     data["height"] = height;
+    data["showFps"] = showFps;
     data["logWindow"] = logWindow;
     data["rayTraced"] = rayTraced;
     data["photoGpu"] = photoGpu;
@@ -55,6 +57,7 @@ struct Settings {
     s.height = data["height"].whole();
     if (s.width < 16 || s.height < 16 || s.width > 4096 || s.height > 4096)
       s.width = s.height = 0;
+    s.showFps = data["showFps"].flag(s.showFps);
     s.logWindow = data["logWindow"].flag(s.logWindow);
     s.rayTraced = data["rayTraced"].flag(s.rayTraced);
     s.photoGpu = data["photoGpu"].flag(s.photoGpu);

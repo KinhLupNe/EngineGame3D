@@ -1528,6 +1528,9 @@ void Editor::Impl::drawSettings() {
         }
       ImGui::EndCombo();
     }
+    row("hiện FPS");
+    ImGui::Checkbox("##hiện FPS", &s.showFps);
+    ImGui::SetItemTooltip("số hình/giây ở góc trên bên trái màn hình game");
     row("âm lượng");
     float percent = s.volume * 100;
     if (ImGui::SliderFloat("##âm lượng", &percent, 0, 100, "%.0f%%"))
