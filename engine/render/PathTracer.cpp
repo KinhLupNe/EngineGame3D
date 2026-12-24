@@ -3,6 +3,7 @@
 #include "engine/platform/Parallel.h"
 #include "engine/render/BoxTree.h"
 #include "engine/render/GpuTracer.h"
+#include "engine/render/LightMath.h"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -27,16 +28,7 @@ inline V high(V a, V b) { return {(std::max)(a.x, b.x), (std::max)(a.y, b.y), (s
 inline V from(const Vec3 &v) { return {v.x, v.y, v.z}; }
 inline Vec3 to(V v) { return Vec3(v.x, v.y, v.z); }
 
-// Ánh sáng chỉ cộng đúng trong không gian tuyến tính, còn màu trên màn hình là sRGB
-inline float toLinear(float c) {
-  return c <= 0.04045f ? (std::max)(0.0f, c) / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f);
-}
-
-inline float toDisplay(float x) {
-  if (x <= 0.0031308f)
-    return 12.92f * (std::max)(0.0f, x);
-  return 1.055f * std::pow(x, 1 / 2.4f) - 0.055f;
-}
+using LightMath::toDisplay, LightMath::toLinear, LightMath::schlick;
 
 struct ColorTable {
   float value[256];
@@ -57,9 +49,6 @@ inline V linear(const Vec3 &light) {
   const float top = (std::max)({light.x, light.y, light.z});
   return top <= 0 ? V{} : V{light.x, light.y, light.z} * (toLinear(top) / top);
 }
-
-// Lúc chơi, nắng và ánh sáng nền cộng thẳng trên màn hình nên sáng hơn cộng tuyến tính, bù lại
-const float SUN_BOOST = 1.25f, AMBIENT_BOOST = 1.7f;
 
 // PCG, mỗi điểm mỗi lượt một dãy số riêng nên chia luồng kiểu gì cũng ra cùng một hình
 struct Random {
@@ -153,7 +142,7 @@ struct PathTracer::Impl {
   // gọi visit(tam giác) cho mọi tam giác có thể trúng, visit trả về khoảng cách xa nhất còn quan tâm
   template <typename Visit> void walk(const Ray &ray, float limit, Visit visit) const;
 
-  V directLight(V place, V normal, Random &random) const;
+  V directLight(V place, V normal, V view, float gloss, V &shine, Random &random) const;
 
   V follow(Ray ray, Random &random) const;
 };
@@ -238,7 +227,7 @@ void PathTracer::setScene(const Scene &scene, const FragmentShader &shader, cons
   impl->shader = &shader;
   impl->sky = sky;
   impl->toSun = unit(from(shader.getDistantLight().getDirection(Vec3())));
-  impl->sun = linear(shader.getDistantLight().getRadiance(Vec3())) * SUN_BOOST;
+  impl->sun = linear(shader.getDistantLight().getRadiance(Vec3()));
   impl->fogStart = fogStart;
   impl->fogEnd = fogEnd;
   impl->passes = 0;
@@ -401,13 +390,20 @@ bool PathTracer::Impl::blocked(const Ray &ray, float distance) const {
 
 // Ánh sáng đi thẳng từ mặt trời và đèn tới một điểm. Bắn thẳng về phía đèn chứ không chờ tia
 // ngẫu nhiên tình cờ trúng, nhờ vậy hình sạch nhanh hơn rất nhiều.
-V PathTracer::Impl::directLight(V place, V normal, Random &random) const {
+// view: hướng tia đi tới. gloss lớn hơn 0 thì cộng cả đốm loáng của chính những ngọn đèn đó vào shine: đèn
+// chỉ là một điểm nên tia bật ngẫu nhiên không bao giờ trúng nó.
+V PathTracer::Impl::directLight(V place, V normal, V view, float gloss, V &shine, Random &random) const {
   V light{};
+  const auto loaded = [&](V way, float facing, V bright) {
+    light = light + bright * facing;
+    if (gloss > 0)
+      shine = shine + bright * LightMath::highlight(dot(normal, unit(way - view)), facing, gloss);
+  };
   if (largest(sun) > 0) {
     const V way = unit(toSun + random.inSphere() * 0.02f); // mặt trời có bề rộng nên bóng mềm dần
     const float facing = dot(way, normal);
     if (facing > 0 && !blocked({place, way}, 1e30f))
-      light = light + sun * facing;
+      loaded(way, facing, sun);
   }
   // nhiều đèn thì mỗi lần chỉ thử một, đèn nào sáng hơn thì dễ được chọn hơn
   V chosen{};
@@ -432,15 +428,9 @@ V PathTracer::Impl::directLight(V place, V normal, Random &random) const {
     const V way = target * (1 / (std::max)(1e-6f, distance));
     const float facing = dot(way, normal);
     if (facing > 0 && !blocked({place, way}, distance))
-      light = light + chosen * (facing * total / weight);
+      loaded(way, facing, chosen * (total / weight));
   }
   return light;
-}
-
-// tỉ lệ sáng bật lại khi nhìn xiên (Schlick)
-static float schlick(float cosine, float straight) {
-  const float m = std::clamp(1 - cosine, 0.0f, 1.0f);
-  return straight + (1 - straight) * m * m * m * m * m;
 }
 
 V PathTracer::Impl::follow(Ray ray, Random &random) const {
@@ -455,7 +445,7 @@ V PathTracer::Impl::follow(Ray ray, Random &random) const {
     if (hit.distance >= 1e30f) {
       const Vec3 way = to(ray.way);
       // tia khuếch tán thì chỉ lấy ánh sáng nền: mặt trời đã tính riêng rồi, không tính hai lần
-      const V sky_ = sharp ? linear(sky.at(way)) : linear(shader->ambient(way)) * AMBIENT_BOOST;
+      const V sky_ = sharp ? linear(sky.at(way)) : linear(shader->ambient(way));
       light = light + strength * sky_;
       break;
     }
@@ -516,20 +506,6 @@ V PathTracer::Impl::follow(Ray ray, Random &random) const {
     }
 
     light = light + strength * color * s.glow;
-    if (s.gloss > 0) { // kim loại: bật như gương, càng ít bóng thì càng tản
-      const float cosine = (std::max)(0.0f, -dot(ray.way, normal));
-      if (random.real() < schlick(cosine, 0.04f + 0.86f * s.gloss * s.gloss)) {
-        const V mirror = ray.way - normal * (2 * dot(ray.way, normal));
-        const V way = unit(mirror + random.inSphere() * ((1 - s.gloss) * 0.5f));
-        if (dot(way, s.normal) <= 0)
-          break;
-        const V white{1, 1, 1};
-        strength = strength * (white + (color - white) * s.gloss);
-        ray = {place + s.normal * 1e-3f, way};
-        continue;
-      }
-    }
-
     // Mặt nhám. Lưới cong mà ít tam giác thì đẩy điểm ra tới mặt cong thật, không thì mép bóng
     // hiện hình răng cưa theo từng tam giác (Hanika, Hacking the Shadow Terminator).
     V start = place;
@@ -542,8 +518,27 @@ V PathTracer::Impl::follow(Ray ray, Random &random) const {
       start = place + shift;
     }
     start = start + s.normal * 1e-3f;
+    V shine{};
+    const V lit = directLight(start, normal, ray.way, s.gloss, shine, random);
+    if (s.gloss > 0) { // kim loại: bật như gương, càng ít bóng thì càng tản
+      const float mirrored = LightMath::mirrorShare((std::max)(0.0f, -dot(ray.way, normal)), s.gloss);
+      const V white{1, 1, 1}, metal = white + (color - white) * s.gloss;
+      V spot = strength * metal * shine * mirrored;
+      if (bounce > 1)
+        spot = spot * (std::min)(1.0f, 3 / (std::max)(1e-6f, largest(spot)));
+      light = light + spot;
+      if (random.real() < mirrored) {
+        const V mirror = ray.way - normal * (2 * dot(ray.way, normal));
+        const V way = unit(mirror + random.inSphere() * ((1 - s.gloss) * 0.5f));
+        if (dot(way, s.normal) <= 0)
+          break;
+        strength = strength * metal;
+        ray = {place + s.normal * 1e-3f, way};
+        continue;
+      }
+    }
     strength = strength * color * 0.95f;
-    V direct = strength * directLight(start, normal, random);
+    V direct = strength * lit;
     if (bounce > 1) // tia nảy lạc vào chỗ quá chói thì ghìm lại, kẻo thành đốm trắng lâu tan
       direct = direct * (std::min)(1.0f, 3 / (std::max)(1e-6f, largest(direct)));
     light = light + direct;
@@ -629,12 +624,7 @@ Color PathTracer::colorAt(int x, int y) const {
   if (impl->gpu)
     return impl->gpu->colorAt(x, y);
   const V v = impl->sum[static_cast<size_t>(y) * impl->width + x] * (1.0f / (std::max)(1, impl->passes));
-  const auto channel = [](float light) {
-    // chỗ quá sáng thì dịu dần về trắng chứ không cắt cụt
-    if (light > 0.8f)
-      light = 0.8f + 0.2f * (1 - std::exp(-(light - 0.8f) / 0.2f));
-    return static_cast<uint8_t>(std::clamp(toDisplay(light), 0.0f, 1.0f) * 255 + 0.5f);
-  };
+  const auto channel = [](float light) { return LightMath::encode(LightMath::soften(light)); };
   return {channel(v.x), channel(v.y), channel(v.z)};
 }
 

@@ -1,4 +1,5 @@
 #include "engine/render/Texture.h"
+#include "engine/render/LightMath.h"
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -8,17 +9,17 @@
 // mép lá ở xa bị viền đen.
 static Texel average(const Texel &a, const Texel &b, const Texel &c, const Texel &d) {
   const Texel all[4] = {a, b, c, d};
-  int red = 0, green = 0, blue = 0, alpha = 0;
+  // trộn theo lượng ánh sáng thật, không thì tường gạch càng xa càng tối
+  Vec3 light;
+  int alpha = 0;
   for (const Texel &t : all) {
-    red += t.color.r * t.alpha;
-    green += t.color.g * t.alpha;
-    blue += t.color.b * t.alpha;
+    light = light + LightMath::linearOf(t.color) * static_cast<float>(t.alpha);
     alpha += t.alpha;
   }
   if (alpha == 0)
     return a;
-  const auto channel = [&](int sum) { return static_cast<uint8_t>((sum + alpha / 2) / alpha); };
-  return {{channel(red), channel(green), channel(blue)}, static_cast<uint8_t>((alpha + 2) / 4)};
+  const auto channel = [&](float sum) { return LightMath::encode(sum / alpha); };
+  return {{channel(light.x), channel(light.y), channel(light.z)}, static_cast<uint8_t>((alpha + 2) / 4)};
 }
 
 static uint64_t nextId() {

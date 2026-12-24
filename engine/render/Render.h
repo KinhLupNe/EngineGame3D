@@ -17,7 +17,9 @@
 #include "engine/render/Rasterization.h"
 #include "engine/render/ShadowMap.h"
 #include "engine/render/Sky.h"
+#include "engine/render/SkyLight.h"
 #include "engine/scene/Scene.h"
+#include <algorithm>
 #include <functional>
 #include <optional>
 #include <vector>
@@ -27,7 +29,6 @@ private:
   // một tam giác nhìn thấy được trong khung này
   struct Face {
     Vec3 normal;
-    Vec3 direct; // nắng rơi lên mặt phẳng, chưa tính bóng đổ
     Color color;
     const Model *model;
     uint32_t firstIndex;   // ba góc nằm ở đâu trong model->mesh->indices
@@ -49,6 +50,17 @@ private:
     uint32_t face;
     ClipPolygon polygon;
     Tile area; // vùng màn hình nó chạm tới
+    // 1/khoảng cách tại điểm ảnh (x, y) là a x + b y + c, nằm trong khoảng low tới high. Tấm kính hay mặt
+    // hồ lớn thì mỗi chỗ xa gần một khác, phải biết để xếp thứ tự.
+    float a, b, c, low, high;
+
+    float distanceNear(float x, float y) const { return 1 / std::clamp(a * x + b * y + c, low, high); }
+  };
+
+  // Lượng ánh sáng thật ở một điểm ảnh, chưa đổi ra màu màn hình. level: độ sáng cho chế độ ký tự, 0 là trời
+  struct Glow {
+    Vec3 light;
+    float level;
   };
 
   // camera đã tính sẵn, để từ một điểm ảnh lần ngược ra vị trí trong thế giới
@@ -123,7 +135,7 @@ private:
     float distance, x, y, radius; // radius tính bằng điểm ảnh
     float size;                   // bán kính thật trong thế giới
     float alpha, glow;
-    Color color;
+    Vec3 color; // lượng ánh sáng thật
     bool additive;
   };
 
@@ -137,6 +149,7 @@ private:
 
   // dùng lại giữa các khung, khỏi xin bộ nhớ mới
   std::vector<Surface> surfaces;
+  std::vector<Glow> glows;
   std::vector<Face> faces;
   std::vector<Vec4> clipPositions;
   std::vector<Vec3> normals;
@@ -177,6 +190,18 @@ private:
     float through;  // phần ánh sáng phía sau còn lọt qua
     float distance; // tới mặt vật
   };
+  // phần trời nhìn thấy được, tính ở nửa độ phân giải
+  struct OpenCell {
+    float open;
+    float distance;
+    Vec3 normal;
+  };
+  std::optional<SkyLight> skyLight;
+  bool occlusion = true;
+  std::vector<int> skyWays; // những hướng vẽ lại trong khung này
+  std::vector<OpenCell> openCells;
+  Vec3 sunLight;            // nắng, lượng ánh sáng thật
+
   float mist = 0;
   std::vector<MistCell> mistCells, mistSoft;
 
@@ -185,7 +210,16 @@ private:
 
   void makeBatches(bool Posed::*wanted);
 
-  void drawSunShadow();
+  // vẽ mọi vật chắn sáng vào một bản đồ bóng
+  void drawShadow(ShadowMap &map);
+
+  // mỗi chỗ trên màn hình thấy bao nhiêu phần trời
+  void measureSky(const View &view);
+
+  float openAt(int x, int y, float distance, const Vec3 &normal) const;
+
+  // màu cuối cùng: từ ánh sáng thật ra màu màn hình
+  void finish();
 
   // gọi draw(a, b, c, số thứ tự tam giác, ảnh đục lỗ hoặc nullptr, uv) cho mọi tam giác chắn sáng
   template <typename Draw>
@@ -199,12 +233,20 @@ private:
 
   void prepareBatch(const Batch &batch, const View &view, BatchResult &result) const;
 
-  void drawTranslucents(const View &view);
+  // Kính, nước, khói, lửa: vẽ chung một lượt từ xa tới gần. glass: có vẽ kính không, lúc dò tia thì kính đã
+  // nằm trong hình rồi.
+  void drawLayers(const View &view, bool glass);
 
   // ánh sáng rơi vào một điểm từ mọi phía, cho thứ không có mặt phẳng như khói
   Vec3 lightAround(const Vec3 &position) const;
 
-  void drawParticles(const View &view);
+  // tính chỗ đứng trên màn hình và ánh sáng của mọi hạt
+  void prepareSprites(const View &view);
+
+  void drawSprite(const Sprite &sprite, const View &view, const Tile &tile);
+
+  // hình đã dò tia xong thành nền để vẽ thêm lên
+  template <typename Tracer> void takeTraced(const Tracer &tracer, const View &view);
 
   void drawPhoto(const View &view);
 
@@ -244,8 +286,8 @@ private:
   static const Texel &texelAt(const Face &face, const Surface &surface, float distance,
                               float slant, const View &view);
 
-  // màu sau khi chiếu sáng, alpha cho biết đục tới đâu
-  Pixel shade(int x, int y, const Surface &surface, const View &view, uint8_t &alpha) const;
+  // ánh sáng tới mắt, alpha cho biết đục tới đâu. isGlass: đang tô một lớp kính
+  Glow shade(int x, int y, const Surface &surface, const View &view, bool isGlass, float &alpha) const;
 
   // vật nằm trong quả cầu này có thể lọt vào khung hình không
   static bool isInView(const Vec3 &center, float radius, const View &view);
@@ -254,13 +296,14 @@ public:
   Render() = default;
 
   Render(int width, int height)
-    : frameBuffer(width, height), surfaces(static_cast<size_t>(width) * height) {
+    : frameBuffer(width, height), surfaces(static_cast<size_t>(width) * height), glows(surfaces.size()) {
   }
 
   // đổi độ phân giải, cảnh và đèn giữ nguyên
   void resize(int width, int height) {
     frameBuffer = FrameBuffer(width, height);
     surfaces.resize(static_cast<size_t>(width) * height);
+    glows.resize(surfaces.size());
   }
 
   // Vẽ cảnh hiện tại vào khung hình. plain: vẽ kiểu thường dù đang bật dò tia, cho những góc nhìn
@@ -291,6 +334,13 @@ public:
   void setShadows(int size, float radius) { shadow.emplace(size, radius); }
 
   void disableShadows() { shadow.reset(); }
+
+  // Ánh sáng nền có bị che không: trong nhà tối, gầm bàn sẫm. Tắt thì chỗ nào cũng nhận đủ ánh trời.
+  void setSkyOcclusion(bool on) {
+    occlusion = on;
+    if (!on)
+      skyLight.reset();
+  }
 
   // Ánh sáng hắt giữa các vật. 1 là đúng vật lý, 0 là tắt. Nguồn hắt là mọi chỗ có nắng và
   // chỗ được chiếu bởi các đèn có bật đổ bóng.

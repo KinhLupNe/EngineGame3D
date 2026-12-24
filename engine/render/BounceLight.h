@@ -7,6 +7,7 @@
 #ifndef BOUNCE_LIGHT_H
 #define BOUNCE_LIGHT_H
 #include "engine/math/Math.h"
+#include <functional>
 #include <vector>
 
 class BounceLight {
@@ -16,6 +17,7 @@ public:
     Vec3 position, normal;
     Vec3 power; // ánh sáng hắt ra, đã nhân màu bề mặt
     float area;
+    float open = 0; // chỗ đó thấy bao nhiêu phần trời
   };
 
 private:
@@ -34,7 +36,9 @@ private:
 
 public:
   // center: chỗ cần đẹp nhất, thường là phía trước camera
-  void update(const std::vector<Source> &sources, const Vec3 &center);
+  // openAt: một điểm thấy bao nhiêu phần trời. Dùng để đoán: sân nắng ngoài trời không hắt được vào
+  // căn phòng không thấy tí trời nào.
+  void update(const std::vector<Source> &sources, const Vec3 &center, const std::function<float(const Vec3 &)> &openAt);
 
   // ánh sáng hắt tới một điểm có mặt quay về normal
   Vec3 at(const Vec3 &position, const Vec3 &normal) const;

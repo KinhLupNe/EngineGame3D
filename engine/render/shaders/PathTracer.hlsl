@@ -160,7 +160,7 @@ float3 skyAt(float3 way) {
 }
 
 float3 ambientAt(float3 way) {
-  return linearLight(lerp(ambientDown, ambientUp, way.y * 0.5 + 0.5)) * 1.7;
+  return linearLight(lerp(ambientDown, ambientUp, way.y * 0.5 + 0.5));
 }
 
 // ảnh nào dán lên tam giác này, -1 là không có
@@ -360,14 +360,25 @@ float3 radianceOf(Lamp lamp, float3 place) {
   return linearLight(lamp.color * strength);
 }
 
-float3 directLight(float3 place, float3 normal) {
+// đốm loáng, như LightMath::highlight
+float highlight(float nh, float nl, float gloss) {
+  const float power = 8 + 500 * gloss * gloss;
+  return nh <= 0 || nl <= 0 ? 0 : (power + 8) / 8 * pow(nh, power) * nl;
+}
+
+float3 directLight(float3 place, float3 normal, float3 view, float gloss, out float3 shine) {
   float3 light = 0;
+  shine = 0;
   if (largest(sun) > 0) {
-    const float3 bright = linearLight(sun) * 1.25;
+    const float3 bright = linearLight(sun);
     const float3 way = normalize(toSun + inSphere() * 0.02);
     const float facing = dot(way, normal);
     if (facing > 0 && walk(place, way, FAR, false, true).distance >= FAR)
+    {
       light += bright * facing;
+      if (gloss > 0)
+        shine += bright * highlight(dot(normal, normalize(way - view)), facing, gloss);
+    }
   }
   float3 chosen = 0, position = 0;
   float total = 0, weight = 0;
@@ -390,7 +401,12 @@ float3 directLight(float3 place, float3 normal) {
     const float3 way = target / max(1e-6, distance);
     const float facing = dot(way, normal);
     if (facing > 0 && walk(place, way, distance, false, true).distance >= FAR)
-      light += chosen * (facing * total / weight);
+    {
+      const float3 bright = chosen * (total / weight);
+      light += bright * facing;
+      if (gloss > 0)
+        shine += bright * highlight(dot(normal, normalize(way - view)), facing, gloss);
+    }
   }
   return light;
 }
@@ -474,22 +490,9 @@ float3 follow(float3 from, float3 way, out float3 tint) {
     }
 
     light += strength * color * look.glow;
-    const float shine = gloss > 0 ? schlick(max(0, -dot(way, normal)), 0.04 + 0.86 * gloss * gloss) : 0;
+    const float mirrored = gloss > 0 ? schlick(max(0, -dot(way, normal)), 0.04 + 0.86 * gloss * gloss) : 0;
     if (bounce == 1)
-      tint = max(lerp(color, 1 + (color - 1) * gloss, shine), 0.02);
-    if (gloss > 0) {
-      if (real() < shine) {
-        const float3 mirror = way - normal * (2 * dot(way, normal));
-        const float3 next = normalize(mirror + inSphere() * ((1 - gloss) * 0.5));
-        if (dot(next, s.flat) <= 0)
-          break;
-        strength *= 1 + (color - 1) * gloss;
-        from = place + s.flat * 1e-3;
-        way = next;
-        continue;
-      }
-    }
-
+      tint = max(lerp(color, 1 + (color - 1) * gloss, mirrored), 0.02);
     float3 start = place;
     if (look.flags & SMOOTH) {
       const Detail d = details[hit.facet];
@@ -498,8 +501,27 @@ float3 follow(float3 from, float3 way, out float3 tint) {
                d.n2 * (min(0, dot(d2, d.n2)) * hit.c);
     }
     start += s.flat * 1e-3;
+    float3 shine;
+    const float3 lit = directLight(start, normal, way, gloss, shine);
+    if (gloss > 0) {
+      const float3 metal = 1 + (color - 1) * gloss;
+      float3 spot = strength * metal * shine * mirrored;
+      if (bounce > 1)
+        spot *= min(1, 3 / max(1e-6, largest(spot)));
+      light += spot;
+      if (real() < mirrored) {
+        const float3 mirror = way - normal * (2 * dot(way, normal));
+        const float3 next = normalize(mirror + inSphere() * ((1 - gloss) * 0.5));
+        if (dot(next, s.flat) <= 0)
+          break;
+        strength *= metal;
+        from = place + s.flat * 1e-3;
+        way = next;
+        continue;
+      }
+    }
     strength *= color * 0.95;
-    float3 direct = strength * directLight(start, normal);
+    float3 direct = strength * lit;
     if (bounce > 1)
       direct *= min(1, 3 / max(1e-6, largest(direct)));
     light += direct;

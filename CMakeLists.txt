@@ -106,6 +106,7 @@ add_library(engine STATIC
         engine/render/Render.cpp
         engine/render/ShadowMap.cpp
         engine/render/Sky.cpp
+        engine/render/SkyLight.cpp
         engine/render/Texture.cpp
         engine/scene/Camera.cpp
         engine/scene/CameraRig.cpp

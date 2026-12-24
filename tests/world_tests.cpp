@@ -6,8 +6,10 @@
 #include "engine/platform/FixedStep.h"
 #include "engine/platform/Log.h"
 #include "engine/platform/Parallel.h"
+#include "engine/render/DayCycle.h"
 #include <atomic>
 #include <cstdio>
+#include <deque>
 #include <fstream>
 
 static int failures = 0;
@@ -517,12 +519,89 @@ static void testTuning() {
                                                            later.get("tốc độ", 4, 0, 9) == 4);
 }
 
+// Lúc chơi và lúc dò tia phải ra cùng một cảnh, không thì đèn chỉnh đẹp bên này sang bên kia lại xấu
+static void testSameLight() {
+  const auto box = std::make_shared<Mesh>(Mesh::createBox(Vec3(1, 1, 1)));
+  const auto ball = std::make_shared<Mesh>(Mesh::createSphere(0.5f, 24));
+  const auto compare = [&](const char *name, float hour, float allowed, auto build) {
+    Render render(64, 36);
+    Camera eye(Vec3(0, 2, 8), 0, -0.15f, 0.1f, 200, 16 / 9.0f);
+    std::deque<Model> models;
+    std::deque<PointLight> lamps;
+    const auto put = [&](const std::shared_ptr<Mesh> &mesh, const Vec3 &position, const Vec3 &scale, const Color &color) -> Model & {
+      Model &model = models.emplace_back(position, mesh);
+      model.scale = scale;
+      model.color = color;
+      render.getScene().addModel(&model);
+      return model;
+    };
+    render.getScene().set_camera(&eye);
+    if (hour >= 0) {
+      setTimeOfDay(render, hour);
+    } else { // tối đen, chỉ có đèn
+      render.getShader().getDistantLight().setIntensity(0);
+      render.getShader().setAmbientLight(AmbientLight(Vec3(), Vec3()));
+    }
+    render.setBounce(1);
+    build(put, lamps, eye, render);
+    for (PointLight &lamp : lamps) {
+      lamp.setShadows(true);
+      render.getScene().addLight(&lamp);
+    }
+    const auto brightness = [&] {
+      double sum = 0;
+      for (const Pixel &p : render.getFrameBuffer().getPixels())
+        sum += (p.r + p.g + p.b) / 3.0;
+      return static_cast<float>(sum / render.getFrameBuffer().getPixels().size());
+    };
+    for (int i = 0; i < 40; i++)
+      render.drawFrame();
+    const float normal = brightness();
+    render.startPhoto(false);
+    for (int i = 0; i < 16; i++)
+      render.drawFrame();
+    const float traced = brightness();
+    const bool same = near(normal, traced, allowed);
+    if (!same)
+      std::printf("        thường %.1f, dò tia %.1f\n", normal, traced);
+    check(name, same);
+  };
+  const Color GREY{150, 150, 150}, WHITE{255, 255, 255};
+  compare("cùng ánh sáng: thùng ngoài nắng", 9, 6, [&](auto put, auto &, Camera &, Render &) {
+    put(box, Vec3(0, -0.5f, 0), Vec3(80, 1, 80), GREY);
+    for (int i = 0; i < 5; i++)
+      put(box, Vec3(i * 1.8f - 4, 0.5f, -i % 3 * 1.5f), Vec3(1, 1, 1), {static_cast<uint8_t>(200 - i * 25), 110, 90});
+  });
+  compare("cùng ánh sáng: hai đèn chồng lên nhau", -1, 5, [&](auto put, auto &lamps, Camera &, Render &) {
+    put(box, Vec3(0, -0.5f, 0), Vec3(80, 1, 80), WHITE);
+    lamps.emplace_back(Vec3(-1, 3, 0), 10.0f, Vec3(1, 0.7f, 0.4f), 1.0f);
+    lamps.emplace_back(Vec3(1, 3, 0), 10.0f, Vec3(1, 0.7f, 0.4f), 1.0f);
+  });
+  compare("cùng ánh sáng: quả cầu bóng dưới đèn", -1, 5, [&](auto put, auto &lamps, Camera &, Render &) {
+    put(ball, Vec3(0, 1.2f, 0), Vec3(4, 4, 4), {180, 40, 40}).gloss = 0.6f;
+    lamps.emplace_back(Vec3(3, 5, 5), 16.0f, Vec3(1, 1, 1), 1.2f);
+  });
+  compare("cùng ánh sáng: sương mù", 12, 4, [&](auto put, auto &, Camera &, Render &render) {
+    put(box, Vec3(0, -0.5f, 0), Vec3(80, 1, 80), {40, 30, 20});
+    render.setFog(2, 14);
+  });
+  compare("cùng ánh sáng: phòng kín giữa trưa thì tối", 12, 3, [&](auto put, auto &, Camera &eye, Render &) {
+    eye.pos = Vec3(0, 1.5f, 3);
+    put(box, Vec3(0, -0.5f, 0), Vec3(80, 1, 80), GREY);
+    put(box, Vec3(0, 3.5f, 0), Vec3(12, 1, 12), GREY);
+    for (const float side : {-5.0f, 5.0f}) {
+      put(box, Vec3(side, 1.5f, 0), Vec3(1, 3, 11), GREY);
+      put(box, Vec3(0, 1.5f, side), Vec3(11, 3, 1), GREY);
+    }
+  });
+}
+
 int main() {
   std::setvbuf(stdout, nullptr, _IONBF, 0);
   const std::pair<const char *, void (*)()> TESTS[] = {
       {"vật lý", testPhysicsEdges}, {"nhân vật", testCharacter}, {"màn chuyển động", testStageMotion}, {"hành vi", testBehaviors},
       {"ván lưu", testProgress}, {"phím", testInput}, {"tiếng", testVoices}, {"động tác đè", testOverlay},
-      {"lật gương", testMirror}, {"chỉnh số", testTuning}};
+      {"lật gương", testMirror}, {"chỉnh số", testTuning}, {"cùng ánh sáng", testSameLight}};
   for (const auto &[name, test] : TESTS)
     try {
       test();

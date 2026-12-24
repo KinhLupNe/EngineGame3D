@@ -46,9 +46,9 @@ void setTimeOfDay(Render &render, float hour) {
 
   FragmentShader &shader = render.getShader();
   shader.getDistantLight().setDir(toLight.normalize());
-  shader.getDistantLight().setColor(mix(a.light, b.light));
+  shader.getDistantLight().setColor(mix(a.light, b.light) * 1.1f);
   shader.getDistantLight().setIntensity(1);
-  const Vec3 ambient = mix(a.ambient, b.ambient);
+  const Vec3 ambient = mix(a.ambient, b.ambient) * 1.2f;
   shader.setAmbientLight(AmbientLight(ambient, ambient * 0.5f));
 
   Sky sky;

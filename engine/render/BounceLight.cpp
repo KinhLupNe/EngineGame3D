@@ -5,7 +5,7 @@
 
 static const float PI = 3.14159265f;
 
-void BounceLight::update(const std::vector<Source> &sources, const Vec3 &center) {
+void BounceLight::update(const std::vector<Source> &sources, const Vec3 &center, const std::function<float(const Vec3 &)> &openAt) {
   const int x0 = static_cast<int>(std::floor(center.x / SPACING)) - WIDTH / 2;
   const int y0 = static_cast<int>(std::floor(center.y / SPACING)) - HEIGHT / 2;
   const int z0 = static_cast<int>(std::floor(center.z / SPACING)) - WIDTH / 2;
@@ -17,6 +17,8 @@ void BounceLight::update(const std::vector<Source> &sources, const Vec3 &center)
       const int x = i % WIDTH, y = i / WIDTH % HEIGHT, z = i / WIDTH / HEIGHT;
       const Vec3 here((x0 + x) * SPACING, (y0 + y) * SPACING, (z0 + z) * SPACING);
       float sum[6][3] = {};
+      // điểm đo có thể chìm dưới sàn, nhích lên thì mới biết căn phòng ra sao
+      const float open = (std::max)(openAt(here), openAt(here + Vec3(0, SPACING * 0.5f, 0)));
       for (const Source &source : sources) {
         const float px = source.position.x - here.x, py = source.position.y - here.y,
                     pz = source.position.z - here.z;
@@ -27,7 +29,11 @@ void BounceLight::update(const std::vector<Source> &sources, const Vec3 &center)
           continue;
         // Công thức truyền nhiệt giữa hai mặt: cos x cos / (pi d^2). Cộng thêm diện tích để
         // đứng sát mảnh sáng không ra vô cùng.
-        const float scale = leaving / (square * (PI * square + source.area));
+        // Mảnh sáng ở ngoài trời mà điểm đo không thấy tí trời nào thì gần như chắc có tường ở giữa. Còn
+        // vệt nắng lọt qua cửa sổ cũng nằm chỗ kín, nên vẫn hắt sáng cho cả phòng.
+        const float outdoor = std::clamp((source.open - 0.25f) * 4, 0.0f, 1.0f);
+        const float reach = 1 - outdoor * (1 - (std::min)(1.0f, open * 8));
+        const float scale = reach * leaving / (square * (PI * square + source.area));
         const float along[3] = {px, py, pz};
         for (int axis = 0; axis < 3; axis++) {
           float *side = sum[axis * 2 + (along[axis] < 0)];

@@ -25,7 +25,7 @@ struct Group {
 static const std::vector<Group> &groups() {
   static const std::vector<Group> all = {
       {"code của game", IM_COL32(0x33, 0x8c, 0xed, 255), {"game"}},
-      {"vẽ bằng CPU", IM_COL32(0xe7, 0x66, 0x24, 255), {"đặt vật", "bóng nắng", "bề mặt", "đèn", "sáng hắt", "tô màu", "kính, hạt, nét", "sương, luồng sáng", "dò tia", "chữ và ảnh"}},
+      {"vẽ bằng CPU", IM_COL32(0xe7, 0x66, 0x24, 255), {"đặt vật", "bóng nắng", "trời che khuất", "bề mặt", "đèn", "sáng hắt", "tô màu", "kính, hạt, nét", "sương, luồng sáng", "dò tia", "chữ và ảnh"}},
       {"gửi cảnh cho card", IM_COL32(0x00, 0xa8, 0x88, 255), {"gửi cảnh cho card"}},
       {"chờ card dò tia", IM_COL32(0xd2, 0x8e, 0x05, 255), {"chờ card dò tia"}},
       {"cửa sổ công cụ", IM_COL32(0xe2, 0x4d, 0x8b, 255), {"cửa sổ biên tập", "cửa sổ Log"}},

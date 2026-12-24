@@ -92,5 +92,8 @@ float ShadowMap::lightAt(const Vec3 &world, const Vec3 &normal) const {
   const auto lit = [&](float depth) { return depth >= limit ? 1.0f : 0.0f; };
   const float low = lit(row[0]) * (1 - fx) + lit(row[1]) * fx;
   const float high = lit(row[size]) * (1 - fx) + lit(row[size + 1]) * fx;
-  return low * (1 - fy) + high * fy;
+  // gần mép bản đồ thì nhạt dần, không thì bóng ở xa cắt cụt và tự hiện ra khi bước tới
+  const float edge = (std::min)({p.x, p.y, size - 1 - p.x, size - 1 - p.y}) / (size * 0.08f);
+  const float light = low * (1 - fy) + high * fy;
+  return edge < 1 ? 1 - (1 - light) * (std::max)(0.0f, edge) : light;
 }

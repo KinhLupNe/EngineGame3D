@@ -21,6 +21,7 @@
 #include "engine/render/DayCycle.h"
 #include "engine/render/GpuTracer.h"
 #include "engine/render/Rasterization.h"
+#include "engine/render/LightMath.h"
 #include "engine/render/Render.h"
 #include "engine/scene/Pick.h"
 #include "engine/scene/CameraRig.h"
@@ -225,8 +226,9 @@ static void testTexture() {
   check("lấy đúng điểm trên ảnh, quá mép thì lặp lại",
         t.sample(0.25f, 0.75f).color == RED.color && t.sample(0.75f, 0.25f).color == WHITE.color &&
             t.sample(-0.75f, 1.75f).color == RED.color);
+  // nửa lượng ánh sáng thật hiện trên màn hình là 188 chứ không phải 128
   check("bản thu nhỏ là trung bình của ảnh gốc",
-        t.getLevelCount() == 2 && t.sample(0, 0, 1).color == Color{128, 128, 128});
+        t.getLevelCount() == 2 && t.sample(0, 0, 1).color == Color{188, 188, 188});
 
   Render render(SIZE, SIZE);
   render.disableShadows();
@@ -1078,7 +1080,9 @@ static void testBounce() {
     render.getScene().addModel(model);
   const auto redness = [&](float x) {
     const Pixel p = seenAt(render, eye, Vec3(x, 0, 0));
-    return static_cast<float>(p.r - p.g); // sàn trắng, nên phần đỏ dư ra là do tường hắt
+    // sàn trắng, nên phần đỏ dư ra là do tường hắt. Đo bằng lượng ánh sáng thật, vì chỗ tối thì màn
+    // hình phóng đại chênh lệch lên.
+    return (LightMath::linearOf(p.color()).x - LightMath::linearOf(p.color()).y) * 255;
   };
   render.setBounce(0);
   render.drawFrame();
@@ -1943,8 +1947,8 @@ static void testPathTracer() {
   render.startPhoto(false);
   PathTracer &tracer = *render.getPhoto();
   tracer.trace(view, SIZE, SIZE, 60);
-  // xám 128 là 0.216, nền 0.5 là 0.214, nhân 1.7 và 0.95 ra 0.0746, đổi về màn hình là 77
-  check("mặt phẳng dưới trời đều màu sáng đúng như tính tay", std::abs(average(tracer, 0) - 77) < 2.5f);
+  // xám 128 là 0.216, nền 0.5 là 0.214, nhân 0.95 ra 0.0439, đổi về màn hình là 59
+  check("mặt phẳng dưới trời đều màu sáng đúng như tính tay", std::abs(average(tracer, 0) - 59) < 2.5f);
 
   tracer.trace(view, SIZE, SIZE, 0);
   const int passes = tracer.getPasses();

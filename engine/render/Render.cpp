@@ -3,11 +3,13 @@
 #include "engine/platform/Profiler.h"
 #include "engine/math/Math.h"
 #include "engine/platform/Parallel.h"
+#include "engine/render/LightMath.h"
 #include "engine/render/Rasterization.h"
 #include <algorithm>
 #include <cmath>
 
 static const uint32_t NO_FACE = 0xFFFFFFFF;
+static const float INDOOR_GAIN = 1.8f;
 // Màn hình chia thành chừng này ô cho các nhân CPU tô. Chia ô vuông chứ không chia dải ngang, vì cảnh
 // ngoài trời thì gần như mọi vật dồn vào mấy dòng quanh chân trời.
 static const int COLUMNS = 10, ROWS = 12;
@@ -20,6 +22,7 @@ void Render::drawFrame(bool plain) {
   }
   const View view = makeView();
   const bool traced = live && !photo && !plain && startLive();
+  sunLight = LightMath::linearLight(shader.getDistantLight().getRadiance(Vec3()));
   {
     ProfileScope scope("đặt vật");
     poseModels(view);
@@ -27,7 +30,12 @@ void Render::drawFrame(bool plain) {
   shadowReady = shadow && (!traced || mist > 0); // lúc dò tia chỉ khói cần tới bóng này, bỏ đi cho nhẹ
   if (shadowReady) {
     ProfileScope scope("bóng nắng");
-    drawSunShadow();
+    drawShadow(*shadow);
+  }
+  if (shadowReady && occlusion && !photo) {
+    ProfileScope scope("trời che khuất");
+    for (const int way : skyWays)
+      drawShadow(skyLight->getMap(way));
   }
   {
     ProfileScope scope("bề mặt");
@@ -46,6 +54,10 @@ void Render::drawFrame(bool plain) {
     return;
   }
   assignDecals(view);
+  {
+    ProfileScope scope("trời che khuất");
+    measureSky(view);
+  }
   if (bounceStrength > 0) {
     ProfileScope scope("sáng hắt");
     updateBounce(view);
@@ -57,24 +69,44 @@ void Render::drawFrame(bool plain) {
     parallelFor(frameBuffer.getHeight(), [&](int first, int last) {
       for (int y = first; y < last; y++)
         for (int x = 0; x < frameBuffer.getWidth(); x++) {
-          const Surface &surface = surfaces[static_cast<size_t>(y) * frameBuffer.getWidth() + x];
-          uint8_t alpha;
-          frameBuffer.set(x, y, surface.face == NO_FACE ? Pixel(sky.at(view.rayAt(x, y)), 0)
-                                                        : shade(x, y, surface, view, alpha));
+          const size_t cell = static_cast<size_t>(y) * frameBuffer.getWidth() + x;
+          float alpha;
+          glows[cell] = surfaces[cell].face == NO_FACE ? Glow{LightMath::linearOf(sky.at(view.rayAt(x, y))), 0}
+                                                       : shade(x, y, surfaces[cell], view, false, alpha);
         }
     });
   }
 
-  {
-    ProfileScope scope("kính, hạt, nét");
-    drawTranslucents(view);
-  }
   lightMist(view);
   drawMist(view);
   ProfileScope scope("kính, hạt, nét");
-  drawParticles(view);
+  drawLayers(view, true);
+  finish();
   drawLines(lines, view);
   drawLines(debugLines, view);
+}
+
+void Render::finish() {
+  parallelFor(frameBuffer.getHeight(), [&](int first, int last) {
+    for (int y = first; y < last; y++)
+      for (int x = 0; x < frameBuffer.getWidth(); x++) {
+        const Glow &glow = glows[static_cast<size_t>(y) * frameBuffer.getWidth() + x];
+        const auto channel = [](float light) { return LightMath::encode(LightMath::soften(light)); };
+        frameBuffer.set(x, y, Pixel({channel(glow.light.x), channel(glow.light.y), channel(glow.light.z)},
+                                    glow.level <= 0 ? uint8_t{0} : static_cast<uint8_t>(std::clamp(glow.level, 1.0f, 255.0f))));
+      }
+  });
+}
+
+template <typename Tracer> void Render::takeTraced(const Tracer &tracer, const View &view) {
+  for (int y = 0; y < view.height; y++)
+    for (int x = 0; x < view.width; x++) {
+      const Color color = tracer.colorAt(x, y);
+      const size_t cell = static_cast<size_t>(y) * view.width + x;
+      const Vec3 light = LightMath::linearOf(color);
+      glows[cell] = {Vec3(LightMath::unsoften(light.x), LightMath::unsoften(light.y), LightMath::unsoften(light.z)),
+                     surfaces[cell].face == NO_FACE ? 0.0f : static_cast<float>((std::max)({color.r, color.g, color.b, uint8_t{1}}))};
+    }
 }
 
 bool Render::setLive(bool on) {
@@ -113,15 +145,11 @@ void Render::drawLive(const View &view) {
     ProfileScope scope("chờ card dò tia");
     live->tracer->fetch();
   }
-  for (int y = 0; y < view.height; y++)
-    for (int x = 0; x < view.width; x++) {
-      const Color color = live->tracer->colorAt(x, y);
-      const bool empty = surfaces[static_cast<size_t>(y) * view.width + x].face == NO_FACE;
-      frameBuffer.set(x, y, Pixel(color, empty ? 0 : (std::max)({color.r, color.g, color.b, uint8_t{1}})));
-    }
+  takeTraced(*live->tracer, view);
   drawMist(view);
   ProfileScope scope("kính, hạt, nét");
-  drawParticles(view);
+  drawLayers(view, false);
+  finish();
   drawLines(lines, view);
   drawLines(debugLines, view);
 }
@@ -138,30 +166,25 @@ void Render::drawPhoto(const View &view) {
     // card làm việc trong lúc CPU lo chuyện khác, nên chỉ xin vừa đủ để còn kịp 60 hình/giây
     photo->trace(*scene.get_camera(), view.width, view.height, photo->isOnGpu() ? 10.0f : 25.0f);
   }
-  for (int y = 0; y < view.height; y++)
-    for (int x = 0; x < view.width; x++) {
-      const Color color = photo->colorAt(x, y);
-      const bool empty = surfaces[static_cast<size_t>(y) * view.width + x].face == NO_FACE;
-      frameBuffer.set(x, y, Pixel(color, empty ? 0 : (std::max)({color.r, color.g, color.b, uint8_t{1}})));
-    }
+  takeTraced(*photo, view);
   drawMist(view);
   // lửa khói không phải tam giác nên vẽ đè lên như lúc chơi
-  drawParticles(view);
+  drawLayers(view, false);
+  finish();
 }
 
 Vec3 Render::lightAround(const Vec3 &position) const {
   const Vec3 up(0, 1, 0), down(0, -1, 0);
-  Vec3 light = (shader.ambient(up) + shader.ambient(down)) * 0.5f;
-  const Vec3 sun = shader.getDistantLight().getRadiance(position);
-  if (sun.x > 0 || sun.y > 0 || sun.z > 0)
-    light = light + sun * (0.5f * (shadow && shadowReady ? shadow->lightAt(position, up) : 1.0f));
+  const float open = skyLight ? skyLight->seenAt(position) : 1.0f;
+  Vec3 light = LightMath::linearLight((shader.ambient(up) + shader.ambient(down)) * 0.5f) * open;
+  if (sunLight.x > 0 || sunLight.y > 0 || sunLight.z > 0)
+    light = light + sunLight * (0.5f * (shadow && shadowReady ? shadow->lightAt(position, up) : 1.0f));
   for (const PointLight *lamp : scene.get_lights())
-    light = light + lamp->getRadiance(position) * 0.5f;
+    light = light + LightMath::linearLight(lamp->getRadiance(position)) * 0.5f;
   return light;
 }
 
-// Lượt 5: hạt. Vẽ từ xa tới gần như kính, chỗ hạt chạm vào vật thì mờ dần chứ không cắt phựt.
-void Render::drawParticles(const View &view) {
+void Render::prepareSprites(const View &view) {
   sprites.clear();
   for (const Particles *cloud : scene.get_particles()) {
     const Particles::Settings &s = cloud->settings;
@@ -184,28 +207,20 @@ void Render::drawParticles(const View &view) {
       sprite.alpha = (s.alphaStart + (s.alphaEnd - s.alphaStart) * t) *
                      (s.fadeIn > 0 ? (std::min)(1.0f, t / s.fadeIn) : 1.0f);
       sprite.alpha *= std::clamp((distance - view.zNear) / (size * 2), 0.0f, 1.0f); // đi xuyên qua thì tan dần
-      sprite.color = mixColor(s.colorStart, s.colorEnd, t);
+      sprite.color = LightMath::linearOf(mixColor(s.colorStart, s.colorEnd, t));
       sprite.glow = s.glow;
       sprite.additive = s.additive;
       sprite.position = p.position;
       sprites.push_back(sprite);
     }
   }
-  if (sprites.empty())
-    return;
-  std::sort(sprites.begin(), sprites.end(),
-            [](const Sprite &a, const Sprite &b) { return a.distance > b.distance; });
-
   // hạt nhỏ nên cả hạt nhận ánh sáng và sương như nhau
   parallelFor(static_cast<int>(sprites.size()), [&](int first, int last) {
     for (int i = first; i < last; i++) {
       Sprite &sprite = sprites[i];
       const Vec3 light = sprite.glow < 1 ? lightAround(sprite.position) : Vec3();
-      const auto lit = [&](uint8_t channel, float amount) {
-        return static_cast<uint8_t>(channel * (std::min)(1.0f, amount + sprite.glow) + 0.5f);
-      };
-      sprite.color = {lit(sprite.color.r, light.x), lit(sprite.color.g, light.y),
-                      lit(sprite.color.b, light.z)};
+      sprite.color = Vec3(sprite.color.x * (light.x + sprite.glow), sprite.color.y * (light.y + sprite.glow),
+                          sprite.color.z * (light.z + sprite.glow));
       if (fogEnd > fogStart) {
         const Vec3 d = sprite.position - view.position;
         const float fog = std::clamp((std::sqrt(Vec3::multi(d, d)) - fogStart) / (fogEnd - fogStart),
@@ -213,48 +228,41 @@ void Render::drawParticles(const View &view) {
         if (sprite.additive) // cộng thêm ánh sáng thì xa quá chỉ việc yếu đi
           sprite.alpha *= 1 - fog;
         else
-          sprite.color = mixColor(sprite.color, sky.hazeAt(d), fog);
+          sprite.color = sprite.color * (1 - fog) + LightMath::linearOf(sky.hazeAt(d)) * fog;
       }
     }
   });
 
-  static const int BANDS = 12;
-  parallelFor(BANDS, [&](int first, int last) {
-    const int low = view.height * first / BANDS, high = view.height * last / BANDS;
-    for (const Sprite &sprite : sprites) {
-      const int left = (std::max)(0, static_cast<int>(std::ceil(sprite.x - sprite.radius)));
-      const int right = (std::min)(view.width - 1, static_cast<int>(std::floor(sprite.x + sprite.radius)));
-      const int bottom = (std::max)(low, static_cast<int>(std::ceil(sprite.y - sprite.radius)));
-      const int top = (std::min)(high - 1, static_cast<int>(std::floor(sprite.y + sprite.radius)));
-      for (int y = bottom; y <= top; y++)
-        for (int x = left; x <= right; x++) {
-          const float dx = (x - sprite.x) / sprite.radius, dy = (y - sprite.y) / sprite.radius;
-          const float inside = 1 - dx * dx - dy * dy;
-          if (inside <= 0)
-            continue;
-          const Surface &surface = surfaces[static_cast<size_t>(y) * view.width + x];
-          float room = 1;
-          if (surface.face != NO_FACE)
-            room = (distanceAt(surface.depth, view) - sprite.distance) / sprite.size + 0.5f;
-          if (room <= 0)
-            continue; // nằm sau vật
-          // hạt to thì mép nhòe như khói, hạt chỉ vài điểm ảnh thì để đặc cho rõ
-          const float edge = sprite.radius > 2 ? inside : 1.0f;
-          const int amount = static_cast<int>(
-              std::clamp(sprite.alpha * edge * (std::min)(1.0f, room), 0.0f, 1.0f) * 256 + 0.5f);
-          const Pixel &behind = frameBuffer.at(x, y);
-          const auto over = [&](int front, int back) {
-            const int sum = sprite.additive ? back * 256 + front * amount
-                                            : front * amount + back * (256 - amount);
-            return static_cast<uint8_t>((std::min)(255, (sum + 128) >> 8));
-          };
-          const Color &c = sprite.color;
-          frameBuffer.set(x, y, Pixel({over(c.r, behind.r), over(c.g, behind.g), over(c.b, behind.b)},
-                                      (std::max)(uint8_t{1}, over((std::max)({c.r, c.g, c.b}),
-                                                                  behind.light))));
-        }
+}
+
+// chỗ hạt chạm vào vật thì mờ dần chứ không cắt phựt
+void Render::drawSprite(const Sprite &sprite, const View &view, const Tile &tile) {
+  const int left = (std::max)(tile.left, static_cast<int>(std::ceil(sprite.x - sprite.radius)));
+  const int right = (std::min)(tile.right - 1, static_cast<int>(std::floor(sprite.x + sprite.radius)));
+  const int bottom = (std::max)(tile.bottom, static_cast<int>(std::ceil(sprite.y - sprite.radius)));
+  const int top = (std::min)(tile.top - 1, static_cast<int>(std::floor(sprite.y + sprite.radius)));
+  const float level = LightMath::toDisplay((std::min)(1.0f, (std::max)({sprite.color.x, sprite.color.y, sprite.color.z}))) * 255;
+  for (int y = bottom; y <= top; y++)
+    for (int x = left; x <= right; x++) {
+      const float dx = (x - sprite.x) / sprite.radius, dy = (y - sprite.y) / sprite.radius;
+      const float inside = 1 - dx * dx - dy * dy;
+      if (inside <= 0)
+        continue;
+      const size_t cell = static_cast<size_t>(y) * view.width + x;
+      const Surface &surface = surfaces[cell];
+      float room = 1;
+      if (surface.face != NO_FACE)
+        room = (distanceAt(surface.depth, view) - sprite.distance) / sprite.size + 0.5f;
+      if (room <= 0)
+        continue; // nằm sau vật
+      // hạt to thì mép nhòe như khói, hạt chỉ vài điểm ảnh thì để đặc cho rõ
+      const float edge = sprite.radius > 2 ? inside : 1.0f;
+      const float amount = std::clamp(sprite.alpha * edge * (std::min)(1.0f, room), 0.0f, 1.0f);
+      Glow &glow = glows[cell];
+      const float rest = sprite.additive ? 1.0f : 1 - amount;
+      glow.light = glow.light * rest + sprite.color * amount;
+      glow.level = (std::max)(1.0f, glow.level * rest + level * amount);
     }
-  });
 }
 
 Render::View Render::makeView() const {
@@ -414,9 +422,17 @@ void Render::poseModels(const View &view) {
   worldVertices.resize(vertices);
 
   const auto &lights = scene.get_lights();
+  skyWays.clear();
   if (shadow) {
     const Vec3 center = view.position + view.forward * (shadow->getRadius() * 0.7f);
     shadow->begin(shader.getDistantLight().getDir().normalize(), center, bounceStrength > 0);
+    if (occlusion && !photo) {
+      if (!skyLight)
+        skyLight.emplace();
+      skyWays = skyLight->begin(view.position);
+    }
+  } else {
+    skyLight.reset();
   }
   const Mat4 viewProjection = scene.get_camera()->getProjectionMatrix() *
                               scene.get_camera()->getViewMatrix();
@@ -454,6 +470,8 @@ void Render::poseModels(const View &view) {
 
       item.seen = model.visible && isInView(item.center, item.radius, view);
       item.casts = shadow && shadow->reaches(item.center, item.radius);
+      for (size_t k = 0; k < skyWays.size() && !item.casts; k++)
+        item.casts = skyLight->getMap(skyWays[k]).reaches(item.center, item.radius);
       for (size_t k = 0; k < lights.size() && !item.casts; k++) {
         const Vec3 d = item.center - lights[k]->getPosition();
         const float limit = lights[k]->getRadius() + item.radius;
@@ -510,10 +528,10 @@ void Render::eachBlocker(const Posed &item, size_t firstIndex, size_t lastIndex,
   }
 }
 
-// Lượt 1: vẽ từ phía mặt trời để biết chỗ nào bị che nắng
-void Render::drawSunShadow() {
+// Lượt 1: vẽ từ phía mặt trời để biết chỗ nào bị che nắng, và từ các hướng của bầu trời
+void Render::drawShadow(ShadowMap &map) {
   makeBatches(&Posed::casts);
-  const int size = shadow->getSize();
+  const int size = map.getSize();
   if (sunResults.size() < batches.size())
     sunResults.resize(batches.size());
   parallelFor(static_cast<int>(batches.size()), [&](int first, int last) {
@@ -522,10 +540,12 @@ void Render::drawSunShadow() {
       SunResult &out = sunResults[i];
       out.triangles.clear();
       out.area = Tile::nothing();
+      if (!map.reaches(posed[batch.item].center, posed[batch.item].radius))
+        continue;
       eachBlocker(posed[batch.item], batch.firstIndex, batch.lastIndex,
                   [&](const Vec3 &a, const Vec3 &b, const Vec3 &c, uint32_t triangle,
                       const Texture *texture, const Vec2 *uv) {
-                    SunTriangle t{{shadow->project(a), shadow->project(b), shadow->project(c)},
+                    SunTriangle t{{map.project(a), map.project(b), map.project(c)},
                                   triangle, Tile(), texture, uv};
                     const ScreenPoint *p = t.points;
                     // quay lưng với mặt trời thì khỏi giữ lại. Nới một chút vì lúc tô mới làm tròn.
@@ -533,6 +553,12 @@ void Render::drawSunShadow() {
                       return;
                     t.area = Tile::around(p, size, size);
                     if (t.area.left >= t.area.right || t.area.bottom >= t.area.top)
+                      return;
+                    // lọt giữa các tâm ô thì không ghi được gì
+                    static const float ROUNDING = 0.5f / SUBPIXELS;
+                    const auto [left, right] = std::minmax({p[0].x, p[1].x, p[2].x});
+                    const auto [bottom, top] = std::minmax({p[0].y, p[1].y, p[2].y});
+                    if (std::ceil(left - ROUNDING) > std::floor(right + ROUNDING) || std::ceil(bottom - ROUNDING) > std::floor(top + ROUNDING))
                       return;
                     out.triangles.push_back(t);
                     out.area.include(t.area);
@@ -549,7 +575,7 @@ void Render::drawSunShadow() {
           continue;
         for (const SunTriangle &t : sunResults[i].triangles)
           if (t.area.touches(tile))
-            shadow->addTriangle(t.points[0], t.points[1], t.points[2], t.triangle, t.texture, t.uv,
+            map.addTriangle(t.points[0], t.points[1], t.points[2], t.triangle, t.texture, t.uv,
                                 tile);
       }
     }
@@ -560,12 +586,13 @@ void Render::drawSunShadow() {
 void Render::updateBounce(const View &view) {
   patches.clear();
   if (shadow)
-    shadow->collectPatches(shader.getDistantLight().getRadiance(Vec3()), patches);
+    shadow->collectPatches(sunLight, patches);
   const auto &lights = scene.get_lights();
   for (size_t i = 0; i < lights.size(); i++)
     if (lights[i]->hasShadows())
       lampShadows[i].collectPatches(patches);
 
+  const auto openness = [&](const Vec3 &place) { return skyLight ? skyLight->seenAt(place) : 1.0f; };
   bounceSources.clear();
   for (const LitPatch &patch : patches) {
     // tam giác này của model nào
@@ -578,18 +605,18 @@ void Render::updateBounce(const View &view) {
     const Vec3 *vertices = &worldVertices[item.firstVertex];
     const Vec3 &a = vertices[mesh.indices[triangle * 3]], &b = vertices[mesh.indices[triangle * 3 + 1]],
                &c = vertices[mesh.indices[triangle * 3 + 2]];
-    const Color color = item.model->getColor(triangle);
-    Vec3 albedo(color.r / 255.0f, color.g / 255.0f, color.b / 255.0f);
+    Vec3 albedo = LightMath::linearOf(item.model->getColor(triangle));
     if (const Texture *texture = item.model->getTexture(triangle)) {
-      const Color &average = texture->getAverage();
-      albedo = Vec3(albedo.x * average.r / 255, albedo.y * average.g / 255, albedo.z * average.b / 255);
+      const Vec3 average = LightMath::linearOf(texture->getAverage());
+      albedo = Vec3(albedo.x * average.x, albedo.y * average.y, albedo.z * average.z);
     }
-    bounceSources.push_back({patch.position, ((b - a) * (c - b)).normalize(),
+    const Vec3 normal = ((b - a) * (c - b)).normalize();
+    bounceSources.push_back({patch.position, normal,
                              Vec3(patch.light.x * albedo.x, patch.light.y * albedo.y,
                                   patch.light.z * albedo.z),
-                             patch.area});
+                             patch.area, openness(patch.position + normal * 0.3f)});
   }
-  bounce.update(bounceSources, view.position + view.forward * 7);
+  bounce.update(bounceSources, view.position + view.forward * 7, openness);
 }
 
 // Lượt 2: tìm xem mỗi điểm ảnh nhìn thấy mặt nào
@@ -721,7 +748,6 @@ void Render::prepareBatch(const Batch &batch, const View &view, BatchResult &res
     const uint32_t faceIndex = static_cast<uint32_t>(result.faces.size());
     Face &face = result.faces.emplace_back();
     face.normal = cross.normalize();
-    face.direct = shader.direct(face.normal);
     face.color = model.getColor(triangle);
     face.model = &model;
     face.firstIndex = static_cast<uint32_t>(k);
@@ -738,7 +764,24 @@ void Render::prepareBatch(const Batch &batch, const View &view, BatchResult &res
     if (model.getLook().refraction > 0 || (face.texture && face.texture->getKind() == Texture::Kind::TRANSLUCENT)) {
       const float distance = (positions[i0].w + positions[i1].w + positions[i2].w) / 3;
       const ScreenPoint box[3] = {{left, bottom, 0}, {right, top, 0}, {left, top, 0}};
-      result.translucents.push_back({distance, faceIndex, polygon, Tile::around(box, view.width, view.height)});
+      Translucent &glass = result.translucents.emplace_back(Translucent{distance, faceIndex, polygon, Tile::around(box, view.width, view.height)});
+      const auto [low, high] = std::minmax_element(inverse, inverse + polygon.count);
+      glass.low = *low;
+      glass.high = *high;
+      glass.a = glass.b = 0;
+      glass.c = 1 / distance;
+      float largest = 1; // đa giác nhỏ hơn một điểm ảnh thì khỏi, lấy khoảng cách trung bình
+      for (int i = 1; i + 1 < polygon.count; i++) {
+        const ScreenPoint &p = points[0], &q = points[i], &r = points[i + 1];
+        const float qx = q.x - p.x, qy = q.y - p.y, rx = r.x - p.x, ry = r.y - p.y, area = qx * ry - qy * rx;
+        if (area <= largest)
+          continue;
+        largest = area;
+        const float dq = inverse[i] - inverse[0], dr = inverse[i + 1] - inverse[0];
+        glass.a = (dq * ry - dr * qy) / area;
+        glass.b = (dr * qx - dq * rx) / area;
+        glass.c = inverse[0] - glass.a * p.x - glass.b * p.y;
+      }
       continue;
     }
 
@@ -800,9 +843,47 @@ const Texel &Render::texelAt(const Face &face, const Surface &surface, float dis
   return face.texture->sample(u * repeat, v * repeat, std::ilogb((std::max)(1.0f, covered * 1.414f)));
 }
 
-// Lượt 3: tính màu cuối cùng cho một điểm ảnh
-Pixel Render::shade(int x, int y, const Surface &surface, const View &view,
-                    uint8_t &alpha) const {
+void Render::measureSky(const View &view) {
+  if (!skyLight || !shadowReady)
+    return;
+  const int width = (view.width + 1) / 2, height = (view.height + 1) / 2;
+  openCells.resize(static_cast<size_t>(width) * height);
+  parallelFor(height, [&](int first, int last) {
+    for (int cy = first; cy < last; cy++)
+      for (int cx = 0; cx < width; cx++) {
+        const int x = (std::min)(cx * 2, view.width - 1), y = (std::min)(cy * 2, view.height - 1);
+        const Surface &surface = surfaces[static_cast<size_t>(y) * view.width + x];
+        OpenCell &cell = openCells[static_cast<size_t>(cy) * width + cx];
+        if (surface.face == NO_FACE) {
+          cell = {1, 1e6f, Vec3()};
+          continue;
+        }
+        const float distance = distanceAt(surface.depth, view);
+        const Vec3 &normal = faces[surface.face].normal;
+        cell = {skyLight->seenFrom(view.position + view.rayAt(x, y) * distance, normal), distance, normal};
+      }
+  });
+}
+
+float Render::openAt(int x, int y, float distance, const Vec3 &normal) const {
+  if (!skyLight || !shadowReady)
+    return 1;
+  // pha bốn ô gần nhất, ô nào thuộc mặt khác thì không tính, kẻo tối lem qua mép vật
+  const int width = (frameBuffer.getWidth() + 1) / 2, height = (frameBuffer.getHeight() + 1) / 2;
+  float open = 0, total = 0;
+  for (int k = 0; k < 4; k++) {
+    const int cx = (std::min)(x / 2 + (k & 1) * (x & 1), width - 1), cy = (std::min)(y / 2 + (k >> 1) * (y & 1), height - 1);
+    const OpenCell &cell = openCells[static_cast<size_t>(cy) * width + cx];
+    const float same = (std::max)(0.0f, Vec3::multi(cell.normal, normal));
+    const float weight = same * same / (0.02f + std::abs(cell.distance - distance) / distance);
+    open += cell.open * weight;
+    total += weight;
+  }
+  return total > 1 ? open / total : -1;
+}
+
+// Lượt 3: tính ánh sáng tới mắt cho một điểm ảnh
+Render::Glow Render::shade(int x, int y, const Surface &surface, const View &view, bool isGlass, float &alpha) const {
   const Face &face = faces[surface.face];
   const Model &model = *face.model;
   const Look &look = model.getLook();
@@ -814,75 +895,68 @@ Pixel Render::shade(int x, int y, const Surface &surface, const View &view,
 
   // đi ngược từ độ sâu ra vị trí thật trong thế giới
   const float distance = distanceAt(surface.depth, view);
-  const Vec3 ray = view.rayAt(x, y);
+  const Vec3 ray = view.rayAt(x, y), way = ray.normalize();
   const Vec3 position = view.position + ray * distance;
 
-  float open = 1;
+  float corner = 1;
   if (!mesh.cornerOcclusion.empty()) {
-    const float *corner = &mesh.cornerOcclusion[face.firstIndex];
-    open = blend(corner[0], corner[1], corner[2]);
+    const float *own = &mesh.cornerOcclusion[face.firstIndex];
+    corner = blend(own[0], own[1], own[2]);
   }
 
-  Vec3 normal = face.normal, direct = face.direct;
+  Vec3 normal = face.normal;
   if (mesh.smooth) {
-    const uint32_t *corner = &mesh.indices[face.firstIndex];
+    const uint32_t *index = &mesh.indices[face.firstIndex];
     const Vec3 *first = &normals[face.firstNormal];
-    normal = blend(first[corner[0]], first[corner[1]], first[corner[2]]).normalize();
-    direct = shader.direct(normal);
+    normal = blend(first[index[0]], first[index[1]], first[index[2]]).normalize();
   }
 
-  Color color = face.color;
-  alpha = 255;
+  Vec3 color = LightMath::linearOf(face.color);
+  const auto tint = [&](const Vec3 &by) { color = Vec3(color.x * by.x, color.y * by.y, color.z * by.z); };
+  const float slant = (std::max)(0.05f, std::abs(Vec3::multi(way, face.normal)));
+  alpha = 1;
   if (face.texture) {
-    const float slant = std::abs(Vec3::multi(ray, face.normal)) / std::sqrt(Vec3::multi(ray, ray));
-    const Texel &texel = texelAt(face, surface, distance, (std::max)(slant, 0.05f), view);
-    const auto tint = [](int a, int b) { return static_cast<uint8_t>((a * b + 127) / 255); };
-    color = {tint(color.r, texel.color.r), tint(color.g, texel.color.g),
-             tint(color.b, texel.color.b)};
-    alpha = texel.alpha;
+    const Texel &texel = texelAt(face, surface, distance, slant, view);
+    tint(LightMath::linearOf(texel.color));
+    alpha = texel.alpha / 255.0f;
   }
   const int columns = (frameBuffer.getWidth() + TILE - 1) / TILE;
   const size_t tile = static_cast<size_t>(y / TILE) * columns + x / TILE;
   if (!decals.empty() && model.takesDecals && look.refraction <= 0)
     for (const uint16_t number : tileDecals[tile]) {
       const DecalBox &decal = decals[number];
-      const float slant = std::abs(Vec3::multi(ray, face.normal)) / std::sqrt(Vec3::multi(ray, ray));
-      const float covered = decal.texelsPerUnit * view.pixelSize * distance / std::sqrt((std::max)(slant, 0.05f));
+      const float covered = decal.texelsPerUnit * view.pixelSize * distance / std::sqrt(slant);
       Color paint;
       const float amount = decal.cover(position, normal, std::ilogb((std::max)(1.0f, covered * 1.414f)), paint);
       if (amount > 0)
-        color = mixColor(color, paint, amount);
+        color = color * (1 - amount) + LightMath::linearOf(paint) * amount;
     }
   if (look.refraction > 0) { // nhìn thẳng thì trong, nhìn xiên ở mép thì đục dần
-    const float across = 1 - std::abs(Vec3::multi(ray.normalize(), normal));
-    alpha = static_cast<uint8_t>(alpha * (0.18f + 0.55f * across * across * across));
+    const float across = 1 - std::abs(Vec3::multi(way, normal));
+    alpha *= 0.18f + 0.55f * across * across * across;
   }
 
-  float sun = 1;
-  if (shadow && (direct.x > 0 || direct.y > 0 || direct.z > 0))
-    sun = shadow->lightAt(position, normal);
-
-  // Đốm loáng: chỗ mà mặt bóng phản chiếu đèn thẳng vào mắt (Blinn-Phong)
-  const auto shineFrom = [&](const Vec3 &toLight) {
-    const Vec3 half = (toLight - ray.normalize()).normalize();
-    const float facing = (std::max)(0.0f, Vec3::multi(normal, half));
-    return std::pow(facing, 8 + 120 * look.gloss) * look.gloss;
+  // Mỗi ngọn đèn: phần tản đều ra mọi phía, và đốm loáng nếu mặt bóng
+  Vec3 light, shine;
+  const auto add = [&](const Vec3 &radiance, const Vec3 &toLight, float facing) {
+    light = light + radiance * facing;
+    if (look.gloss > 0)
+      shine = shine + radiance * LightMath::highlight(Vec3::multi(normal, (toLight - way).normalize()), facing, look.gloss);
   };
-
-  Vec3 light = direct * sun;
-  Vec3 shine;
-  if (look.gloss > 0 && sun > 0 && (direct.x > 0 || direct.y > 0 || direct.z > 0)) {
-    const DistantLight &distant = shader.getDistantLight();
-    shine = distant.getRadiance(position) * (sun * shineFrom(distant.getDirection(position)));
+  float sun = 0;
+  const Vec3 toSun = shader.getDistantLight().getDirection(position);
+  const float sunFacing = Vec3::multi(normal, toSun);
+  if (sunFacing > 0 && (sunLight.x > 0 || sunLight.y > 0 || sunLight.z > 0)) {
+    sun = shadow ? shadow->lightAt(position, normal) : 1.0f;
+    if (sun > 0)
+      add(sunLight * sun, toSun, sunFacing);
   }
-
   for (const auto &[lamp, lampShadow] : tileLights[tile]) {
     const Vec3 radiance = lamp->getRadiance(position);
     if (radiance.x <= 0 && radiance.y <= 0 && radiance.z <= 0)
       continue; // ngoài tầm
     const Vec3 toLamp = lamp->getDirection(position);
-    // cộng thêm một ít để mặt gần song song với tia sáng không bị tối đột ngột
-    const float facing = Vec3::multi(normal, toLamp) * 0.75f + 0.25f;
+    const float facing = Vec3::multi(normal, toLamp);
     if (facing <= 0)
       continue;
     float reached = 1;
@@ -890,61 +964,97 @@ Pixel Render::shade(int x, int y, const Surface &surface, const View &view,
       reached = lampShadow->lightAt(position, normal);
     else if (lightBlocker && lightBlocker(position + normal * 0.03f, lamp->getPosition()))
       reached = 0;
-    if (reached <= 0)
-      continue;
-    light = light + radiance * (facing * reached);
-    if (look.gloss > 0)
-      shine = shine + radiance * (shineFrom(toLamp) * reached);
+    if (reached > 0)
+      add(LightMath::linearLight(radiance) * reached, toLamp, facing);
   }
-  if (bounceStrength > 0)
-    light = light + bounce.at(position, normal) * bounceStrength;
 
-  const Vec3 ambient = shader.ambient(normal);
-  const auto total = [&](float light, float ambient) {
-    return (std::min)(1.0f, (light + ambient) * open + look.glow);
-  };
-  const float r = total(light.x, ambient.x);
-  const float g = total(light.y, ambient.y);
-  const float b = total(light.z, ambient.z);
-  const auto mix = [](uint8_t channel, float amount, float shine) {
-    return static_cast<uint8_t>((std::min)(255.0f, channel * amount + shine * 255 + 0.5f));
-  };
-  color = {mix(color.r, r, shine.x), mix(color.g, g, shine.y), mix(color.b, b, shine.z)};
-  float level = (r + g + b + shine.x + shine.y + shine.z) / 3.0f * 255.0f;
+  float open = -1;
+  if (!isGlass)
+    open = openAt(x, y, distance, face.normal);
+  if (open < 0) // mép vật, hay lớp kính: không có ô nào đo sẵn
+    open = skyLight && shadowReady ? skyLight->seenAt(position + normal * 0.3f) : 1.0f;
+  // ánh nền tới từ khắp nửa vòm trước mặt, trung bình ứng với hướng nghiêng hai phần ba
+  light = light + LightMath::linearLight(shader.ambient(normal * (2 / 3.0f))) * open;
+  // Ở đây chỉ tính ánh sáng nảy một lần. Trong nhà thì nó còn nảy qua nảy lại giữa các bức tường, ngoài
+  // trời thì nảy lên trời là mất, nên càng kín càng được cộng thêm.
+  const float bounced = bounceStrength * (1 + INDOOR_GAIN * (1 - open));
+  if (bounceStrength > 0)
+    light = light + bounce.at(position, normal) * bounced;
+  light = light * corner;
+
+  Vec3 result(color.x * light.x, color.y * light.y, color.z * light.z);
+  if (look.gloss > 0) {
+    // Phần bật lại như gương: đốm loáng của đèn, và cảnh xung quanh. Cảnh thì chỉ có bầu trời là thật,
+    // phần dưới chân trời lấy áng chừng.
+    const float mirrored = LightMath::mirrorShare(-Vec3::multi(way, normal), look.gloss);
+    const Vec3 back = way - normal * (2 * Vec3::multi(way, normal));
+    Vec3 around = LightMath::linearLight(shader.ambient(back));
+    if (back.y > 0)
+      around = around + (LightMath::linearOf(sky.hazeAt(back)) - around) * look.gloss;
+    else
+      around = around + sunLight * 0.25f;
+    around = around * open;
+    if (bounceStrength > 0)
+      around = around + bounce.at(position, back) * bounced;
+    const Vec3 seen = (shine + around) * (mirrored * corner);
+    const auto metal = [&](float own) { return 1 + (own - 1) * look.gloss; }; // kim loại thì nhuộm màu của nó
+    result = result * (1 - mirrored) + Vec3(seen.x * metal(color.x), seen.y * metal(color.y), seen.z * metal(color.z));
+  }
+  result = result + color * look.glow;
+  const float bright = (light.x + light.y + light.z + (shine.x + shine.y + shine.z) * look.gloss) / 3 + look.glow;
+  float level = LightMath::toDisplay((std::min)(1.0f, bright)) * 255;
 
   if (fogEnd > fogStart) {
     const float length = distance * std::sqrt(Vec3::multi(ray, ray));
     const float fog = std::clamp((length - fogStart) / (fogEnd - fogStart), 0.0f, 1.0f);
     if (fog > 0) {
-      color = mixColor(color, sky.hazeAt(ray), fog);
+      result = result * (1 - fog) + LightMath::linearOf(sky.hazeAt(ray)) * fog;
       level *= 1 - fog;
     }
   }
-  // giữ tối thiểu 1 vì 0 nghĩa là điểm nền
-  return Pixel(color, static_cast<uint8_t>(std::clamp(level, 1.0f, 255.0f)));
+  return {result, (std::max)(1.0f, level)}; // tối thiểu 1, vì 0 nghĩa là trời
 }
 
-// Lượt 4: kính và nước. Phải vẽ từ xa tới gần, vì tấm trước phủ màu lên tấm sau.
-void Render::drawTranslucents(const View &view) {
-  std::sort(translucents.begin(), translucents.end(),
-            [](const Translucent &a, const Translucent &b) { return a.distance > b.distance; });
-  // mỗi nhân làm vài ô, trong một ô thì vẫn đúng thứ tự xa trước gần sau
+// Lượt 4: kính, nước, khói, lửa. Phải vẽ từ xa tới gần, vì lớp trước phủ lên lớp sau.
+void Render::drawLayers(const View &view, bool glass) {
+  prepareSprites(view);
+  if (sprites.empty() && (!glass || translucents.empty()))
+    return;
+  // Mỗi nhân làm vài ô. Trong từng ô mới xếp thứ tự, theo khoảng cách ngay tại ô đó: mặt hồ trải từ gần
+  // tới xa thì không có một khoảng cách chung nào đúng.
   parallelFor(COLUMNS * ROWS, [&](int first, int last) {
-    for (int i = first; i < last; i++) {
-      const Tile tile = Tile::part(i, COLUMNS, ROWS, view.width, view.height);
-      for (const Translucent &item : translucents) {
-        if (!item.area.touches(tile))
+    struct Layer {
+      float distance;
+      int index;
+      bool sprite;
+    };
+    std::vector<Layer> layers;
+    for (int number = first; number < last; number++) {
+      const Tile tile = Tile::part(number, COLUMNS, ROWS, view.width, view.height);
+      const float x = (tile.left + tile.right) * 0.5f, y = (tile.bottom + tile.top) * 0.5f;
+      layers.clear();
+      if (glass)
+        for (size_t i = 0; i < translucents.size(); i++)
+          if (translucents[i].area.touches(tile))
+            layers.push_back({translucents[i].distanceNear(x, y), static_cast<int>(i), false});
+      for (size_t i = 0; i < sprites.size(); i++) {
+        const Sprite &s = sprites[i];
+        if (s.x + s.radius >= tile.left && s.x - s.radius < tile.right && s.y + s.radius >= tile.bottom && s.y - s.radius < tile.top)
+          layers.push_back({s.distance, static_cast<int>(i), true});
+      }
+      std::stable_sort(layers.begin(), layers.end(), [](const Layer &a, const Layer &b) { return a.distance > b.distance; });
+      for (const Layer &layer : layers) {
+        if (layer.sprite) {
+          drawSprite(sprites[layer.index], view, tile);
           continue;
-        rasterizePolygon(item.polygon, item.face, view, tile, [&](int x, int y, const Surface &surface) {
-          uint8_t alpha;
-          const Pixel front = shade(x, y, surface, view, alpha);
-          const Pixel &behind = frameBuffer.at(x, y);
-          const auto over = [&](int a, int b) {
-            return static_cast<uint8_t>((a * alpha + b * (255 - alpha) + 127) / 255);
-          };
-          Pixel result({over(front.r, behind.r), over(front.g, behind.g), over(front.b, behind.b)},
-                       (std::max)(uint8_t{1}, over(front.light, behind.light)));
-          frameBuffer.set(x, y, result);
+        }
+        const Translucent &item = translucents[layer.index];
+        rasterizePolygon(item.polygon, item.face, view, tile, [&](int px, int py, const Surface &surface) {
+          float alpha;
+          const Glow front = shade(px, py, surface, view, true, alpha);
+          Glow &behind = glows[static_cast<size_t>(py) * view.width + px];
+          behind.light = behind.light * (1 - alpha) + front.light * alpha;
+          behind.level = (std::max)(1.0f, behind.level * (1 - alpha) + front.level * alpha);
         });
       }
     }

@@ -3,6 +3,7 @@
 // lệch nhau một chút cho khỏi thành bậc, rồi làm mịn mà không lem qua mép vật.
 #include "engine/platform/Parallel.h"
 #include "engine/platform/Profiler.h"
+#include "engine/render/LightMath.h"
 #include "engine/render/Render.h"
 #include <algorithm>
 #include <cmath>
@@ -51,7 +52,9 @@ void Render::lightMist(const View &view) {
   const DistantLight &distant = shader.getDistantLight();
   const Vec3 sun = distant.getRadiance(Vec3()), toSun = distant.getDirection(Vec3()).normalize();
   const bool sunny = sun.x > 0 || sun.y > 0 || sun.z > 0;
-  const Vec3 base = (shader.ambient(Vec3(0, 1, 0)) + shader.ambient(Vec3(0, -1, 0))) * 0.25f;
+  // đứng trong nhà thì sương không có ánh trời để mà hắt
+  const Vec3 base = (shader.ambient(Vec3(0, 1, 0)) + shader.ambient(Vec3(0, -1, 0))) *
+                    (0.25f * (skyLight ? skyLight->seenAt(view.position) : 1.0f));
   const float thickness = mist * THICKNESS;
   const int columns = (view.width + TILE - 1) / TILE;
 
@@ -102,7 +105,7 @@ void Render::lightMist(const View &view) {
         const float top = (std::max)({light.x, light.y, light.z});
         if (top > 1e-4f)
           light = light * ((1 - std::exp(-top)) * BRIGHTEST / top);
-        mistCells[static_cast<size_t>(cy) * width + cx] = {light, through, distance};
+        mistCells[static_cast<size_t>(cy) * width + cx] = {LightMath::linearLight(light), through, distance};
       }
   });
 
@@ -151,13 +154,10 @@ void Render::drawMist(const View &view) {
         }
         light = light * (1 / total);
         through /= total;
-        const Pixel &behind = frameBuffer.at(x, y);
-        const auto over = [&](float value, float added) {
-          return static_cast<uint8_t>((std::min)(255.0f, value * through + added * 255 + 0.5f));
-        };
-        const uint8_t level = behind.light == 0 ? uint8_t{0} // nền trời, chế độ ký tự tự lấy theo màu
-                              : (std::max)(uint8_t{1}, over(behind.light, (light.x + light.y + light.z) / 3));
-        frameBuffer.set(x, y, Pixel({over(behind.r, light.x), over(behind.g, light.y), over(behind.b, light.z)}, level));
+        Glow &behind = glows[static_cast<size_t>(y) * view.width + x];
+        behind.light = behind.light * through + light;
+        if (behind.level > 0) // nền trời thì chế độ ký tự tự lấy theo màu
+          behind.level = (std::max)(1.0f, behind.level * through + LightMath::toDisplay((light.x + light.y + light.z) / 3) * 255);
       }
   });
 }
