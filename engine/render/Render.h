@@ -204,6 +204,7 @@ private:
   Vec3 sunLight;            // nắng, lượng ánh sáng thật
 
   float mist = 0;
+  bool matters = false;
   std::vector<MistCell> mistCells, mistSoft;
 
   // tìm chỗ đứng và quả cầu bao quanh của mọi model, vật nào không cần tới thì bỏ sớm
@@ -264,6 +265,8 @@ private:
 
   void stampModels();
 
+  void markMatters(const View &view);
+
   void assignDecals(const View &view);
 
   // quả cầu này phủ lên những ô màn hình nào, trả về false nếu không ô nào
@@ -312,6 +315,9 @@ public:
   // Vẽ cảnh hiện tại vào khung hình. plain: vẽ kiểu thường dù đang bật dò tia, cho những góc nhìn
   // phụ, vì bộ khử nhiễu chỉ theo được một góc nhìn.
   void drawFrame(bool plain = false);
+
+  // Ghi thêm chất của từng điểm ảnh vào khung hình, cho terminal vẽ bằng ký tự. Không ai cần thì đừng bật.
+  void setMatters(bool on) { matters = on; }
 
   // Dò tia ngay trong lúc chơi: gương, thủy tinh, bóng mềm, sáng hắt thật. Cần card màn hình, không
   // có thì trả về false và vẫn vẽ kiểu thường.

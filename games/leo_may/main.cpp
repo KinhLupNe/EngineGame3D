@@ -823,6 +823,7 @@ private:
     Model &sea = fixed.emplace_back(Vec3(), clouds.build(nullptr, true));
     sea.glow = 0.05f;
     sea.castsShadow = false;
+    sea.matter = Matter::CLOUD;
     sea.name = "biển mây";
     scene->addModel(&sea);
     for (int i = 0; i < 16; i++) {

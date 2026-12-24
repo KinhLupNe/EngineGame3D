@@ -693,6 +693,20 @@ bool Editor::Impl::drawLook(Look &look) {
     ImGui::SetNextItemWidth(-1);
     changed |= ImGui::SliderFloat("##khúc xạ", &look.refraction, 1.01f, 2.5f, "khúc xạ %.2f");
   }
+  row("chất");
+  int matter = 0;
+  for (int i = 0; i < static_cast<int>(std::size(MATTERS)); i++)
+    if (MATTERS[i].matter == look.matter)
+      matter = i;
+  if (ImGui::BeginCombo("##chất", MATTERS[matter].label)) {
+    for (const MatterName &one : MATTERS)
+      if (ImGui::Selectable(one.label, one.matter == look.matter)) {
+        look.matter = one.matter;
+        changed = true;
+      }
+    ImGui::EndCombo();
+  }
+  ImGui::SetItemTooltip("terminal vẽ bằng ký tự thì chọn loại chữ theo chất này");
   return changed;
 }
 

@@ -476,6 +476,7 @@ static void play(const GameConfig &config, Engine &engine, std::unique_ptr<Game>
         engine.audio.setListener(camera->pos, camera->getForward(), camera->getUp());
       engine.audio.update(static_cast<float>(steps) / config.stepsPerSecond);
     }
+    engine.render.setMatters(terminal && terminal->showsLetters());
     engine.render.drawFrame();
     {
       ProfileScope scope("chữ và ảnh");

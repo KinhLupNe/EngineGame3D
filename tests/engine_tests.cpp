@@ -31,6 +31,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdio>
+#include <set>
 #include <deque>
 #include <fstream>
 #include <memory>
@@ -487,19 +488,78 @@ static void testTerminal() {
   check("terminal: chỉ gửi ô vừa đổi",
         changed == "\x1b[1;1H\x1b[48;2;10;20;30m\x1b[38;2;255;0;0m\xe2\x96\x80\x1b[0m");
 
-  FrameBuffer bright(2, 2);
-  bright.clear({0, 0, 0});
-  for (int i = 0; i < 4; i++)
-    bright.set(i % 2, i / 2, Pixel({255, 255, 255}, 255));
-  const std::string ascii = TerminalEncoder().encode(bright, 2, 1, TerminalMode::ASCII);
-  check("terminal: sáng nhất là ký tự @", ascii.find("@@") != std::string::npos);
+  // Chế độ ký tự: chỉ có chữ trên nền đen, chất liệu chọn loại chữ, màu chữ giữ đúng tông của hình
+  struct Letter {
+    char glyph = ' ';
+    int r = 0, g = 0, b = 0;
+    bool painted = false; // có tô nền
+  };
+  const auto letterOf = [](const Color &color, Matter matter) {
+    FrameBuffer frame(8, 8);
+    frame.clear(color);
+    for (int y = 0; y < 8; y++)
+      for (int x = 0; x < 8; x++)
+        frame.setMatter(x, y, matter);
+    const std::string text = TerminalEncoder().encode(frame, 8, 4, TerminalMode::ASCII);
+    Letter out;
+    out.painted = text.find("48;2;") != std::string::npos;
+    if (const size_t at = text.find("38;2;"); at != std::string::npos) {
+      std::sscanf(text.c_str() + at, "38;2;%d;%d;%dm", &out.r, &out.g, &out.b);
+      out.glyph = text[text.find('m', at) + 1];
+    }
+    return out;
+  };
+  bool black = true, sameHue = true;
+  for (const Color &color : {Color{120, 180, 230}, Color{200, 40, 36}, Color{60, 120, 50}, Color{90, 60, 40}, Color{255, 170, 60}, Color{255, 255, 255}})
+    for (const Matter matter : {Matter::STONE, Matter::WOOD, Matter::PLANT, Matter::METAL, Matter::SKY, Matter::LIGHT}) {
+      const Letter letter = letterOf(color, matter);
+      black = black && !letter.painted && letter.glyph != ' ';
+      // tỉ lệ giữa ba kênh, tính trên lượng sáng thật, phải y như của hình
+      const auto linear = [](int v) { return std::pow(v / 255.0f, 2.2f); };
+      const float most = (std::max)({linear(color.r), linear(color.g), linear(color.b)}), shown = (std::max)({linear(letter.r), linear(letter.g), linear(letter.b)});
+      for (const auto &[own, seen] : {std::pair(color.r, letter.r), std::pair(color.g, letter.g), std::pair(color.b, letter.b)})
+        sameHue = sameHue && std::abs(linear(own) / most - linear(seen) / shown) < 0.05f;
+    }
+  check("ký tự: chỉ có chữ, không bao giờ tô nền", black);
+  check("ký tự: màu chữ đúng tông màu của hình", sameHue);
+  const std::set<char> kinds = {letterOf({150, 150, 150}, Matter::STONE).glyph, letterOf({150, 150, 150}, Matter::WOOD).glyph, letterOf({150, 150, 150}, Matter::METAL).glyph,
+                                letterOf({150, 150, 150}, Matter::GLASS).glyph, letterOf({150, 150, 150}, Matter::PLANT).glyph};
+  check("ký tự: mỗi chất liệu một loại chữ", kinds.size() == 5);
+  // càng sáng thì mực nhân màu càng nhiều, không bao giờ tụt
+  bool rising = true;
+  const std::string order = "';^*vyYwVWMg@"; // cỏ, từ ít mực tới nhiều
+  size_t last = 0;
+  for (int v = 40; v <= 255; v += 5) {
+    const size_t at = order.find(letterOf({0, static_cast<uint8_t>(v), 0}, Matter::PLANT).glyph);
+    rising = rising && (at == std::string::npos || at + 2 >= last);
+    last = at == std::string::npos ? last : (std::max)(at, last);
+  }
+  check("ký tự: hình sáng dần thì chữ đậm dần", rising && last + 1 == order.size());
+  check("ký tự: tối thui thì để trống", letterOf({8, 10, 14}, Matter::SKY).glyph == ' ');
+  check("ký tự: đoán đúng chất liệu", guessMatter({110, 170, 80}, 0, 0, 0) == Matter::PLANT && guessMatter({150, 100, 60}, 0, 0, 0) == Matter::WOOD &&
+                                          guessMatter({160, 158, 150}, 0, 0, 0) == Matter::STONE && guessMatter({250, 250, 250}, 0, 0, 0) == Matter::CLOUD &&
+                                          guessMatter({255, 200, 100}, 1, 0, 0) == Matter::METAL && guessMatter({255, 255, 255}, 0, 0, 1.5f) == Matter::GLASS &&
+                                          guessMatter({255, 90, 40}, 0, 1, 0) == Matter::LIGHT && guessMatter({200, 30, 40}, 0, 0, 0) == Matter::CLOTH);
+}
 
-  bright.clear({120, 180, 230});
-  const std::string day = TerminalEncoder().encode(bright, 2, 1, TerminalMode::ASCII);
-  check("terminal: trời ngày hiện bằng ký tự, đúng màu", day.find("38;2;120;180;230mMM") != std::string::npos);
-  bright.clear({8, 10, 24});
-  const std::string night = TerminalEncoder().encode(bright, 2, 1, TerminalMode::ASCII);
-  check("terminal: trời đêm để trống", night.find("38;2") == std::string::npos);
+// Bộ vẽ ghi đúng chất của từng điểm ảnh, cả khi có tấm kính đứng trước
+static void testMatters() {
+  const auto cube = std::make_shared<Mesh>(Mesh::createBox(Vec3(1, 1, 1)));
+  Render render(64, 64);
+  render.setMatters(true);
+  Camera eye(Vec3(0, 0, 5), 0, 0, 0.1f, 60, 1);
+  render.getScene().set_camera(&eye);
+  Model left(Vec3(-1, 0, 0), cube), right(Vec3(1, 0, 0), cube), pane(Vec3(1, 0, 2), cube);
+  left.color = {150, 100, 60};
+  right.matter = Matter::STONE;
+  pane.refraction = 1.5f;
+  pane.scale = Vec3(0.4f, 0.4f, 0.1f);
+  for (Model *model : {&left, &right, &pane})
+    render.getScene().addModel(model);
+  render.drawFrame();
+  const FrameBuffer &frame = render.getFrameBuffer();
+  check("chất liệu: đoán gỗ, nghe theo đá, thấy kính, còn lại là trời",
+        frame.matterAt(21, 32) == Matter::WOOD && frame.matterAt(37, 36) == Matter::STONE && frame.matterAt(48, 32) == Matter::GLASS && frame.matterAt(32, 60) == Matter::SKY);
 }
 
 static void testRaycast() {
@@ -2497,6 +2557,7 @@ static void runAll() {
   testNoHoles();
   testSharedEdge();
   testTerminal();
+  testMatters();
   testInput();
   testRaycast();
   testLamps();

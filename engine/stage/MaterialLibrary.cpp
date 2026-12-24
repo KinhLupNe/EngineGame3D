@@ -16,6 +16,21 @@ Color colorFrom(const Data &data, const Color &fallback) {
   return {static_cast<uint8_t>(r), static_cast<uint8_t>(g), static_cast<uint8_t>(b)};
 }
 
+Matter matterFrom(const Data &data) {
+  const std::string key = data.text();
+  for (const MatterName &one : MATTERS)
+    if (key == one.key)
+      return one.matter;
+  return Matter::AUTO;
+}
+
+const char *matterKey(Matter matter) {
+  for (const MatterName &one : MATTERS)
+    if (matter == one.matter)
+      return one.key;
+  return "";
+}
+
 std::shared_ptr<Material> MaterialLibrary::find(const std::string &name) const {
   for (const auto &material : materials)
     if (material->name == name)
@@ -90,6 +105,8 @@ Data MaterialLibrary::toData() const {
     item["gloss"] = material->gloss;
     item["glow"] = material->glow;
     item["refraction"] = material->refraction;
+    if (material->matter != Matter::AUTO)
+      item["matter"] = matterKey(material->matter);
     if (!material->image.empty()) {
       item["image"] = material->image;
       item["repeat"] = material->repeat;
@@ -113,6 +130,7 @@ void MaterialLibrary::fromData(const Data &data) {
     material->gloss = item["gloss"].number();
     material->glow = item["glow"].number();
     material->refraction = item["refraction"].number();
+    material->matter = matterFrom(item["matter"]);
     material->repeat = item["repeat"].number(1);
     materials.push_back(material);
     setImage(*material, item["image"].text());

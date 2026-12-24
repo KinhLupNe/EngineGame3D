@@ -6,6 +6,7 @@
 #ifndef MATERIAL_H
 #define MATERIAL_H
 #include "engine/render/Color.h"
+#include "engine/render/Matter.h"
 #include "engine/render/Texture.h"
 #include <memory>
 #include <string>
@@ -18,6 +19,7 @@ struct Look {
   // Lớn hơn 0 là thủy tinh, số này là mức bẻ cong ánh sáng: nước 1.33, thủy tinh 1.5, kim cương
   // 2.4. Lúc chơi chỉ thấy trong mờ, chế độ chụp ảnh (F4) mới thấy ánh sáng gãy thật.
   float refraction = 0;
+  Matter matter = Matter::AUTO; // chỉ để chế độ ký tự chọn chữ, không đổi hình
 
   bool operator==(const Look &) const = default;
 };

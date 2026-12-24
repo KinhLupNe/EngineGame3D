@@ -57,4 +57,8 @@ public:
 Data colorData(const Color &color);
 
 Color colorFrom(const Data &data, const Color &fallback);
+
+Matter matterFrom(const Data &data);
+
+const char *matterKey(Matter matter);
 #endif

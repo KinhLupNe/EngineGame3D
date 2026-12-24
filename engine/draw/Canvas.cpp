@@ -33,6 +33,8 @@ void Canvas::blend(int x, int y, const Color &color, float alpha) {
   // giữ tối thiểu 1 vì 0 nghĩa là điểm nền
   frame.set(x, row, Pixel({mix(color.r, behind.r), mix(color.g, behind.g), mix(color.b, behind.b)},
                           (std::max)(uint8_t{1}, mix(level, behind.light))));
+  if (amount > 128)
+    frame.setMatter(x, row, Matter::TEXT);
 }
 
 void Canvas::fillRect(const Rect &area, const Color &color, float alpha) {

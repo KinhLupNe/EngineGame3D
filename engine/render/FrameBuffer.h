@@ -6,6 +6,7 @@
 #ifndef FRAMEBUFFER_H
 #define FRAMEBUFFER_H
 #include "engine/render/Color.h"
+#include "engine/render/Matter.h"
 #include <vector>
 
 // Thứ tự b, g, r đúng kiểu ảnh của Windows nên cửa sổ dùng thẳng, khỏi đổi.
@@ -13,7 +14,7 @@ struct Pixel {
   uint8_t b = 0;
   uint8_t g = 0;
   uint8_t r = 0;
-  uint8_t light = 0; // 0: nền, 1-255: độ sáng, dùng cho chế độ ký tự
+  uint8_t light = 0; // 0: nền, 1-255: độ sáng
 
   Pixel() = default;
 
@@ -31,6 +32,7 @@ private:
   int width = 0;
   int height = 0;
   std::vector<Pixel> pixels;
+  std::vector<Matter> matters;
 
 public:
   FrameBuffer() = default;
@@ -47,6 +49,11 @@ public:
   const Pixel &at(int x, int y) const {
     return pixels[static_cast<size_t>(y) * width + x];
   }
+
+  // Điểm này là đá, gỗ hay kính... Chỉ có khi Render::setMatters(true), không thì đều là AUTO.
+  Matter matterAt(int x, int y) const { return matters[static_cast<size_t>(y) * width + x]; }
+
+  void setMatter(int x, int y, Matter matter) { matters[static_cast<size_t>(y) * width + x] = matter; }
 
   const std::vector<Pixel> &getPixels() const { return pixels; }
 

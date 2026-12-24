@@ -15,7 +15,7 @@
 
 enum class TerminalMode {
   COLOR, // mỗi ô chữ chứa hai điểm ảnh chồng nhau
-  ASCII  // mỗi ô một ký tự, càng sáng càng đậm
+  ASCII  // mỗi ô một ký tự, trên nền đen. Chất liệu chọn loại chữ, độ sáng chọn chữ nhiều hay ít mực
 };
 
 // Đổi khung hình thành chuỗi gửi cho terminal. Nhớ khung trước để chỉ gửi ô có thay đổi.
@@ -34,8 +34,11 @@ private:
   TerminalMode mode = TerminalMode::COLOR;
   std::vector<Cell> cells;
 
+  // before: ký tự đang hiện ở ô này
   Cell cellAt(const FrameBuffer &frame, int column, int row, int usedColumns,
-              int usedRows) const;
+              int usedRows, char before) const;
+
+  static Cell inkCell(const Color &top, const Color &bottom, Matter topMatter, Matter bottomMatter, char before);
 
 public:
   // khung hình tự co giãn cho vừa columns x rows ô, giữ đúng tỉ lệ
@@ -86,6 +89,9 @@ public:
   void releaseMouse() override { mouse.stop(); }
 
   void toggleMode();
+
+  // đang vẽ bằng ký tự, nên khung hình cần kèm chất liệu
+  bool showsLetters() const { return mode == TerminalMode::ASCII; }
 
   void setTitle(const std::wstring &title) override;
 };

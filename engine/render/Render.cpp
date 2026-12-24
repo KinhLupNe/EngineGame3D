@@ -80,6 +80,7 @@ void Render::drawFrame(bool plain) {
 
   lightMist(view);
   drawMist(view);
+  markMatters(view);
   ProfileScope scope("kính, hạt, nét");
   drawLayers(view, true);
   finish();
@@ -148,6 +149,7 @@ void Render::drawLive(const View &view) {
   }
   takeTraced(*live->tracer, view);
   drawMist(view);
+  markMatters(view);
   ProfileScope scope("kính, hạt, nét");
   drawLayers(view, false);
   finish();
@@ -169,6 +171,7 @@ void Render::drawPhoto(const View &view) {
   }
   takeTraced(*photo, view);
   drawMist(view);
+  markMatters(view);
   // lửa khói không phải tam giác nên vẽ đè lên như lúc chơi
   drawLayers(view, false);
   finish();
@@ -259,6 +262,8 @@ void Render::drawSprite(const Sprite &sprite, const View &view, const Tile &tile
       // hạt to thì mép nhòe như khói, hạt chỉ vài điểm ảnh thì để đặc cho rõ
       const float edge = sprite.radius > 2 ? inside : 1.0f;
       const float amount = std::clamp(sprite.alpha * edge * (std::min)(1.0f, room), 0.0f, 1.0f);
+      if (matters && amount > 0.35f)
+        frameBuffer.setMatter(x, y, sprite.glow > 0.45f ? Matter::LIGHT : Matter::SMOKE);
       Glow &glow = glows[cell];
       const float rest = sprite.additive ? 1.0f : 1 - amount;
       glow.light = glow.light * rest + sprite.color * amount;
@@ -1067,6 +1072,38 @@ Render::Glow Render::shade(int x, int y, const Surface &surface, const View &vie
     }
   }
   return {result, (std::max)(1.0f, level)}; // tối thiểu 1, vì 0 nghĩa là trời
+}
+
+// Điểm ảnh nào là chất gì, cho chế độ ký tự
+void Render::markMatters(const View &view) {
+  if (!matters)
+    return;
+  const auto matterOf = [&](int x, int y, const Surface &surface) {
+    const Face &face = faces[surface.face];
+    const Look &look = face.model->getLook();
+    if (look.matter != Matter::AUTO)
+      return look.matter;
+    Color color = face.color;
+    if (face.texture) {
+      const float distance = distanceAt(surface.depth, view);
+      const Color own = texelAt(face, surface, distance, 1, view).color;
+      color = {static_cast<uint8_t>(color.r * own.r / 255), static_cast<uint8_t>(color.g * own.g / 255), static_cast<uint8_t>(color.b * own.b / 255)};
+    }
+    return guessMatter(color, look.gloss, look.glow, look.refraction);
+  };
+  parallelFor(view.height, [&](int first, int last) {
+    for (int y = first; y < last; y++)
+      for (int x = 0; x < view.width; x++) {
+        const Surface &surface = surfaces[static_cast<size_t>(y) * view.width + x];
+        frameBuffer.setMatter(x, y, surface.face == NO_FACE ? Matter::SKY : matterOf(x, y, surface));
+      }
+  });
+  const Tile whole = Tile::part(0, 1, 1, view.width, view.height);
+  for (const Translucent &item : translucents)
+    rasterizePolygon(item.polygon, item.face, view, whole, [&](int x, int y, const Surface &surface) {
+      const Look &look = faces[surface.face].model->getLook();
+      frameBuffer.setMatter(x, y, look.matter != Matter::AUTO ? look.matter : look.refraction > 0 ? guessMatter({}, 0, look.glow, look.refraction) : Matter::GLASS);
+    });
 }
 
 // Lượt 4: kính, nước, khói, lửa. Phải vẽ từ xa tới gần, vì lớp trước phủ lên lớp sau.

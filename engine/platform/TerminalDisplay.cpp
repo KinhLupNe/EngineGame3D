@@ -1,6 +1,8 @@
 #include "engine/platform/TerminalDisplay.h"
 #include "engine/platform/CrashHandler.h"
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <filesystem>
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -10,16 +12,95 @@
 
 // ---------------------------- TerminalEncoder ----------------------------
 
-static const std::string RAMP = ".,:;+*omM@";
-static const int DARK_SKY = 48; // trời tối hơn mức này thì không vẽ ký tự
+// Mỗi ký tự từ dấu cách tới '~' phủ bao nhiêu phần nghìn nửa trên và nửa dưới của ô. Đo thật: in kín màn
+// hình bằng Consolas đậm, ô 5 x 10 điểm, trên console của Windows Terminal, rồi lấy trung bình lượng sáng.
+static const struct {
+  uint16_t top, bottom;
+} INK[95] = {
+    {0, 0}, {94, 77}, {116, 0}, {182, 213}, {198, 287}, {192, 203}, {165, 312}, {61, 0},
+    {92, 152}, {93, 149}, {193, 23}, {29, 162}, {0, 101}, {0, 60}, {0, 61}, {84, 124},
+    {174, 287}, {113, 188}, {138, 200}, {129, 216}, {137, 246}, {149, 221}, {124, 288}, {165, 115},
+    {172, 256}, {172, 243}, {45, 57}, {45, 105}, {46, 129}, {5, 145}, {46, 128}, {120, 99},
+    {195, 409}, {136, 268}, {178, 299}, {139, 183}, {194, 253}, {152, 253}, {147, 179}, {142, 278},
+    {149, 280}, {128, 184}, {118, 157}, {151, 233}, {72, 175}, {212, 218}, {186, 288}, {180, 247},
+    {180, 178}, {181, 316}, {177, 243}, {133, 236}, {145, 110}, {134, 240}, {151, 204}, {129, 308},
+    {161, 223}, {146, 134}, {168, 206}, {130, 168}, {85, 124}, {125, 164}, {109, 13}, {0, 107},
+    {46, 0}, {91, 242}, {167, 248}, {87, 174}, {160, 254}, {85, 223}, {148, 138}, {110, 367},
+    {166, 214}, {114, 193}, {137, 195}, {131, 234}, {122, 193}, {134, 265}, {107, 214}, {100, 247},
+    {107, 304}, {105, 309}, {111, 129}, {80, 200}, {165, 146}, {70, 250}, {73, 198}, {61, 310},
+    {77, 220}, {73, 273}, {112, 193}, {95, 166}, {94, 133}, {99, 169}, {0, 151},
+};
 
-// màu gốc của điểm trước khi bị tối đi, vì ký tự đã thể hiện độ sáng rồi
-static Color fullBright(const Pixel &pixel) {
-  const auto restore = [&](uint8_t channel) {
-    return static_cast<uint8_t>(std::min(255, channel * 255 / pixel.light));
-  };
-  return {restore(pixel.r), restore(pixel.g), restore(pixel.b)};
+static float inkOf(char glyph) { return (INK[glyph - ' '].top + INK[glyph - ' '].bottom) / 2000.0f; }
+
+// Chữ cho từng chất, hình dáng gợi ra bề mặt: đá thì góc cạnh, gỗ có thớ, cỏ là nét xiên và chữ v, mây tròn...
+// Thứ tự trong chuỗi không quan trọng, lúc chạy xếp lại theo lượng mực.
+static std::string lettersOf(Matter matter) {
+  switch (matter) {
+  case Matter::STONE: return ".:;+iIEH#BM@";
+  case Matter::WOOD: return "-_=!|lIfHNB@";
+  case Matter::PLANT: return "',;^*vyYwVWMg@";
+  case Matter::METAL: return ".-=/xzXZ%$&@";
+  case Matter::GLASS: return "`':/()[]CUDO0Q@";
+  case Matter::WATER: return "`-~=zsS5gQ@";
+  case Matter::CLOUD: return ".,:~coe6O80Q@";
+  case Matter::CLOTH: return ".:;crtnuakhbdpG&@";
+  case Matter::LIGHT: return "'*+xX#%W@";
+  case Matter::SMOKE: return "`.,:;~cso";
+  case Matter::TEXT: return ".:+oXHNM@";
+  default: return "`.-:~=+*xo"; // trời: thưa và đều, không giành mắt với vật
+  }
 }
+
+// chữ dồn mực lên trên hay xuống dưới, cho ô mà chỉ một nửa có hình: mép vật, nét chữ
+static const char TOPS[] = "`'^\"*", BOTTOMS[] = ".-_=uywg";
+
+static const std::string &rampOf(Matter matter) {
+  static const std::vector<std::string> ramps = [] {
+    std::vector<std::string> all;
+    for (int i = 0; i <= static_cast<int>(Matter::SKY); i++) {
+      std::string ramp = lettersOf(static_cast<Matter>(i));
+      std::ranges::stable_sort(ramp, {}, inkOf);
+      all.push_back(ramp);
+    }
+    return all;
+  }();
+  return ramps[static_cast<size_t>(matter)];
+}
+
+// Mọi phép trộn màu đều làm trên lượng sáng thật, trộn thẳng số 0 tới 255 thì ra tối và xỉn
+struct Shine {
+  float r = 0, g = 0, b = 0;
+
+  Shine operator+(const Shine &o) const { return {r + o.r, g + o.g, b + o.b}; }
+  Shine operator*(float t) const { return {r * t, g * t, b * t}; }
+
+  float largest() const { return std::max({r, g, b}); }
+};
+
+static float shineOf(uint8_t channel) {
+  static const std::array<float, 256> table = [] {
+    std::array<float, 256> t{};
+    for (int i = 0; i < 256; i++)
+      t[i] = i <= 10 ? i / 255.0f / 12.92f : std::pow((i / 255.0f + 0.055f) / 1.055f, 2.4f);
+    return t;
+  }();
+  return table[channel];
+}
+
+static uint8_t channelOf(float shine) {
+  static const std::array<uint8_t, 4097> table = [] {
+    std::array<uint8_t, 4097> t{};
+    for (int i = 0; i <= 4096; i++) { // chia ô theo căn bậc hai, chỗ tối cần mịn hơn
+      const float v = (i / 4096.0f) * (i / 4096.0f);
+      t[i] = static_cast<uint8_t>((v <= 0.0031308f ? v * 12.92f : 1.055f * std::pow(v, 1 / 2.4f) - 0.055f) * 255 + 0.5f);
+    }
+    return t;
+  }();
+  return table[static_cast<size_t>(std::sqrt(std::clamp(shine, 0.0f, 1.0f)) * 4096 + 0.5f)];
+}
+
+static Color colorOf(const Shine &s) { return {channelOf(s.r), channelOf(s.g), channelOf(s.b)}; }
 
 // Hai màu lệch nhau quá ít thì mắt không phân biệt được. Bỏ qua chúng để đỡ phải gửi:
 // lửa bập bùng hay trời chuyển màu làm mọi ô thay đổi li ti ở mỗi khung.
@@ -28,37 +109,69 @@ static bool looksSame(const Color &a, const Color &b) {
   return close(a.r, b.r) && close(a.g, b.g) && close(a.b, b.b);
 }
 
-TerminalEncoder::Cell TerminalEncoder::cellAt(const FrameBuffer &frame, int column, int row,
-                                              int usedColumns, int usedRows) const {
-  // lấy điểm nằm giữa vùng mà mỗi phần của ô phủ lên
-  const auto sample = [&](int part, int parts) -> const Pixel & {
-    const int x = (2 * column + 1) * frame.getWidth() / (2 * usedColumns);
-    const int y = (2 * (row * parts + part) + 1) * frame.getHeight() / (2 * usedRows * parts);
-    return frame.at(x, frame.getHeight() - 1 - y);
-  };
+// Chữ nhiều mực nhất chỉ phủ chừng ba phần mười ô, nên cả hình phải nén vào khoảng sáng đó. Nén đều bằng một
+// đường cong, để chỗ sáng chỗ tối vẫn hơn kém nhau đúng thứ tự.
+static const float FULL_INK = 0.30f, LIFT = 0.72f; // LIFT dưới 1: kéo chỗ tối lên cho còn nhìn ra
 
-  Cell cell;
-  if (mode == TerminalMode::ASCII) {
-    const Pixel &pixel = sample(0, 1);
-    if (pixel.light > 0) {
-      cell.glyph = RAMP[pixel.light * RAMP.size() / 256];
-      cell.front = fullBright(pixel);
-    } else {
-      // Bầu trời: giữ nguyên màu thật, trời đêm thì để trống cho sao nổi lên
-      const int level = std::max({pixel.r, pixel.g, pixel.b});
-      if (level >= DARK_SKY) {
-        cell.glyph = RAMP[level * RAMP.size() / 256];
-        cell.front = pixel.color();
-      }
-    }
-  } else {
-    cell.back = sample(1, 2).color();
-    const Color top = sample(0, 2).color();
-    cell.front = top;
-    if (!looksSame(top, cell.back)) {
-      cell.glyph = '^';
-    }
+// Chọn chữ và màu chữ trên nền đen, sao cho mực nhân màu ra đúng màu và độ sáng cần có. Chữ lấy trong bộ
+// của chất liệu, ít mực nhất mà vẫn đủ sáng, nên màu chữ luôn tươi hết mức có thể.
+TerminalEncoder::Cell TerminalEncoder::inkCell(const Color &topColor, const Color &bottomColor, Matter topMatter, Matter bottomMatter, char before) {
+  const auto shine = [](const Color &c) { return Shine{shineOf(c.r), shineOf(c.g), shineOf(c.b)}; };
+  const Shine top = shine(topColor), bottom = shine(bottomColor);
+  const float up = top.largest(), down = bottom.largest();
+  Shine seen = (top + bottom) * 0.5f;
+  Matter matter = up >= down ? topMatter : bottomMatter;
+  const char *half = nullptr;
+  // nửa này sáng, nửa kia gần như tối: dùng chữ chỉ có mực ở nửa sáng
+  if (std::max(up, down) > 0.05f && std::min(up, down) < std::max(up, down) * 0.22f) {
+    half = up > down ? TOPS : BOTTOMS;
+    seen = up > down ? top : bottom;
   }
+  const float peak = seen.largest();
+  Cell cell;
+  float wanted = FULL_INK * std::pow(peak, LIFT); // lượng sáng cả ô phải có
+  if (wanted < 0.008f)
+    return cell; // tối quá thì để trống
+  if (matter == Matter::LIGHT || matter == Matter::TEXT)
+    wanted = std::max(wanted, 0.16f); // vật sáng và chữ thì phải nổi
+  const std::string ramp = half ? half : rampOf(matter);
+  const auto share = [&](char glyph) { // mực trong phần có hình
+    const auto &ink = INK[glyph - ' '];
+    return half ? (up > down ? ink.top : ink.bottom) / 1000.0f : inkOf(glyph);
+  };
+  char glyph = ramp[0];
+  for (const char next : ramp) {
+    if (share(next) > share(glyph))
+      glyph = next;
+    if (share(glyph) >= wanted)
+      break;
+  }
+  // sáng nhúc nhích một chút thì giữ chữ cũ, kẻo cả màn hình lăn tăn
+  if (before != ' ' && ramp.find(before) != std::string::npos && share(before) >= wanted * 0.97f && share(before) < share(glyph) * 1.35f)
+    glyph = before;
+  cell.glyph = glyph;
+  cell.front = colorOf(seen * (std::min(1.0f, wanted / share(glyph)) / peak));
+  return cell;
+}
+
+TerminalEncoder::Cell TerminalEncoder::cellAt(const FrameBuffer &frame, int column, int row,
+                                              int usedColumns, int usedRows, char before) const {
+  // lấy điểm nằm giữa vùng mà mỗi phần của ô phủ lên
+  Matter matters[2];
+  const auto sample = [&](int part) {
+    const int x = (2 * column + 1) * frame.getWidth() / (2 * usedColumns);
+    const int y = (2 * (row * 2 + part) + 1) * frame.getHeight() / (4 * usedRows);
+    matters[part] = frame.matterAt(x, frame.getHeight() - 1 - y);
+    return frame.at(x, frame.getHeight() - 1 - y).color();
+  };
+  const Color top = sample(0), bottom = sample(1);
+  if (mode == TerminalMode::ASCII)
+    return inkCell(top, bottom, matters[0], matters[1], before);
+  Cell cell;
+  cell.back = bottom;
+  cell.front = top;
+  if (!looksSame(top, bottom))
+    cell.glyph = '^';
   return cell;
 }
 
@@ -93,8 +206,8 @@ std::string TerminalEncoder::encode(const FrameBuffer &frame, int columns, int r
   for (int row = 0; row < usedRows; row++) {
     int cursor = -1; // con trỏ đang đứng ở cột nào của dòng này
     for (int column = 0; column < usedColumns; column++) {
-      Cell cell = cellAt(frame, column, row, usedColumns, usedRows);
       Cell &old = cells[static_cast<size_t>(row) * columns + column];
+      Cell cell = cellAt(frame, column, row, usedColumns, usedRows, restart ? ' ' : old.glyph);
       if (!restart && cell.glyph == old.glyph && looksSame(cell.front, old.front) &&
           looksSame(cell.back, old.back))
         continue;
@@ -179,7 +292,7 @@ static void fitConsole(HANDLE output, int width, int height) {
     font.cbSize = sizeof(font);
     font.dwFontSize = {0, size};
     font.FontFamily = FF_DONTCARE;
-    font.FontWeight = FW_NORMAL;
+    font.FontWeight = FW_BOLD; // chữ đậm phủ nhiều mực hơn một phần ba, chế độ ký tự sáng hơn hẳn
     wcscpy_s(font.FaceName, L"Consolas");
     SetCurrentConsoleFontEx(output, FALSE, &font);
     largest = GetLargestConsoleWindowSize(output);

@@ -305,6 +305,8 @@ static Data objectData(const StageObject &object) {
     item["gloss"] = m.gloss;
     item["glow"] = m.glow;
     item["refraction"] = m.refraction;
+    if (m.matter != Matter::AUTO)
+      item["matter"] = matterKey(m.matter);
   }
   if (!object.group.empty())
     item["group"] = object.group;
@@ -402,6 +404,7 @@ static void readObject(Stage &stage, MaterialLibrary &materials, StageObject &ob
   m.gloss = item["gloss"].number();
   m.glow = item["glow"].number();
   m.refraction = item["refraction"].number();
+  m.matter = matterFrom(item["matter"]);
   if (!item["body"].isEmpty())
     object.body = kindFrom(item["body"].text(), BODY_KEYS, StageBody::NONE);
   object.mass = item["mass"].number();

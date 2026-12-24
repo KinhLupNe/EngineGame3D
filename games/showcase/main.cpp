@@ -265,6 +265,7 @@ private:
     water.gloss = 0.97f;
     water.name = "biển";
     water.castsShadow = false;
+    water.matter = Matter::WATER;
     scene->addModel(&water);
     Builder far;
     far.tile = 50;
@@ -277,6 +278,7 @@ private:
     Model &rest = put(far.build(), water.color);
     rest.gloss = water.gloss;
     rest.castsShadow = false;
+    rest.matter = Matter::WATER;
 
     // đảo đá, và mấy hòn đảo xa cho chân trời khỏi trống
     Builder rocks;

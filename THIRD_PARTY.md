@@ -68,6 +68,7 @@ Console vẽ chữ bằng GPU, `OpenConsole.exe` trong thư mục `gpu-console` 
 - Dọn tài nguyên khi sang màn: https://docs.unity3d.com/ScriptReference/Resources.UnloadUnusedAssets.html
 - Đưa game sang máy khác: https://learn.microsoft.com/en-us/cpp/windows/deployment-in-visual-cpp
 - Ghi lại lúc sập: https://learn.microsoft.com/en-us/windows/win32/dxtecharts/crash-dump-analysis
+- Vẽ hình bằng ký tự, chọn chữ theo lượng mực và màu theo lượng sáng thật: https://hpjansson.org/chafa/ và https://isene.org/2026/07/Pictures-Out-Of-Text.html
 - Khử nhiễu dùng lại khung trước và làm mịn theo bề mặt (SVGF): https://cg.ivd.kit.edu/publications/2017/svgf/svgf_preprint.pdf
 - Path tracing lúc chơi, bỏ ánh sáng cũ khi cảnh động đậy: https://developer.nvidia.com/blog/path-tracing-quake-ii
 - Đối chiếu cả engine: Jason Gregory, Game Engine Architecture, bản 4; Hughes và các tác giả khác, Computer Graphics: Principles and Practice, bản 3

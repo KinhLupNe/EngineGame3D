@@ -159,7 +159,21 @@ Sau khi build, chạy `out\build\x64-release\games\hust\hust.exe`.
 | `hust.exe --terminal` | chỉ terminal, bằng ô màu |
 | `hust.exe --terminal --ascii` | chỉ terminal, bằng ký tự |
 
-Game tự mở một terminal riêng chữ nhỏ, đủ 320 x 180 điểm. Terminal này là console của Windows Terminal, vẽ chữ bằng GPU nên mượt. Bản đóng gói có sẵn nó trong thư mục `gpu-console`, bản build thì chép từ Windows Terminal (từ 1.24) trong máy. Không có cả hai, hoặc Windows chạy chip ARM, thì dùng console cũ với 160 x 90 điểm. Bấm `F2` trong game để đổi giữa 160x90, 214x120, 320x180 và 480x270, càng nét càng chậm, hoặc mở bằng `--size=320x180`. Thêm `--hour=21` để bắt đầu lúc 21 giờ trong game. Thêm `--mute` để tắt tiếng. Thêm `--here` nếu muốn chơi ngay trong terminal đang gõ lệnh, khi đó hình tự co cho vừa nên sẽ thô hơn.
+Game tự mở một terminal riêng chữ nhỏ, đủ 320 x 180 điểm. Terminal này là console của Windows Terminal, vẽ chữ bằng GPU nên mượt. Bản đóng gói có sẵn nó trong thư mục `gpu-console`, bản build thì chép từ Windows Terminal (từ 1.24) trong máy. Không có cả hai, hoặc Windows chạy chip ARM, thì dùng console cũ với 160 x 90 điểm. 
+
+**Vẽ bằng ký tự** (`F1`, hay `--ascii`): chỉ có chữ trên nền đen, không tô nền. Chất liệu của vật chọn loại chữ, độ sáng chọn chữ nhiều hay ít mực, còn màu chữ giữ đúng tông màu của hình:
+
+| Chất | Chữ | Chất | Chữ |
+|---|---|---|---|
+| đá | `.:;+iI#EHBM@` | nước | `` `-~=zsS5gQ@ `` |
+| gỗ | `-_=!\|lIfHNB@` | mây, tuyết | `.,:~coe6O80Q@` |
+| cỏ cây | `',;^*vyYwVWMg@` | vải, sơn màu | `.:;crtnuakhbdpG&@` |
+| kim loại | `.-=/xzXZ%$&@` | vật sáng | `'*+xX#%W@` |
+| kính | `` `':/()[]CUDO0Q@ `` | trời | `` `.-:~=+*xo `` |
+
+Engine tự đoán chất từ màu, độ bóng, độ trong, độ tự sáng (`engine/render/Matter.h`). Đoán sai thì đặt lại bằng `model.matter = Matter::WOOD;` hay ô `chất` trong cửa sổ biên tập. Lượng mực của từng chữ là số đo thật trên màn hình, nằm trong `TerminalDisplay.cpp`.
+
+Bấm `F2` trong game để đổi giữa 160x90, 214x120, 320x180 và 480x270, càng nét càng chậm, hoặc mở bằng `--size=320x180`. Thêm `--hour=21` để bắt đầu lúc 21 giờ trong game. Thêm `--mute` để tắt tiếng. Thêm `--here` nếu muốn chơi ngay trong terminal đang gõ lệnh, khi đó hình tự co cho vừa nên sẽ thô hơn.
 
 | Phím | Việc |
 |---|---|
