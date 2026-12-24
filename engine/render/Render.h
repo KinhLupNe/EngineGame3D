@@ -85,6 +85,7 @@ private:
     float radius;
     bool seen;  // có thể nằm trong khung hình
     bool casts; // có thể đổ bóng vào chỗ đang xét, nên cần tọa độ thế giới
+    uint64_t stamp = 0; // xem stampModels
   };
 
   // Một phần tam giác của một model. Chia nhỏ để các nhân CPU làm đều nhau.
@@ -259,7 +260,9 @@ private:
 
   View makeView() const;
 
-  void assignLights(const View &view);
+  void assignLights(const View &view, bool traced);
+
+  void stampModels();
 
   void assignDecals(const View &view);
 

@@ -366,19 +366,17 @@ float highlight(float nh, float nl, float gloss) {
   return nh <= 0 || nl <= 0 ? 0 : (power + 8) / 8 * pow(nh, power) * nl;
 }
 
-float3 directLight(float3 place, float3 normal, float3 view, float gloss, out float3 shine) {
+// single: chỉ dò bóng cho một trong hai, mặt trời hoặc đèn, chọn ngẫu nhiên theo độ mạnh rồi nhân bù. Trung
+// bình vẫn đúng mà đỡ được một tia, cho lúc chơi. Không single thì phải y hệt PathTracer.cpp.
+float3 directLight(float3 place, float3 normal, float3 view, float gloss, bool single, out float3 shine) {
   float3 light = 0;
   shine = 0;
+  float3 sunLight = 0, sunWay = 0;
+  float sunFacing = 0;
   if (largest(sun) > 0) {
-    const float3 bright = linearLight(sun);
-    const float3 way = normalize(toSun + inSphere() * 0.02);
-    const float facing = dot(way, normal);
-    if (facing > 0 && walk(place, way, FAR, false, true).distance >= FAR)
-    {
-      light += bright * facing;
-      if (gloss > 0)
-        shine += bright * highlight(dot(normal, normalize(way - view)), facing, gloss);
-    }
+    sunLight = linearLight(sun);
+    sunWay = normalize(toSun + inSphere() * 0.02);
+    sunFacing = dot(sunWay, normal);
   }
   float3 chosen = 0, position = 0;
   float total = 0, weight = 0;
@@ -395,18 +393,35 @@ float3 directLight(float3 place, float3 normal, float3 view, float gloss, out fl
       weight = power;
     }
   }
+  // hai việc cần dò: 0 là nắng, 1 là đèn
+  float3 ways[2] = {sunWay, float3(0, 1, 0)}, brights[2] = {sunLight, float3(0, 0, 0)};
+  float facings[2] = {sunFacing, 0}, limits[2] = {FAR, FAR};
   if (weight > 0) {
     const float3 target = position + inSphere() * 0.08 - place;
-    const float distance = length(target);
-    const float3 way = target / max(1e-6, distance);
-    const float facing = dot(way, normal);
-    if (facing > 0 && walk(place, way, distance, false, true).distance >= FAR)
-    {
-      const float3 bright = chosen * (total / weight);
-      light += bright * facing;
-      if (gloss > 0)
-        shine += bright * highlight(dot(normal, normalize(way - view)), facing, gloss);
+    limits[1] = length(target);
+    ways[1] = target / max(1e-6, limits[1]);
+    facings[1] = dot(ways[1], normal);
+    brights[1] = chosen * (total / weight);
+  }
+  uint first = facings[0] > 0 ? 0 : 1, last = facings[1] > 0 ? 1 : 0;
+  if (single && first < last) {
+    const float sunPower = largest(brights[0]) * facings[0], lampPower = largest(brights[1]) * facings[1];
+    const float share = clamp(sunPower / max(1e-6, sunPower + lampPower), 0.05, 0.95);
+    if (real() < share) {
+      last = 0;
+      brights[0] /= share;
+    } else {
+      first = 1;
+      brights[1] /= 1 - share;
     }
+  }
+  // Chỉ một chỗ gọi walk: cả nhóm điểm ảnh cùng dò một lượt, điểm này dò nắng điểm kia dò đèn cũng được
+  [loop] for (uint k = first; k <= last; k++) {
+    if (walk(place, ways[k], limits[k], false, true).distance < FAR)
+      continue;
+    light += brights[k] * facings[k];
+    if (gloss > 0)
+      shine += brights[k] * highlight(dot(normal, normalize(ways[k] - view)), facings[k], gloss);
   }
   return light;
 }
@@ -502,7 +517,7 @@ float3 follow(float3 from, float3 way, out float3 tint) {
     }
     start += s.flat * 1e-3;
     float3 shine;
-    const float3 lit = directLight(start, normal, way, gloss, shine);
+    const float3 lit = directLight(start, normal, way, gloss, live && (bounce > 1 || bounces < 4), shine);
     if (gloss > 0) {
       const float3 metal = 1 + (color - 1) * gloss;
       float3 spot = strength * metal * shine * mirrored;
@@ -526,7 +541,9 @@ float3 follow(float3 from, float3 way, out float3 tint) {
       direct *= min(1, 3 / max(1e-6, largest(direct)));
     light += direct;
 
-    if (bounce > 3) {
+    // Tia càng yếu càng dễ cho dừng, tia còn lại thì mạnh lên bù vào, nên trung bình vẫn đúng. Lúc chơi
+    // cho dừng sớm để kịp giờ, chụp ảnh thì để nảy thêm cho sạch.
+    if (bounce > (live ? 1 : 3)) {
       const float keep = clamp(largest(strength), 0.05, 0.95);
       if (real() >= keep)
         break;

@@ -189,6 +189,8 @@ struct GpuTracer::Impl {
   uint32_t seed = 0;
   int passes = 0;
   float samples = 1;    // tự chỉnh theo sức của card
+  int fewer = 0;        // một tia mà card vẫn không kịp thì bớt chừng này lần nảy
+  int patience = 0;     // đổi rồi thì chờ một lúc xem sao, khỏi nhấp nháy qua lại
   std::vector<uint32_t> shown;
   int width = 0, height = 0;
 
@@ -402,7 +404,18 @@ bool GpuTracer::submit(const GpuView &view, float milliseconds, int fixedSamples
   f.aperture = view.aperture;
   f.focus = view.focus;
   f.vignette = view.vignette;
-  f.bounces = view.bounces;
+  if (!view.live || fixedSamples > 0) {
+    d.fewer = 0;
+  } else if (d.patience > 0) {
+    d.patience--;
+  } else if (d.samples < 1.05f && d.milliseconds > milliseconds * 1.5f && view.bounces - d.fewer > 2) {
+    d.fewer++;
+    d.patience = 20;
+  } else if (d.fewer > 0 && d.milliseconds < milliseconds * 0.75f) {
+    d.fewer--;
+    d.patience = 90;
+  }
+  f.bounces = view.bounces - d.fewer;
   f.smoothing = view.smooth;
   f.live = view.live;
   f.pixelSize = 2 * view.halfHeight / view.height;

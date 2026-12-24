@@ -46,16 +46,29 @@ void LampShadow::addTriangle(int side, const Vec3 &a, const Vec3 &b, const Vec3 
                              const Texture *texture, const Vec2 *uv) {
   const Vec3 &origin = lamp->getPosition();
   const Vec3 p[3] = {a - origin, b - origin, c - origin};
-  if (Vec3::multi((p[1] - p[0]) * (p[2] - p[1]), p[0]) >= 0)
+  const Vec3 across = (p[1] - p[0]) * (p[2] - p[1]);
+  const float facing = Vec3::multi(across, p[0]);
+  if (facing >= 0)
     return; // quay lưng với đèn, mặt trước của vật đã che rồi
+  const float far = lamp->getRadius();
+  if (facing * facing > far * far * Vec3::multi(across, across))
+    return; // cả mặt phẳng đã xa hơn tầm đèn
 
   const Side &s = sides[side];
   Vec4 corners[3];
+  bool past[5] = {true, true, true, true, true}; // cả ba góc cùng nằm ngoài một mép thì khỏi cắt gọt
   for (int i = 0; i < 3; i++) {
     const float w = Vec3::multi(s.forward, p[i]);
-    corners[i] = Vec4(Vec3::multi(s.right, p[i]) / reach, Vec3::multi(s.up, p[i]) / reach,
-                      w - 2 * NEAREST, w);
+    const float x = Vec3::multi(s.right, p[i]) / reach, y = Vec3::multi(s.up, p[i]) / reach;
+    corners[i] = Vec4(x, y, w - 2 * NEAREST, w);
+    past[0] = past[0] && x > w;
+    past[1] = past[1] && -x > w;
+    past[2] = past[2] && y > w;
+    past[3] = past[3] && -y > w;
+    past[4] = past[4] && w > far;
   }
+  if (past[0] || past[1] || past[2] || past[3] || past[4])
+    return;
   ClipPolygon polygon(corners[0], corners[1], corners[2]);
   if (!clipPolygon(polygon))
     return;

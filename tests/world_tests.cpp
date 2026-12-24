@@ -628,6 +628,46 @@ static void testSameLight() {
   });
 }
 
+// Bóng của đèn đứng yên được giữ lại qua các khung. Vật quanh nó nhúc nhích thì phải tính lại, ra đúng như
+// một bộ vẽ mới tinh.
+static void testLampShadowReuse() {
+  const auto cube = std::make_shared<Mesh>(Mesh::createBox(Vec3(1, 1, 1)));
+  const auto shoot = [&](std::initializer_list<float> places, bool lampOn = true) {
+    Render render(160, 90);
+    render.setBounce(1);
+    render.getShader().getDistantLight().setIntensity(0);
+    Camera eye(Vec3(0, 6, 7), 0, -0.7f, 0.1f, 60, 16 / 9.0f);
+    render.getScene().set_camera(&eye);
+    Model floor(Vec3(0, -0.5f, 0), cube), block(Vec3(), cube);
+    floor.scale = Vec3(20, 1, 20);
+    PointLight lamp(Vec3(0, 3, 0), 12, Vec3(1, 1, 1), lampOn ? 1.5f : 0.0f);
+    lamp.setShadows(true);
+    render.getScene().addModel(&floor);
+    render.getScene().addModel(&block);
+    render.getScene().addLight(&lamp);
+    for (const float x : places) {
+      block.position = Vec3(x, 1.2f, 0);
+      render.drawFrame();
+    }
+    std::vector<Pixel> out;
+    for (int y = 0; y < 90; y++)
+      for (int x = 0; x < 160; x++)
+        out.push_back(render.getFrameBuffer().at(x, y));
+    return out;
+  };
+  const auto differ = [](const std::vector<Pixel> &a, const std::vector<Pixel> &b) {
+    int count = 0;
+    for (size_t i = 0; i < a.size(); i++)
+      count += std::abs(a[i].r - b[i].r) > 12;
+    return count;
+  };
+  // vẽ nhiều khung ở chỗ mới cho ánh sáng hắt ổn định, rồi mới so
+  const auto still = shoot({1.5f, 1.5f, 1.5f, 1.5f, 1.5f, 1.5f}), moved = shoot({-1.5f, -1.5f, 1.5f, 1.5f, 1.5f, 1.5f});
+  const auto other = shoot({-1.5f, -1.5f, -1.5f, -1.5f, -1.5f, -1.5f});
+  check("bóng đèn: vật dời chỗ thì bóng theo ngay", differ(still, moved) < 30 && differ(still, other) > 300);
+  check("bóng đèn: đèn độ sáng 0 thì coi như tắt", differ(still, shoot({1.5f, 1.5f}, false)) > 300);
+}
+
 // Mở hai cửa sổ công cụ trên một desktop ẩn, chuột nằm trên cửa sổ này trong lúc cửa sổ kia đang vẽ.
 // Windows gửi tin cho cửa sổ dưới chuột ngay giữa chừng, nên mỗi cửa sổ phải giữ đúng giao diện của mình.
 static void testToolWindows() {
@@ -671,7 +711,7 @@ int main() {
       {"vật lý", testPhysicsEdges}, {"nhân vật", testCharacter}, {"màn chuyển động", testStageMotion}, {"hành vi", testBehaviors},
       {"ván lưu", testProgress}, {"phím", testInput}, {"tiếng", testVoices}, {"động tác đè", testOverlay},
       {"lật gương", testMirror}, {"chỉnh số", testTuning}, {"cùng ánh sáng", testSameLight}, {"khói và kính", testSmokeBehindGlass},
-      {"cửa sổ công cụ", testToolWindows}};
+      {"bóng đèn", testLampShadowReuse}, {"cửa sổ công cụ", testToolWindows}};
   for (const auto &[name, test] : TESTS)
     try {
       test();

@@ -148,6 +148,10 @@ add_library(voxel STATIC
 )
 target_link_libraries(voxel PUBLIC engine)
 
+# dựng hình, vẽ ảnh, tạo tiếng và nhạc bằng công thức
+add_library(craft STATIC modules/craft/Shapes.cpp modules/craft/Synth.cpp)
+target_link_libraries(craft PUBLIC engine)
+
 # ---------------- games: mỗi game một thư mục, một file chạy ----------------
 # add_game(tên file.cpp...): biên dịch games/<tên> và chép assets ra cạnh file chạy
 function(add_game NAME)
@@ -177,6 +181,10 @@ add_game(physics_demo games/physics_demo/main.cpp)
 
 # phòng dựng màn chơi, mở sẵn cửa sổ biên tập
 add_game(studio games/studio/main.cpp)
+
+# khúc phim phô diễn mọi thứ engine làm được
+add_game(showcase games/showcase/main.cpp)
+target_link_libraries(showcase PRIVATE craft)
 
 # ---------------- bài thử cho engine: build.cmd test ----------------
 add_executable(engine_tests tests/engine_tests.cpp engine/platform/utf8.manifest)

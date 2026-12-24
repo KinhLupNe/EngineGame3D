@@ -31,6 +31,10 @@ public:
   // bắt đầu một khung mới cho đèn này
   void begin(const PointLight &lamp, bool keepTriangles);
 
+  // Dấu vân tay của mọi thứ làm nên bóng này: đèn đứng đâu, quanh nó có gì. Khung sau vẫn y như vậy thì
+  // dùng lại bóng cũ. 0 là chưa có gì.
+  uint64_t signature = 0;
+
   int getSideCount() const { return static_cast<int>(sides.size()); }
 
   // mặt này có thể nhìn thấy vật nằm trong quả cầu không

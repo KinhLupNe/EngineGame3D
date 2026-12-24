@@ -7,6 +7,7 @@
 #include "engine/render/Rasterization.h"
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 
 static const uint32_t NO_FACE = 0xFFFFFFFF;
 static const float INDOOR_GAIN = 1.8f;
@@ -43,7 +44,7 @@ void Render::drawFrame(bool plain) {
   }
   if ((!photo && !traced) || mist > 0) {
     ProfileScope scope("đèn");
-    assignLights(view);
+    assignLights(view, traced);
   }
   if (photo) {
     drawPhoto(view);
@@ -334,24 +335,58 @@ void Render::assignDecals(const View &view) {
 }
 
 // Ghi mỗi đèn vào những ô màn hình mà quả cầu sáng của nó phủ lên, rồi tính bóng cho đèn cần bóng
-void Render::assignLights(const View &view) {
+// FNV-1a nhưng nuốt tám byte một lần cho nhanh
+static uint64_t stampOf(const void *data, size_t bytes, uint64_t stamp) {
+  const char *at = static_cast<const char *>(data);
+  for (; bytes > 0; at += 8, bytes -= (std::min)(bytes, size_t{8})) {
+    uint64_t part = 0;
+    std::memcpy(&part, at, (std::min)(bytes, size_t{8}));
+    stamp = (stamp ^ part) * 0x9E3779B97F4A7C15ull;
+    stamp ^= stamp >> 29;
+  }
+  return stamp;
+}
+
+// Mỗi vật một con số, đổi khi nó dời chỗ, đổi hình hay đổi thứ có thể chắn sáng
+void Render::stampModels() {
+  parallelFor(static_cast<int>(posed.size()), [&](int first, int last) {
+    for (int i = first; i < last; i++) {
+      Posed &item = posed[i];
+      if (!item.casts)
+        continue; // không đèn nào với tới
+      const Mesh &mesh = *item.model->mesh;
+      const Material *const material = item.model->material.get();
+      const void *const parts[] = {item.model, &mesh, mesh.textures.get(), material ? material->texture.get() : nullptr};
+      const uint64_t counts[] = {mesh.indices.size(), item.firstTriangle, item.model->getLook().refraction > 0};
+      item.stamp = stampOf(parts, sizeof(parts), 7);
+      item.stamp = stampOf(counts, sizeof(counts), item.stamp);
+      item.stamp = stampOf(&worldVertices[item.firstVertex], mesh.vertices.size() * sizeof(Vec3), item.stamp);
+    }
+  });
+}
+
+void Render::assignLights(const View &view, bool traced) {
   const int columns = (view.width + TILE - 1) / TILE, rows = (view.height + TILE - 1) / TILE;
   tileLights.resize(static_cast<size_t>(columns) * rows);
   for (auto &lights : tileLights)
     lights.clear();
 
+  // đang dò tia thì card tự tính sáng hắt, bóng ở đây chỉ còn dùng cho sương
+  const bool bouncing = bounceStrength > 0 && !traced;
   const auto &lights = scene.get_lights();
   lampShadows.resize(lights.size()); // cố định địa chỉ trước khi các ô trỏ tới
   std::vector<int> shadowed;
   for (size_t number = 0; number < lights.size(); number++) {
     const PointLight *light = lights[number];
+    if (light->getIntensity() <= 0)
+      continue; // đèn đang tắt
     const LampShadow *lampShadow = light->hasShadows() ? &lampShadows[number] : nullptr;
-    if (lampShadow && bounceStrength > 0)
+    if (lampShadow && bouncing)
       shadowed.push_back(static_cast<int>(number)); // ngoài màn hình vẫn hắt sáng vào
     Tile tiles;
     if (!tilesOf(light->getPosition(), light->getRadius(), view, tiles))
       continue;
-    if (lampShadow && bounceStrength <= 0)
+    if (lampShadow && !bouncing)
       shadowed.push_back(static_cast<int>(number));
     for (int row = tiles.bottom; row < tiles.top; row++)
       for (int column = tiles.left; column < tiles.right; column++)
@@ -363,8 +398,27 @@ void Render::assignLights(const View &view) {
     int light, side;
   };
   std::vector<Work> work;
+  if (!shadowed.empty())
+    stampModels();
   for (const int number : shadowed) {
-    lampShadows[number].begin(*lights[number], bounceStrength > 0);
+    const PointLight &light = *lights[number];
+    LampShadow &map = lampShadows[number];
+    uint64_t signature = bouncing ? 3 : 1;
+    const Vec3 &place = light.getPosition(), aim = light.getAim();
+    const PointLight *const address = &light;
+    signature = stampOf(&address, sizeof(address), signature);
+    for (const float value : {place.x, place.y, place.z, aim.x, aim.y, aim.z, light.getRadius(), light.getConeAngle()})
+      signature = stampOf(&value, sizeof(value), signature);
+    for (const Posed &item : posed) {
+      const Vec3 d = item.center - place;
+      const float limit = light.getRadius() + item.radius;
+      if (item.casts && Vec3::multi(d, d) <= limit * limit)
+        signature = stampOf(&item.stamp, sizeof(item.stamp), signature);
+    }
+    if (signature == map.signature)
+      continue; // đèn đứng yên, quanh nó cũng không có gì động đậy
+    map.signature = signature;
+    map.begin(light, bouncing);
     for (int side = 0; side < lampShadows[number].getSideCount(); side++)
       work.push_back({number, side});
   }
@@ -375,7 +429,7 @@ void Render::assignLights(const View &view) {
       for (const Posed &item : posed) {
         const Vec3 d = item.center - light.getPosition();
         const float limit = light.getRadius() + item.radius;
-        if (Vec3::multi(d, d) > limit * limit || !map.sees(work[i].side, item.center, item.radius))
+        if (!item.casts || Vec3::multi(d, d) > limit * limit || !map.sees(work[i].side, item.center, item.radius))
           continue; // ánh đèn không tới
         eachBlocker(item, 0, item.model->mesh->indices.size(),
                     [&](const Vec3 &a, const Vec3 &b, const Vec3 &c, uint32_t triangle,
@@ -478,6 +532,7 @@ void Render::poseModels(const View &view) {
         item.casts = lights[k]->hasShadows() && Vec3::multi(d, d) <= limit * limit;
       }
 
+      item.casts = item.casts && model.castsShadow;
       if (item.casts)
         for (size_t k = 0; k < mesh.vertices.size(); k++)
           worldVertices[item.firstVertex + k] = move(mesh.vertices[k].positon);

@@ -440,6 +440,8 @@ void GpuWorld::update(const Scene &scene, const FragmentShader &shader, const Sk
   // ---- đèn và trời
   std::vector<GpuLamp> lights;
   for (const PointLight *light : scene.get_lights()) {
+    if (light->getIntensity() <= 0)
+      continue; // đèn đang tắt
     GpuLamp lamp{};
     lamp.position = point(light->getPosition());
     lamp.radius = light->getRadius();

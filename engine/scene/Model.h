@@ -19,6 +19,9 @@ public:
   Vec3 scale{1, 1, 1};
   // false: camera không thấy nhưng vẫn đổ bóng, ví dụ thân mình khi nhìn góc thứ nhất
   bool visible = true;
+  // false: không đổ bóng khi vẽ kiểu thường. Cho mặt nước, vật phát sáng bay quanh... vốn chẳng che gì ai,
+  // để đèn gần đó khỏi phải tính lại bóng mỗi khi nó động đậy. Dò tia thì vẫn tính theo hình thật.
+  bool castsShadow = true;
   bool takesDecals = true; // false: vết dán không dính lên vật này
   // Bề mặt: gán material thì dùng nó, không thì dùng color, gloss, glow, refraction của riêng vật
   std::shared_ptr<Material> material;
