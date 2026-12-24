@@ -499,6 +499,23 @@ static void testCaptions() {
   check("terminal: tắt đi thì chữ lại tô bằng điểm ảnh", frame.getCaptions().empty() && painted > 0);
 }
 
+// Ô chữ nhỏ thì chữ dời ra dải đen ngoài hình, in to gấp đôi bằng lệnh của terminal. Không còn dải đen thì in trong hình.
+static void testCaptionBars() {
+  FrameBuffer frame(320, 180);
+  frame.clear({90, 120, 200});
+  frame.startCaptions(true);
+  frame.addCaption({4, 6, U"FPS 60", {255, 255, 255}, 0, true});
+  frame.addCaption({310, 12, U"3 xu", {255, 214, 96}, 1});
+  TerminalEncoder encoder;
+  const std::string text = encoder.encode(frame, 348, 101, TerminalMode::ASCII);
+  const size_t top = text.find("\x1b[4;1H\x1b#3"), bottom = text.find("\x1b[96;1H\x1b#3");
+  check("terminal: chữ nằm ở dải đen trên và dưới hình", top != std::string::npos && bottom != std::string::npos &&
+        text.find("FPS 60", top) < bottom && text.find("3 xu", bottom) != std::string::npos && text.find("\x1b[5;1H\x1b#4") != std::string::npos);
+  check("terminal: chữ không đổi thì không in lại", encoder.encode(frame, 348, 101, TerminalMode::ASCII).empty());
+  const std::string tight = TerminalEncoder().encode(frame, 320, 90, TerminalMode::ASCII);
+  check("terminal: hết chỗ thì chữ in trong hình", tight.find("\x1b#3") == std::string::npos && tight.find("FPS 60") != std::string::npos);
+}
+
 static void testTerminal() {
   FrameBuffer frame(4, 4);
   frame.clear({10, 20, 30});
@@ -2584,6 +2601,7 @@ static void runAll() {
   testSharedEdge();
   testTerminal();
   testCaptions();
+  testCaptionBars();
   testMatters();
   testInput();
   testRaycast();

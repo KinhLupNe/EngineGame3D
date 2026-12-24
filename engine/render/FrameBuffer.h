@@ -29,13 +29,14 @@ struct Pixel {
   bool operator==(const Pixel &) const = default;
 };
 
-// Dòng chữ để nguyên dạng chữ: terminal in bằng ký tự của nó, cửa sổ viết bằng phông của Windows. y là giữa
-// dòng, đếm từ góc trên trái. x là mép trái, chính giữa hay mép phải của chữ, tùy anchor là 0, 0.5 hay 1.
+// Dòng chữ để nguyên dạng chữ: terminal in bằng ký tự của chính nó, cửa sổ đồ họa viết bằng phông của Windows.
+// y là giữa dòng, đếm từ góc trên trái. x là mép trái, chính giữa hay mép phải của chữ, tùy anchor là 0, 0.5 hay 1.
 struct Caption {
   int x = 0, y = 0;
   std::u32string text;
   Color color;
   float anchor = 0;
+  bool status = false; // dòng trạng thái của engine: tốc độ, F1, F2, F6
 
   bool operator==(const Caption &) const = default;
 };

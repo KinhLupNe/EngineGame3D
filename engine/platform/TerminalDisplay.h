@@ -31,9 +31,12 @@ private:
 
   int columns = 0;
   int rows = 0;
-  int area[4] = {}; // trái, trên, số cột, số dòng của khung hình
   TerminalMode mode = TerminalMode::COLOR;
   std::vector<Cell> cells;
+
+  std::vector<Cell> shownBars[2]; // dòng chữ trên và dưới hình đang hiện
+
+  void writeBar(std::string &out, const FrameBuffer &frame, bool status, int row, int left, int usedColumns);
 
   // before: ký tự đang hiện ở ô này
   Cell cellAt(const FrameBuffer &frame, int column, int row, int usedColumns,
@@ -42,16 +45,8 @@ private:
   static Cell inkCell(const Color &top, const Color &bottom, Matter topMatter, Matter bottomMatter, char32_t before);
 
 public:
-  // khung hình chiếm những ô nào
-  struct Area {
-    int left = 0, top = 0, columns = 0, rows = 0;
-  };
-
-  // Khung hình tự co giãn cho vừa columns x rows ô, giữ đúng tỉ lệ. captions: in luôn những dòng chữ đi kèm
-  // khung hình bằng ký tự, tắt nếu đã có chỗ khác viết.
-  std::string encode(const FrameBuffer &frame, int columns, int rows, TerminalMode mode, bool captions = true);
-
-  Area getArea() const { return {area[0], area[1], area[2], area[3]}; }
+  // khung hình tự co giãn cho vừa columns x rows ô, giữ đúng tỉ lệ
+  std::string encode(const FrameBuffer &frame, int columns, int rows, TerminalMode mode);
 };
 
 class TerminalDisplay : public Display {
@@ -100,7 +95,7 @@ public:
 
   void toggleMode();
 
-  // Viết được chữ thật đè lên terminal không, xem CaptionCover. Chỉ với terminal do openOwnTerminal mở.
+  // Độ phân giải nào cũng in được chữ đọc được. Chỉ với terminal do openOwnTerminal mở, nó chừa sẵn chỗ.
   bool writesText() const { return ownConsole; }
 
   // đang vẽ bằng ký tự, nên khung hình cần kèm chất liệu

@@ -515,13 +515,16 @@ static void play(const GameConfig &config, Engine &engine, std::unique_ptr<Game>
         const std::shared_ptr<const Font> bold = letters && !captions ? engine.assets.font("tahomabd.ttf", 12) : nullptr;
         const Font &font = bold ? *bold : smallFont(); // ghép từ ký tự thì nét phải dày mới đọc ra
         // chữ thật thì thấp hơn chữ tô, xếp sát lại cho gọn
-        const int step = !captions ? font.getLineHeight() : window || (terminal->writesText() && frame.getWidth() > LARGE_CELLS) ? (std::max)(4, (frame.getHeight() + 29) / 30) : 2;
+        const int step = !captions ? font.getLineHeight() : window ? (std::max)(4, (frame.getHeight() + 29) / 30) : 2;
         int y = captions ? step - font.getLineHeight() / 2 : 3;
         for (const std::string &line : lines) {
           // ghép chữ từ ký tự thì phải có nền trống phía sau mới đọc ra
           if (!captions && letters)
             canvas.fillRect({2, y, static_cast<int>(font.measure(line)) + 5, step}, {0, 0, 0});
-          canvas.drawText(font, line, captions ? frame.getWidth() / 80 : 4, y, {{255, 255, 255}});
+          if (captions)
+            engine.render.getFrameBuffer().addCaption({frame.getWidth() / 80, y + font.getLineHeight() / 2, lettersOf(line), {255, 255, 255}, 0, true});
+          else
+            canvas.drawText(font, line, 4, y, {{255, 255, 255}});
           y += step;
         }
       }

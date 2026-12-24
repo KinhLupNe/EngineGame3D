@@ -1,5 +1,4 @@
 #include "engine/platform/TerminalDisplay.h"
-#include "engine/platform/CaptionText.h"
 #include "engine/platform/CrashHandler.h"
 #include <algorithm>
 #include <array>
@@ -198,8 +197,47 @@ static void appendColor(std::string &out, const char *kind, const Color &color) 
          std::to_string(color.b) + 'm';
 }
 
+// Gom chữ thành một dòng, in to gấp đôi mỗi chiều. Đó là lệnh có sẵn của terminal (DECDHL): in cùng một dòng
+// chữ hai lần, lần đầu lấy nửa trên của chữ, lần sau lấy nửa dưới.
+void TerminalEncoder::writeBar(std::string &out, const FrameBuffer &frame, bool status, int row, int left, int usedColumns) {
+  const int width = usedColumns / 2;
+  std::vector<Cell> line(width);
+  for (const float anchor : {0.0f, 0.5f, 1.0f}) {
+    std::vector<Cell> group; // những dòng cùng canh một bên thì nối đuôi nhau
+    for (const Caption &caption : frame.getCaptions()) {
+      if (caption.status != status || caption.anchor != anchor || caption.text.empty())
+        continue;
+      if (!group.empty())
+        group.resize(group.size() + 3);
+      for (const char32_t letter : caption.text)
+        group.push_back({letter, caption.color, {}});
+    }
+    const int length = std::min(static_cast<int>(group.size()), width);
+    const int start = static_cast<int>((width - length) * anchor);
+    std::copy_n(group.begin(), length, line.begin() + start);
+  }
+  std::vector<Cell> &shown = shownBars[status ? 0 : 1];
+  if (line == shown)
+    return;
+  shown = line;
+  for (int half = 0; half < 2; half++) {
+    out += "\x1b[" + std::to_string(row + half) + ";1H" + (half == 0 ? "\x1b#3" : "\x1b#4") + "\x1b[0m";
+    out += "\x1b[" + std::to_string(row + half) + ';' + std::to_string(left / 2 + 1) + 'H';
+    Color front;
+    bool colored = false;
+    for (const Cell &cell : line) {
+      if (cell.glyph != ' ' && (!colored || front != cell.front)) {
+        appendColor(out, "\x1b[38;2;", cell.front);
+        front = cell.front;
+        colored = true;
+      }
+      appendLetter(out, cell.glyph);
+    }
+  }
+}
+
 std::string TerminalEncoder::encode(const FrameBuffer &frame, int columns, int rows,
-                                    TerminalMode mode, bool captions) {
+                                    TerminalMode mode) {
   std::string out;
   const bool restart = columns != this->columns || rows != this->rows ||
                        mode != this->mode || cells.empty();
@@ -219,12 +257,22 @@ std::string TerminalEncoder::encode(const FrameBuffer &frame, int columns, int r
   const int usedColumns = std::clamp(static_cast<int>(frame.getWidth() * scale + 0.5f), 1, columns);
   const int usedRows = std::clamp(static_cast<int>(frame.getHeight() * scale / 2 + 0.5f), 1, rows);
   const int left = (columns - usedColumns) / 2, top = (rows - usedRows) / 2;
-  area[0] = left, area[1] = top, area[2] = usedColumns, area[3] = usedRows;
+  // Ô chữ nhỏ quá thì chữ in trong hình không đọc nổi. Khi đó in ở dải đen trên và dưới hình, cỡ gấp đôi.
+  const bool bars = usedColumns > LARGE_CELLS && top >= 2 && rows - top - usedRows >= 2;
+  if (restart)
+    for (int row = 1; row <= rows; row++) // dòng nào từng to gấp đôi thì trả về cỡ thường
+      out += "\x1b[" + std::to_string(row) + ";1H\x1b#5";
+  if (restart)
+    shownBars[0].clear(), shownBars[1].clear();
+  if (bars) {
+    writeBar(out, frame, true, top - 1, left, usedColumns);
+    writeBar(out, frame, false, top + usedRows + 1, left, usedColumns);
+  }
 
   // chữ in nguyên dạng, mỗi đầu chừa một ô trống cho khỏi dính vào hình
   std::vector<Cell> written;
   std::vector<char> covered;
-  if (captions && !frame.getCaptions().empty()) {
+  if (!bars && !frame.getCaptions().empty()) {
     written.resize(static_cast<size_t>(usedColumns) * usedRows);
     covered.resize(written.size());
     for (const Caption &caption : frame.getCaptions()) {
@@ -337,7 +385,6 @@ private:
   HWND window;
   std::vector<Face> faces; // từ to tới nhỏ
   RECT place{};            // cửa sổ nằm ở đâu, tính cả viền
-  int cellWidth = 0, cellHeight = 0; // cỡ ô chữ đang dùng
 
   static int rowsOf(int height) { return (height + 1) / 2; } // mỗi ô chứa hai điểm chồng nhau
 
@@ -431,8 +478,6 @@ public:
       room = now;
     const Face &face = *largest(width, height, room.right - room.left - frameWidth, room.bottom - room.top - frameHeight);
     setFont(face.size);
-    cellWidth = face.width;
-    cellHeight = face.height;
     if (!wide)
       for (int i = 0; i < 20; i++) { // đổi chữ xong console tự co giãn cửa sổ, có khi muộn hơn mình
         SetWindowPos(window, nullptr, room.left, room.top, room.right - room.left, room.bottom - room.top, SWP_NOZORDER | SWP_NOACTIVATE);
@@ -449,8 +494,6 @@ public:
       }
     return 2.0f * face.width / face.height;
   }
-
-  std::pair<int, int> getCell() const { return {cellWidth, cellHeight}; }
 
   // Vừa đổi cỡ chữ xong console còn tự chỉnh lại cửa sổ một hai lần nữa, nên ngay sau đó phải canh thêm một lúc
   void hold() const {
@@ -519,7 +562,6 @@ void TerminalDisplay::sendFrames() {
   TerminalEncoder encoder;
   FrameBuffer frame;
   std::optional<ConsoleFit> console;
-  CaptionCover cover;
   std::chrono::steady_clock::time_point holdUntil;
   int fittedWidth = 0, fittedHeight = 0;
   while (true) {
@@ -555,18 +597,9 @@ void TerminalDisplay::sendFrames() {
       columns = info.srWindow.Right - info.srWindow.Left + 1;
       rows = info.srWindow.Bottom - info.srWindow.Top + 1;
     }
-    // ô chữ còn to thì in luôn bằng ký tự, nhỏ quá thì viết đè lên bằng phông thường
-    const bool covered = console && frame.getWidth() > LARGE_CELLS;
-    const std::string text = encoder.encode(frame, columns, rows, mode, !covered);
+    const std::string text = encoder.encode(frame, columns, rows, mode);
     if (!closing)
       send(text);
-    if (covered && !closing) {
-      const auto area = encoder.getArea();
-      const auto [cellWidth, cellHeight] = console->getCell();
-      cover.show(classicConsole(), frame, {area.left * cellWidth, area.top * cellHeight, area.columns * cellWidth, area.rows * cellHeight});
-    } else {
-      cover.hide();
-    }
     shownFrames++;
   }
 }

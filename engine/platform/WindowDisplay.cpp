@@ -205,7 +205,7 @@ void WindowDisplay::show(const FrameBuffer &frame) {
   PatBlt(dc, 0, top + h, client.right, client.bottom - top - h, BLACKNESS);
   PatBlt(dc, 0, top, left, h, BLACKNESS);
   PatBlt(dc, left + w, top, client.right - left - w, h, BLACKNESS);
-  impl->captions.write(dc, frame, left, top, static_cast<float>(scale), static_cast<float>(scale), std::max(14, h / 36), true);
+  impl->captions.write(dc, frame, left, top, static_cast<float>(scale), static_cast<float>(scale), std::max(14, h / 36));
   BitBlt(screen, 0, 0, client.right, client.bottom, dc, 0, 0, SRCCOPY);
   ReleaseDC(impl->window, screen);
   shownFrames++;
