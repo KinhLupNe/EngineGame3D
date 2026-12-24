@@ -13,7 +13,10 @@
 struct Resolution {
   int width, height;
 };
-inline constexpr Resolution RESOLUTIONS[] = {{160, 90}, {240, 134}, {320, 180}, {400, 224}, {532, 300}};
+inline constexpr Resolution RESOLUTIONS[] = {{160, 90}, {240, 134}, {320, 180}, {464, 260}};
+
+// cửa sổ game chiếm tối đa mấy phần tám màn hình, mỗi chiều
+inline constexpr int SCREEN_SHARE = 7;
 
 class Display {
 protected:

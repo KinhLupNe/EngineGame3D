@@ -394,7 +394,7 @@ private:
     GetWindowRect(window, &outer);
     GetClientRect(window, &client);
     const int frameWidth = outer.right - outer.left - client.right, frameHeight = outer.bottom - outer.top - client.bottom;
-    const int roomWidth = work.right - work.left - frameWidth - 16, roomHeight = work.bottom - work.top - frameHeight - 16;
+    const int roomWidth = (work.right - work.left - frameWidth) * SCREEN_SHARE / 8, roomHeight = (work.bottom - work.top - frameHeight) * SCREEN_SHARE / 8;
     int width = 0, height = 0; // vừa đủ chứa hình to nhất trong các mức
     for (const Resolution &one : RESOLUTIONS)
       if (const Face *face = largest(one.width, one.height, roomWidth, roomHeight)) {

@@ -177,7 +177,7 @@ Engine tự đoán chất từ màu, độ bóng, độ trong, độ tự sáng 
 
 Góc trên bên trái luôn ghi số hình/giây, `F1`, `F2`, `F6` đang ở chế độ nào, và đang vẽ bằng CPU hay GPU (vẽ thường là CPU, path tracing là GPU). Tắt được trong bảng Cài đặt.
 
-Bấm `F2` trong game để tăng dần 160x90, 240x134, 320x180, 400x224, 532x300 rồi quay về đầu, càng nét càng chậm, hoặc mở bằng `--size=320x180`. Thêm `--hour=21` để bắt đầu lúc 21 giờ trong game. Thêm `--mute` để tắt tiếng. Thêm `--here` nếu muốn chơi ngay trong terminal đang gõ lệnh, khi đó hình tự co cho vừa nên sẽ thô hơn.
+Bấm `F2` trong game để tăng dần 160x90, 240x134, 320x180, 464x260 rồi quay về đầu, càng nét càng chậm, hoặc mở bằng `--size=320x180`. Thêm `--hour=21` để bắt đầu lúc 21 giờ trong game. Thêm `--mute` để tắt tiếng. Thêm `--here` nếu muốn chơi ngay trong terminal đang gõ lệnh, khi đó hình tự co cho vừa nên sẽ thô hơn.
 
 | Phím | Việc |
 |---|---|

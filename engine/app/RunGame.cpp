@@ -487,7 +487,7 @@ static void play(const GameConfig &config, Engine &engine, std::unique_ptr<Game>
     engine.render.drawFrame();
     {
       ProfileScope scope("chữ và ảnh");
-      engine.render.getFrameBuffer().startCaptions(!displays.empty() && (!terminal || frame.getWidth() <= (terminal->showsLetters() ? 320 : 240)));
+      engine.render.getFrameBuffer().startCaptions(!displays.empty() && (!terminal || frame.getWidth() <= 240));
       Canvas canvas(engine.render.getFrameBuffer());
       if (!photo.isActive())
         guarded("draw", [&] { game->draw(engine, canvas); });

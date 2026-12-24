@@ -168,7 +168,7 @@ static RECT windowPlace(int width, int height) {
   RECT frame{};
   AdjustWindowRectExForDpi(&frame, WS_OVERLAPPEDWINDOW, FALSE, 0, GetDpiForSystem());
   const int frameWidth = frame.right - frame.left, frameHeight = frame.bottom - frame.top;
-  const int roomWidth = work.right - work.left - frameWidth - 16, roomHeight = work.bottom - work.top - frameHeight - 16;
+  const int roomWidth = (work.right - work.left - frameWidth) * SCREEN_SHARE / 8, roomHeight = (work.bottom - work.top - frameHeight) * SCREEN_SHARE / 8;
   int bestWidth = 0, bestHeight = 0;
   const auto include = [&](int w, int h) {
     const int scale = std::max(1, std::min(roomWidth / w, roomHeight / h));
