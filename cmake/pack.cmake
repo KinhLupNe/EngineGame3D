@@ -13,6 +13,22 @@ if (EXISTS ${GAME}/assets) # chép từ mã nguồn, thư mục build có thể 
     file(COPY ${GAME}/assets DESTINATION ${OUT} REGEX "\\.(cu[0-9]*|tmp)$" EXCLUDE)
 endif ()
 
+# Terminal vẽ bằng GPU, lấy từ Windows Terminal trên máy viết game. Gửi kèm thì máy người chơi nào
+# cũng dùng đúng nó, khỏi phải cài Windows Terminal.
+if (EXISTS ${BUILD}/games/${NAME}/gpu-console/OpenConsole.exe)
+    file(COPY ${BUILD}/games/${NAME}/gpu-console/OpenConsole.exe DESTINATION ${OUT}/gpu-console)
+else ()
+    execute_process(COMMAND powershell -NoProfile -Command
+            "(Get-AppxPackage Microsoft.WindowsTerminal | Where-Object { [version]$_.Version -ge [version]'1.24' } | Select-Object -First 1).InstallLocation"
+            OUTPUT_VARIABLE TERMINAL OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+    if (TERMINAL AND EXISTS "${TERMINAL}/OpenConsole.exe")
+        file(MAKE_DIRECTORY ${OUT}/gpu-console)
+        file(COPY_FILE "${TERMINAL}/OpenConsole.exe" ${OUT}/gpu-console/OpenConsole.exe)
+    else ()
+        message(WARNING "Máy này không có Windows Terminal từ 1.24, nên bản gửi đi không kèm terminal vẽ bằng GPU")
+    endif ()
+endif ()
+
 # giấy phép của các thư viện đòi phải đi kèm
 file(COPY ${ROOT}/THIRD_PARTY.md DESTINATION ${OUT}/licenses)
 file(GLOB LICENSES ${ROOT}/third_party/*/LICENSE*)

@@ -349,30 +349,41 @@ void TerminalDisplay::setTitle(const std::wstring &title) { SetConsoleTitleW(tit
 // tên riêng để cài đặt bên dưới chỉ áp dụng cho console của game
 static wchar_t CONSOLE_NAME[] = L"EngineGame3D";
 
-// Windows không cho chạy thẳng file nằm trong thư mục của Windows Terminal, nên chép ra cạnh
-// file chạy của game. Bản đã chép mà còn giống thì dùng lại. Rỗng nếu không chép được.
-static std::wstring copyConsole(const std::filesystem::path &source) {
+// Console vẽ bằng GPU nằm cạnh file chạy của game. Bản gửi cho người chơi có sẵn nó.
+static std::filesystem::path ownConsole() {
   wchar_t program[MAX_PATH];
   GetModuleFileNameW(nullptr, program, MAX_PATH);
-  const auto folder = std::filesystem::path(program).parent_path() / "gpu-console";
-  const auto target = folder / "OpenConsole.exe";
-  std::error_code error;
-  std::filesystem::create_directories(folder, error);
-  const auto wanted = std::filesystem::file_size(source, error);
-  if (error)
-    return L"";
-  if (std::filesystem::file_size(target, error) != wanted || error) {
-    error.clear();
-    std::filesystem::copy_file(source, target, std::filesystem::copy_options::overwrite_existing,
-                               error);
-    if (error)
-      return L"";
-  }
-  return target.wstring();
+  return std::filesystem::path(program).parent_path() / "gpu-console" / "OpenConsole.exe";
 }
 
-// Console đi kèm Windows Terminal, rỗng nếu máy không có hoặc bản quá cũ
+// Windows không cho chạy thẳng file nằm trong thư mục của Windows Terminal, nên chép ra cạnh
+// file chạy của game. Rỗng nếu không chép được.
+static std::wstring copyConsole(const std::filesystem::path &source) {
+  const auto target = ownConsole();
+  auto half = target;
+  half += ".tmp"; // chép xong mới đổi tên, tắt máy giữa chừng cũng không để lại file dở
+  std::error_code error;
+  std::filesystem::create_directories(target.parent_path(), error);
+  std::filesystem::copy_file(source, half, std::filesystem::copy_options::overwrite_existing, error);
+  if (!error)
+    std::filesystem::rename(half, target, error);
+  return error ? L"" : target.wstring();
+}
+
+// Console phải cùng loại với Windows. Windows chạy chip ARM giả lập được game, còn console thì không.
+static bool isArmWindows() {
+  USHORT process = 0, machine = 0;
+  return IsWow64Process2(GetCurrentProcess(), &process, &machine) && machine == IMAGE_FILE_MACHINE_ARM64;
+}
+
+// Lấy bản đi kèm game, không có thì mượn của Windows Terminal trong máy. Rỗng nếu cả hai đều không
+// có, hoặc Windows Terminal quá cũ.
 static std::wstring findGpuConsole() {
+  std::error_code error;
+  if (isArmWindows())
+    return L"";
+  if (const auto own = ownConsole(); std::filesystem::file_size(own, error) > 0 && !error)
+    return own.wstring();
   const wchar_t *family = L"Microsoft.WindowsTerminal_8wekyb3d8bbwe";
   UINT32 count = 0, length = 0;
   if (GetPackagesByPackageFamily(family, &count, nullptr, &length, nullptr) !=
@@ -410,9 +421,13 @@ static bool startConsole(const std::wstring &console, const std::wstring &argume
   if (!CreateProcessW(nullptr, command.data(), nullptr, nullptr, FALSE, CREATE_NEW_CONSOLE,
                       nullptr, nullptr, &startup, &process))
     return false;
+  // máy thiếu thứ gì đó thì console chết ngay lúc nạp, khi ấy còn kịp mở bằng cách khác
+  DWORD code = 0;
+  const bool broken = WaitForSingleObject(process.hProcess, 700) == WAIT_OBJECT_0 &&
+                      GetExitCodeProcess(process.hProcess, &code) && code >= 0xC0000000;
   CloseHandle(process.hThread);
   CloseHandle(process.hProcess);
-  return true;
+  return !broken;
 }
 
 bool openOwnTerminal(const std::wstring &arguments) {

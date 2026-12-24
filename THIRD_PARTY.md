@@ -50,6 +50,10 @@ Nhân vật hiệp sĩ và các động tác, `games/physics_demo/assets/knight.
 
 Lấy từ https://github.com/KayKit-Game-Assets/KayKit-Character-Pack-Adventures-1.0
 
+## Windows Terminal (OpenConsole)
+
+Console vẽ chữ bằng GPU, `OpenConsole.exe` trong thư mục `gpu-console` của bản đóng gói. Không nằm trong mã nguồn, `build.cmd pack` chép từ Windows Terminal trên máy. Tác giả Microsoft, giấy phép MIT, xem `third_party/windows-terminal/LICENSE`. Mã nguồn: https://github.com/microsoft/terminal. Microsoft cũng phát hành nó để đóng kèm phần mềm khác: https://www.nuget.org/packages/Microsoft.Windows.Console.ConPTY
+
 ## Tài liệu tham khảo
 
 - Cách kéo lưới theo xương: https://github.khronos.org/glTF-Tutorials/gltfTutorial/gltfTutorial_020_Skins.html
