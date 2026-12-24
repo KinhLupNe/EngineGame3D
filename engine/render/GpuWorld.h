@@ -67,7 +67,8 @@ struct GpuDecal {
 };
 
 struct GpuImage {
-  uint32_t first, side, kind, pad; // kind: 0 kín, 1 thủng lỗ, 2 trong mờ
+  // kind: 0 kín, 1 thủng lỗ, 2 trong mờ. levels: có mấy bản thu nhỏ, nằm nối tiếp nhau từ first, bản đầu là ảnh gốc
+  uint32_t first, side, kind, levels;
 };
 
 struct GpuSky {
@@ -110,6 +111,7 @@ private:
     std::shared_ptr<Watch> watch;
     int shape = 0;
     Mat4 matrix, oldMatrix, normalMatrix;
+    TreePoint planted{}; // nằm ở đâu lúc cây bắt đầu dựng
     bool moved = false;
     uint32_t owner = 0;
     std::vector<uint32_t> slots; // tam giác thứ i nằm ở đâu trong facets, trống là đang ở cây nhỏ
@@ -146,9 +148,12 @@ private:
   void write(const Object &object, uint32_t triangle, uint32_t slot, bool withOld);
   GpuFacet facetOf(const Object &object, uint32_t triangle, bool old) const;
   void clearSlots(Object &object);
-  std::unique_ptr<Job> collect() const;
+  bool hasStrayed(const Object &object) const;
+  std::unique_ptr<Job> collect();
   void adopt(Job &done);
   void refit(bool everything);
+  bool allClean(uint32_t first) const;
+  template <typename Work> void eachTriangle(const std::vector<Object *> &list, Work work);
   void buildExtra(const std::vector<Object *> &waiting);
 
 public:

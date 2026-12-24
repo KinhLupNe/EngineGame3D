@@ -679,6 +679,37 @@ static void testWater() {
   check("nước: bờ cao thì không trèo được", blocked.isSwimming() && blocked.getPosition().y < 3.5f);
 }
 
+// Vật chồng khít một chỗ rồi văng đi xa thì hộp của cây không được phình theo, không thì tia nào cũng vướng
+static void testTreeStaysTight() {
+  Scene scene;
+  FragmentShader shader;
+  const auto cube = std::make_shared<Mesh>(Mesh::createBox(Vec3(1, 1, 1)));
+  std::deque<Model> things;
+  for (int i = 0; i < 40; i++) // chồng khít nhau
+    scene.addModel(&things.emplace_back(Vec3(), cube));
+  for (int i = 0; i < 40; i++) // rải rác
+    scene.addModel(&things.emplace_back(Vec3(i * 3.0f, 0, 5), cube));
+  GpuWorld world;
+  const auto worst = [&] { // lá to nhất và rộng nhất
+    world.update(scene, shader, Sky(), 0, 0);
+    std::pair<uint32_t, float> most{0u, 0.0f};
+    for (const TreeNode &node : world.nodes.items)
+      if (node.count > 0 && node.low.x < 1e29f) {
+        const Vec3 size(node.high.x - node.low.x, node.high.y - node.low.y, node.high.z - node.low.z);
+        most = {(std::max)(most.first, node.count), (std::max)({most.second, size.x, size.y, size.z})};
+      }
+    return most;
+  };
+  const auto before = worst();
+  float widest = 0;
+  for (int turn = 0; turn < 40; turn++) {
+    things[turn].position = Vec3(100, 50, turn * 4.0f); // mỗi khung một vật nhảy đi
+    widest = (std::max)(widest, worst().second);
+  }
+  check("cây dò tia: vật chồng khít cũng không dồn vào một lá", before.first <= 4);
+  check("cây dò tia: vật nhảy đi xa thì hộp không phình", widest < 4);
+}
+
 // Vẽ thường, không dò tia: gương và thủy tinh vẫn phải soi được vật đang nằm trong khung hình
 static void testReflections() {
   Render render(160, 90);
@@ -842,7 +873,7 @@ int main() {
       {"vật lý", testPhysicsEdges}, {"nhân vật", testCharacter}, {"màn chuyển động", testStageMotion}, {"hành vi", testBehaviors},
       {"ván lưu", testProgress}, {"phím", testInput}, {"tiếng", testVoices}, {"động tác đè", testOverlay},
       {"lật gương", testMirror}, {"chỉnh số", testTuning}, {"cùng ánh sáng", testSameLight}, {"khói và kính", testSmokeBehindGlass},
-      {"nước", testWater}, {"phản chiếu", testReflections}, {"bóng đèn", testLampShadowReuse}, {"cửa sổ công cụ", testToolWindows}};
+      {"nước", testWater}, {"phản chiếu", testReflections}, {"cây dò tia", testTreeStaysTight}, {"bóng đèn", testLampShadowReuse}, {"cửa sổ công cụ", testToolWindows}};
   for (const auto &[name, test] : TESTS)
     try {
       test();

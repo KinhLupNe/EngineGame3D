@@ -55,6 +55,7 @@ void Render::drawFrame(bool plain) {
     drawLive(view);
     return;
   }
+  glassDepth.clear();
   assignDecals(view);
   {
     ProfileScope scope("trời che khuất");
@@ -180,13 +181,14 @@ void Render::prepareMirrors() {
   mirrorReady = true;
 }
 
-Vec3 Render::castMirror(Vec3 position, Vec3 way, int bounces) const {
+Vec3 Render::castMirror(Vec3 position, Vec3 way, int bounces, const View &view) const {
   Vec3 result, filter(1, 1, 1);
   const auto times = [](const Vec3 &a, const Vec3 &b) { return Vec3(a.x * b.x, a.y * b.y, a.z * b.z); };
-  float travelled = 0;
+  const Vec3 gone = position - view.position;
+  float travelled = std::sqrt(Vec3::multi(gone, gone));
   for (int panes = 0; bounces > 0;) {
     Reflector::Hit hit;
-    if (!reflector->cast(position, way, hit))
+    if (!reflector->cast(position, way, travelled, view.pixelSize, hit))
       return result + times(filter, LightMath::linearOf(sky.at(way)));
     travelled += hit.distance;
     // cùng công thức với shade, bỏ bớt những thứ khó nhận ra trong gương
@@ -291,6 +293,8 @@ bool Render::startLive() {
 }
 
 void Render::drawLive(const View &view) {
+  if (mist > 0)
+    measureGlass(view);
   lightMist(view); // card đang dò tia, CPU rảnh
   {
     ProfileScope scope("chờ card dò tia");
@@ -1040,6 +1044,17 @@ void Render::rasterizePolygon(const ClipPolygon &polygon, uint32_t face, const V
   }
 }
 
+void Render::measureGlass(const View &view) {
+  glassDepth.assign(surfaces.size(), 2);
+  const Tile whole = Tile::part(0, 1, 1, view.width, view.height);
+  for (const Translucent &item : translucents)
+    if (!GpuWorld::isVeil(*faces[item.face].model))
+      rasterizePolygon(item.polygon, item.face, view, whole, [&](int x, int y, const Surface &surface) {
+        float &nearest = glassDepth[static_cast<size_t>(y) * view.width + x];
+        nearest = (std::min)(nearest, surface.depth);
+      });
+}
+
 const Texel &Render::texelAt(const Face &face, const Surface &surface, float distance,
                              float slant, const View &view) {
   const Vec2 *uv = &face.model->mesh->cornerUVs[face.firstIndex];
@@ -1201,7 +1216,7 @@ Render::Glow Render::shade(int x, int y, const Surface &surface, const View &vie
     if (bounceStrength > 0)
       around = around + bounce.at(position, back) * bounced;
     if (mirrorReady && look.mirror) {
-      around = castMirror(position + normal * 0.002f, back, 3);
+      around = castMirror(position + normal * 0.002f, back, 3, view);
     } else if (canReflect && look.gloss >= MIRROR) {
       float sure;
       const Vec3 image = lookFrom(position, back, view, false, sure);

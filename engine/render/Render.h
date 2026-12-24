@@ -218,6 +218,7 @@ private:
   float mist = 0;
   bool matters = false;
   std::vector<MistCell> mistCells, mistSoft;
+  std::vector<float> glassDepth; // độ sâu tới mặt kính gần nhất, trống là không cần tới
 
   // tìm chỗ đứng và quả cầu bao quanh của mọi model, vật nào không cần tới thì bỏ sớm
   void poseModels(const View &view);
@@ -242,7 +243,7 @@ private:
   void prepareMirrors();
 
   // Dò tia từ mặt gương thật, thấy gương khác thì soi tiếp, nhiều nhất là bounces lần
-  Vec3 castMirror(Vec3 position, Vec3 way, int bounces) const;
+  Vec3 castMirror(Vec3 position, Vec3 way, int bounces, const View &view) const;
 
   // cảnh xung quanh ở hướng này khi không soi được gì: trời, và phần dưới chân trời lấy áng chừng
   Vec3 surroundings(const Vec3 &way, float gloss) const;
@@ -303,6 +304,9 @@ private:
   void lightMist(const View &view);
 
   void drawMist(const View &view);
+
+  // Lúc dò tia, kính đã nằm sẵn trong hình, nên sương chỉ được phủ từ mắt tới mặt kính
+  void measureGlass(const View &view);
 
   float lengthAt(int x, int y, const View &view) const;
 

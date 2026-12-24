@@ -37,7 +37,8 @@ static float alike(float a, float b) {
 
 // từ mắt tới vật ở điểm ảnh này
 float Render::lengthAt(int x, int y, const View &view) const {
-  const float depth = surfaces[static_cast<size_t>(y) * view.width + x].depth;
+  const size_t cell = static_cast<size_t>(y) * view.width + x;
+  const float depth = glassDepth.empty() ? surfaces[cell].depth : (std::min)(surfaces[cell].depth, glassDepth[cell]);
   const Vec3 ray = view.rayAt(x, y);
   return depth > 1 ? 1e6f : distanceAt(depth, view) * std::sqrt(Vec3::multi(ray, ray)); // trên 1 là trời
 }

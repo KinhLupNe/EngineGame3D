@@ -191,6 +191,7 @@ private:
   std::array<SpotLight, 4> beams{SpotLight{Vec3(), Vec3(0, -1, 0), 0.3f, 20, Vec3(1, 0.25f, 0.5f), 0, 0.5f}, SpotLight{Vec3(), Vec3(0, -1, 0), 0.3f, 20, Vec3(0.25f, 0.7f, 1), 0, 0.5f},
                                  SpotLight{Vec3(), Vec3(0, -1, 0), 0.3f, 20, Vec3(0.35f, 1, 0.5f), 0, 0.5f}, SpotLight{Vec3(), Vec3(0, -1, 0), 0.3f, 20, Vec3(1, 0.7f, 0.25f), 0, 0.5f}};
   Vec3 dance; // quả cầu gương treo ở đây
+  Model *mirrorBall = nullptr;
   std::array<Model, 4> shafts; // tia sáng nhìn thấy được của từng đèn quét
   std::array<Particles, 5> aurora;
   Particles trail, motes;
@@ -308,6 +309,7 @@ private:
       one.drop = dice.between(0.6f, 0.95f) * size;
       one.phase = angle * 3;
       one.bulb.mesh = smallBall;
+      one.bulb.position = one.anchor - Vec3(0, one.drop, 0);
       one.bulb.scale = Vec3(0.17f, 0.21f, 0.17f);
       one.bulb.color = color;
       one.bulb.glow = 1.6f;
@@ -653,6 +655,7 @@ private:
     }
     Orbiter &one = orbiters.emplace_back();
     one.orb.mesh = smallBall;
+    one.orb.position = center;
     one.orb.scale = Vec3(0.11f, 0.11f, 0.11f);
     one.orb.color = paler(tint);
     one.orb.glow = 2;
@@ -1086,6 +1089,7 @@ private:
     // quả cầu gương treo giữa sân, bốn chùm đèn màu quét quanh
     dance = Vec3(46, 33.2f, -182);
     Model &mirror = ball(dance, 1.15f, Stuff::CHROME, {}, false);
+    mirrorBall = &mirror;
     floaters.emplace_back(&mirror, dance, 0.4f);
     for (SpotLight &beam : beams) {
       beam.setPosition(dance - Vec3(0, 1.3f, 0));
@@ -1935,6 +1939,7 @@ private:
       const float angle = clock * 0.9f + i * PI / 2;
       const Vec3 aim = Vec3(std::sin(angle), -1.15f - 0.3f * std::sin(clock * 0.7f + i), std::cos(angle)).normalize();
       beams[i].setAim(aim);
+      beams[i].setPosition(mirrorBall->position - Vec3(0, 1.3f, 0)); // quả cầu nhấp nhô thì đèn đi theo, kẻo chui vào trong nó
       beams[i].setIntensity(night * 3.2f);
       const Vec3 up = aim * -1, side = (Vec3(0, 1, 0) * up).normalize();
       shafts[i].visible = night > 0.05f;

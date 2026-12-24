@@ -128,7 +128,7 @@ target_link_libraries(engine PRIVATE imgui)
 find_program(FXC fxc HINTS "$ENV{WindowsSdkVerBinPath}/x64" "$ENV{WindowsSdkDir}/bin/$ENV{WindowsSDKVersion}/x64" REQUIRED)
 set(TRACER_SHADER ${CMAKE_SOURCE_DIR}/engine/render/shaders/PathTracer.hlsl)
 file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/generated/shaders)
-foreach (STAGE Trace Gather Prepare Smooth Finish)
+foreach (STAGE Trace TraceLive Gather Prepare Smooth Finish)
     set(SHADER_HEADER ${CMAKE_BINARY_DIR}/generated/shaders/${STAGE}.h)
     add_custom_command(OUTPUT ${SHADER_HEADER}
             COMMAND ${FXC} /nologo /T cs_5_0 /O3 /E ${STAGE} /Vn ${STAGE}Code /Fh ${SHADER_HEADER} ${TRACER_SHADER}

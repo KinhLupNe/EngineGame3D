@@ -40,6 +40,9 @@ public:
   // ảnh gốc, dòng đầu là dòng trên cùng
   const std::vector<Texel> &getTexels() const { return levels[0]; }
 
+  // bản thu nhỏ thứ level, 0 là ảnh gốc
+  const std::vector<Texel> &getLevel(int level) const { return levels[level]; }
+
   // Không ảnh nào khác trùng số này, kể cả ảnh đã hủy từng nằm ở cùng địa chỉ
   uint64_t getId() const { return id; }
 

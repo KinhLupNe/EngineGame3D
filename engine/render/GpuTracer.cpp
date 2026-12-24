@@ -15,6 +15,7 @@
 #include "shaders/Prepare.h"
 #include "shaders/Smooth.h"
 #include "shaders/Trace.h"
+#include "shaders/TraceLive.h"
 #pragma comment(lib, "d3d11.lib")
 #pragma comment(lib, "dxgi.lib")
 
@@ -26,7 +27,7 @@ namespace {
 struct Card {
   ComPtr<ID3D11Device> device;
   ComPtr<ID3D11DeviceContext> context;
-  ComPtr<ID3D11ComputeShader> trace, gather, prepare, smooth, finish;
+  ComPtr<ID3D11ComputeShader> trace, traceLive, gather, prepare, smooth, finish;
   std::string name;
   bool ready = false;
 
@@ -54,7 +55,7 @@ struct Card {
       const auto make = [&](const BYTE *code, size_t size, ComPtr<ID3D11ComputeShader> &out) {
         return SUCCEEDED(device->CreateComputeShader(code, size, nullptr, &out));
       };
-      if (!make(TraceCode, sizeof(TraceCode), trace) || !make(GatherCode, sizeof(GatherCode), gather) ||
+      if (!make(TraceCode, sizeof(TraceCode), trace) || !make(TraceLiveCode, sizeof(TraceLiveCode), traceLive) || !make(GatherCode, sizeof(GatherCode), gather) ||
           !make(PrepareCode, sizeof(PrepareCode), prepare) || !make(SmoothCode, sizeof(SmoothCode), smooth) ||
           !make(FinishCode, sizeof(FinishCode), finish))
         continue;
@@ -178,7 +179,7 @@ bool GpuView::sameEye(const GpuView &o) const {
 struct GpuTracer::Impl {
   Card &card;
   Buffer nodes, facets, oldFacets, details, looks, lamps, decals, images, texels, linearOf;
-  Buffer fresh, tint, bare, was, guide[2], sum[2], sumTint[2], sumBare[2], soft[2], picture;
+  Buffer fresh, tint, bare, was, clean, guide[2], sum[2], sumTint[2], sumBare[2], soft[2], picture;
   ComPtr<ID3D11Buffer> constants, staging;
   Frame frame{};
   GpuView last{};
@@ -189,7 +190,7 @@ struct GpuTracer::Impl {
   uint32_t seed = 0;
   int passes = 0;
   float samples = 1;    // tự chỉnh theo sức của card
-  int fewer = 0;        // một tia mà card vẫn không kịp thì bớt việc: 1 là chỉ dò nửa số điểm ảnh, 2 trở lên là bớt cả lần nảy
+  int fewer = 0;        // một tia mà card vẫn không kịp thì bớt việc: bóng mềm và ánh hắt chỉ dò cho một nửa (1) hay một phần tư (2) số điểm ảnh
   int patience = 0;     // đổi rồi thì chờ một lúc xem sao, khỏi nhấp nháy qua lại
   std::vector<uint32_t> shown;
   int width = 0, height = 0;
@@ -232,7 +233,7 @@ struct GpuTracer::Impl {
     const UINT count = static_cast<UINT>(w) * h;
     ID3D11Device *device = card.device.Get();
     bool good = fresh.create(device, 16, count, nullptr) && tint.create(device, 16, count, nullptr) &&
-                bare.create(device, 16, count, nullptr) && was.create(device, 16, count, nullptr) &&
+                bare.create(device, 16, count, nullptr) && was.create(device, 16, count, nullptr) && clean.create(device, 16, count, nullptr) &&
                 picture.create(device, 4, count, nullptr);
     for (int i = 0; i < 2; i++) {
       good = good && guide[i].create(device, 16, count, nullptr) && sum[i].create(device, 16, count, nullptr) &&
@@ -261,22 +262,21 @@ struct GpuTracer::Impl {
     const Buffer *buffer;
   };
 
-  void run(ID3D11ComputeShader *shader, std::initializer_list<Bind> inputs, std::initializer_list<const Buffer *> outputs,
-           int across = 0) { // across: bao nhiêu luồng theo chiều ngang, 0 là mỗi điểm ảnh một luồng
+  void run(ID3D11ComputeShader *shader, std::initializer_list<Bind> inputs, std::initializer_list<const Buffer *> outputs) {
     ID3D11DeviceContext *context = card.context.Get();
-    ID3D11UnorderedAccessView *writes[5] = {};
+    ID3D11UnorderedAccessView *writes[6] = {};
     UINT count = 0;
     for (const Buffer *output : outputs)
       writes[count++] = output->write.Get();
     for (const Bind &input : inputs)
       context->CSSetShaderResources(input.slot, 1, input.buffer->read.GetAddressOf());
-    context->CSSetUnorderedAccessViews(0, 5, writes, nullptr);
+    context->CSSetUnorderedAccessViews(0, 6, writes, nullptr);
     context->CSSetShader(shader, nullptr, 0);
-    context->Dispatch(((across ? across : width) + 7) / 8, (height + 7) / 8, 1);
+    context->Dispatch((width + 7) / 8, (height + 7) / 8, 1);
     // gỡ ra ngay, vì bước sau đọc đúng thứ bước này vừa ghi
-    ID3D11UnorderedAccessView *none[5] = {};
+    ID3D11UnorderedAccessView *none[6] = {};
     ID3D11ShaderResourceView *nothing[14] = {};
-    context->CSSetUnorderedAccessViews(0, 5, none, nullptr);
+    context->CSSetUnorderedAccessViews(0, 6, none, nullptr);
     context->CSSetShaderResources(0, 14, nothing);
   }
 
@@ -409,15 +409,15 @@ bool GpuTracer::submit(const GpuView &view, float milliseconds, int fixedSamples
     d.fewer = 0;
   } else if (d.patience > 0) {
     d.patience--;
-  } else if (d.samples < 1.05f && d.milliseconds > milliseconds * 1.5f && view.bounces - d.fewer > 1) {
+  } else if (d.samples < 1.05f && d.milliseconds > milliseconds * 1.3f && d.fewer < 2) {
     d.fewer++;
     d.patience = 20;
   } else if (d.fewer > 0 && d.milliseconds < milliseconds * 0.75f) {
     d.fewer--;
     d.patience = 90;
   }
-  f.thin = d.fewer > 0;
-  f.bounces = view.bounces - (std::max)(0, d.fewer - 1);
+  f.thin = d.fewer;
+  f.bounces = view.bounces;
   f.smoothing = view.smooth;
   f.live = view.live;
   f.pixelSize = 2 * view.halfHeight / view.height;
@@ -438,9 +438,9 @@ bool GpuTracer::submit(const GpuView &view, float milliseconds, int fixedSamples
   d.sendFrame();
   context->CSSetConstantBuffers(0, 1, d.constants.GetAddressOf());
   const int now = d.turn, before = 1 - d.turn;
-  d.run(d.card.trace.Get(), {{0, &d.nodes}, {1, &d.facets}, {2, &d.details}, {3, &d.lamps}, {4, &d.images}, {5, &d.texels},
+  d.run(view.live ? d.card.traceLive.Get() : d.card.trace.Get(), {{0, &d.nodes}, {1, &d.facets}, {2, &d.details}, {3, &d.lamps}, {4, &d.images}, {5, &d.texels},
                              {6, &d.linearOf}, {7, &d.looks}, {8, &d.oldFacets}, {9, &d.decals}},
-        {&d.fresh, &d.tint, &d.guide[now], &d.bare, &d.was}, f.thin ? (view.width + 1) / 2 : 0);
+        {&d.fresh, &d.tint, &d.guide[now], &d.bare, &d.was, &d.clean});
   d.run(d.card.gather.Get(), {{7, &d.fresh}, {8, &d.tint}, {9, &d.guide[now]}, {10, &d.sum[before]},
                               {11, &d.sumTint[before]}, {12, &d.guide[before]}, {0, &d.bare}, {1, &d.sumBare[before]}, {2, &d.was}},
         {&d.sum[now], &d.sumTint[now], &d.sumBare[now]});
@@ -454,7 +454,7 @@ bool GpuTracer::submit(const GpuView &view, float milliseconds, int fixedSamples
       softest = 1 - softest;
     }
   }
-  d.run(d.card.finish.Get(), {{9, &d.guide[now]}, {10, &d.sum[now]}, {11, &d.sumTint[now]}, {12, &d.sumBare[now]}, {13, &d.soft[softest]}},
+  d.run(d.card.finish.Get(), {{9, &d.guide[now]}, {10, &d.sum[now]}, {11, &d.sumTint[now]}, {12, &d.sumBare[now]}, {13, &d.soft[softest]}, {7, &d.clean}},
         {&d.picture});
   context->CopyResource(d.staging.Get(), d.picture.data.Get());
   if (timing) {

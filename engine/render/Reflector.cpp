@@ -9,19 +9,24 @@ static Vec3 vec(const TreePoint &p) { return {p.x, p.y, p.z}; }
 static int imageOf(int own, int mesh) { return own == -2 ? mesh : own; }
 
 // trả về độ đục, từ 0 tới 255. Giống hàm cùng tên trong PathTracer.hlsl.
-float Reflector::texelAt(int image, float repeat, uint32_t facet, float b, float c, Vec3 &color) const {
+float Reflector::texelAt(int image, float repeat, uint32_t facet, float b, float c, int level, Vec3 &color) const {
   const GpuDetail &d = world.details.items[facet];
   const float a = 1 - b - c;
   const float u = (d.u0 * a + d.u1 * b + d.u2 * c) * repeat, v = (d.v0 * a + d.v1 * b + d.v2 * c) * repeat;
   const GpuImage &where = world.images.items[image];
-  const int side = static_cast<int>(where.side);
+  int side = static_cast<int>(where.side);
+  uint32_t start = where.first;
+  for (int i = (std::min)(level, static_cast<int>(where.levels) - 1); i > 0; i--) {
+    start += side * side;
+    side >>= 1;
+  }
   const int x = static_cast<int>(std::floor(u * side)) & (side - 1), y = static_cast<int>(std::floor(v * side)) & (side - 1);
-  const uint32_t packed = world.texels.items[where.first + static_cast<size_t>(side - 1 - y) * side + x];
+  const uint32_t packed = world.texels.items[start + static_cast<size_t>(side - 1 - y) * side + x];
   color = LightMath::linearOf({static_cast<uint8_t>(packed), static_cast<uint8_t>(packed >> 8), static_cast<uint8_t>(packed >> 16)});
   return static_cast<float>(packed >> 24);
 }
 
-bool Reflector::cast(const Vec3 &from, const Vec3 &way, Hit &hit) const {
+bool Reflector::cast(const Vec3 &from, const Vec3 &way, float behind, float pixelSize, Hit &hit) const {
   const std::vector<TreeNode> &nodes = world.nodes.items;
   if (nodes.empty())
     return false;
@@ -82,7 +87,7 @@ bool Reflector::cast(const Vec3 &from, const Vec3 &way, Hit &hit) const {
         continue; // mặt sau, hay vật đang ẩn
       const int image = imageOf(look.image, facet.image);
       Vec3 ignored;
-      if (image >= 0 && world.images.items[image].kind == 1 && texelAt(image, look.repeat, i, b, c, ignored) < 128)
+      if (image >= 0 && world.images.items[image].kind == 1 && texelAt(image, look.repeat, i, b, c, 0, ignored) < 128)
         continue; // lọt qua lỗ thủng
       limit = t;
       best = i;
@@ -111,7 +116,13 @@ bool Reflector::cast(const Vec3 &from, const Vec3 &way, Hit &hit) const {
   hit.clear = look.refraction > 0;
   if (const int image = imageOf(look.image, facet.image); image >= 0) {
     Vec3 texel;
-    texelAt(image, look.repeat, best, bestB, bestC, texel);
+    const GpuDetail &d = world.details.items[best];
+    const Vec3 across = vec(facet.ab) * vec(facet.ac);
+    const float area = (std::max)(1e-9f, std::sqrt(Vec3::multi(across, across)));
+    const float onImage = std::abs((d.u1 - d.u0) * (d.v2 - d.v0) - (d.v1 - d.v0) * (d.u2 - d.u0));
+    const float slant = (std::max)(0.05f, std::abs(Vec3::multi(way, across)) / area);
+    const float covered = world.images.items[image].side * look.repeat * std::sqrt(onImage / area) * pixelSize * (behind + limit) / std::sqrt(slant);
+    texelAt(image, look.repeat, best, bestB, bestC, std::ilogb((std::max)(1.0f, covered * 1.414f)), texel);
     hit.color = Vec3(hit.color.x * texel.x, hit.color.y * texel.y, hit.color.z * texel.z);
     hit.clear = hit.clear || world.images.items[image].kind == 2;
   }

@@ -2,7 +2,7 @@
 // ngẫu nhiên, nên hai bên phải ra cùng một hình. Sửa bên này thì sửa cả bên kia.
 //
 // Mỗi khung hình chạy bốn bước:
-//   Trace  bắn vài tia mỗi điểm ảnh
+//   Trace  bắn vài tia mỗi điểm ảnh. Lúc đang chơi thì dùng TraceLive, cách đi khác hẳn.
 //   Gather cộng vào kết quả các khung trước. Camera vừa nhúc nhích thì tìm xem chỗ này lúc trước
 //          nằm ở điểm ảnh nào mà lấy lại, khỏi làm lại từ đầu. Vật dời đi thì tìm theo vật.
 //   Smooth trộn với hàng xóm cùng bề mặt, chỗ nào còn nhiễu mới trộn mạnh
@@ -80,8 +80,6 @@ StructuredBuffer<Decal> decals : register(t9);
 
 // ---------------------------- số ngẫu nhiên ----------------------------
 static uint state;
-static float spreadOut; // từ 0 tới 1, các tia liền nhau của một điểm ảnh rải đều chứ không vón cục
-
 uint nextRandom() {
   state = state * 747796405u + 2891336453u;
   const uint word = ((state >> ((state >> 28) + 4)) ^ state) * 277803737u;
@@ -175,14 +173,20 @@ float3 ambientAt(float3 way) {
 // ảnh nào dán lên tam giác này, -1 là không có
 int imageOf(int own, int mesh) { return own == -2 ? mesh : own; }
 
-float4 texelAt(int image, float repeat, uint facet, float b, float c) {
+// level: dùng bản thu nhỏ thứ mấy
+float4 texelAt(int image, float repeat, uint facet, float b, float c, uint level = 0) {
   const Detail d = details[facet];
   const float a = 1 - b - c;
   const float2 uv = float2(d.u0 * a + d.u1 * b + d.u2 * c, d.v0 * a + d.v1 * b + d.v2 * c) * repeat;
   const uint4 where = images[image];
-  const int side = (int)where.y;
+  int side = (int)where.y;
+  uint start = where.x;
+  [loop] for (uint i = min(level, where.w - 1); i > 0; i--) {
+    start += side * side;
+    side >>= 1;
+  }
   const int x = (int)floor(uv.x * side) & (side - 1), y = (int)floor(uv.y * side) & (side - 1);
-  const uint packed = texels[where.x + (side - 1 - y) * side + x];
+  const uint packed = texels[start + (side - 1 - y) * side + x];
   return float4(packed & 255, (packed >> 8) & 255, (packed >> 16) & 255, packed >> 24);
 }
 
@@ -372,12 +376,11 @@ float3 radianceOf(Lamp lamp, float3 place) {
 // đốm loáng, như LightMath::highlight
 float highlight(float nh, float nl, float gloss) {
   const float power = 8 + 500 * gloss * gloss;
-  return nh <= 0 || nl <= 0 ? 0 : (power + 8) / 8 * pow(nh, power) * nl;
+  return nh <= 0 || nl <= 0 ? 0 : (power + 8) / 8 * pow(saturate(nh), power) * nl;
 }
 
-// single: chỉ dò bóng cho một trong hai, mặt trời hoặc đèn, chọn ngẫu nhiên theo độ mạnh rồi nhân bù. Trung
-// bình vẫn đúng mà đỡ được một tia, cho lúc chơi. Không single thì phải y hệt PathTracer.cpp.
-float3 directLight(float3 place, float3 normal, float3 view, float gloss, bool single, out float3 shine) {
+// phải y hệt PathTracer.cpp
+float3 directLight(float3 place, float3 normal, float3 view, float gloss, out float3 shine) {
   float3 light = 0;
   shine = 0;
   float3 sunLight = 0, sunWay = 0;
@@ -413,17 +416,6 @@ float3 directLight(float3 place, float3 normal, float3 view, float gloss, bool s
     brights[1] = chosen * (total / weight);
   }
   uint first = facings[0] > 0 ? 0 : 1, last = facings[1] > 0 ? 1 : 0;
-  if (single && first < last) {
-    const float sunPower = largest(brights[0]) * facings[0], lampPower = largest(brights[1]) * facings[1];
-    const float share = clamp(sunPower / max(1e-6, sunPower + lampPower), 0.05, 0.95);
-    if (real() < share) {
-      last = 0;
-      brights[0] /= share;
-    } else {
-      first = 1;
-      brights[1] /= 1 - share;
-    }
-  }
   // Chỉ một chỗ gọi walk: cả nhóm điểm ảnh cùng dò một lượt, điểm này dò nắng điểm kia dò đèn cũng được
   [loop] for (uint k = first; k <= last; k++) {
     if (walk(place, ways[k], limits[k], false, true).distance < FAR)
@@ -474,9 +466,8 @@ float3 follow(float3 from, float3 way, out float3 tint) {
       const float4 texel = texelAt(s.image, look.repeat, hit.facet, hit.b, hit.c);
       color *= linearColor(texel.xyz);
       const bool pane = images[s.image].z == TRANSLUCENT;
-      // Kính mờ: tia lọt qua hay dừng lại. Lúc chơi mỗi khung chỉ có vài tia, bốc ngẫu nhiên thì sạn,
-      // nên lớp kính đầu tiên thì rải cho đều.
-      if (pane && (live && bounce == 0 && passed == 0 ? spreadOut : real()) * 255 >= texel.w) {
+      // kính mờ: tia lọt qua hay dừng lại
+      if (pane && real() * 255 >= texel.w) {
         if (++passed > 16)
           break;
         from = place + way * 1e-3;
@@ -526,7 +517,7 @@ float3 follow(float3 from, float3 way, out float3 tint) {
     }
     start += s.flat * 1e-3;
     float3 shine;
-    const float3 lit = directLight(start, normal, way, gloss, live && (bounce > 1 || bounces < 4), shine);
+    const float3 lit = directLight(start, normal, way, gloss, shine);
     if (gloss > 0) {
       const float3 metal = 1 + (color - 1) * gloss;
       float3 spot = strength * metal * shine * mirrored;
@@ -550,9 +541,8 @@ float3 follow(float3 from, float3 way, out float3 tint) {
       direct *= min(1, 3 / max(1e-6, largest(direct)));
     light += direct;
 
-    // Tia càng yếu càng dễ cho dừng, tia còn lại thì mạnh lên bù vào, nên trung bình vẫn đúng. Lúc chơi
-    // cho dừng sớm để kịp giờ, chụp ảnh thì để nảy thêm cho sạch.
-    if (bounce > (live ? 1 : 3)) {
+    // tia càng yếu càng dễ cho dừng, tia còn lại thì mạnh lên bù vào, nên trung bình vẫn đúng
+    if (bounce > 3) {
       const float keep = clamp(largest(strength), 0.05, 0.95);
       if (real() >= keep)
         break;
@@ -592,7 +582,6 @@ void traceFully(uint2 id) {
   float squares = 0;
   [loop] for (uint i = 0; i < samples; i++) {
     startRandom(id.x, id.y, seed + i);
-    spreadOut = frac((id.x * 0.7548777 + id.y * 0.5698403) + (seed + i) * 0.6180340);
     const float sx = id.x + real(), sy = id.y + real();
     float3 way = rayThrough(sx, sy), origin = eye;
     if (aperture > 0) {
@@ -615,17 +604,15 @@ void traceFully(uint2 id) {
   bareOut[cell] = float4(bares / samples, 0);
 }
 
-// Vật nằm giữa điểm ảnh này là gì. Trả về true nếu là mặt lì bình thường: khi đó paint là màu của nó, ánh
-// sáng thì mượn được của điểm bên cạnh. Trời, gương, thủy tinh thì không mượn được.
-bool sightOf(uint2 id, out float3 paint) {
+// vật nằm giữa điểm ảnh này là gì
+void sightOf(uint2 id) {
   const uint cell = id.y * width + id.x;
-  paint = 1;
   const float3 way = normalize(rayThrough(id.x + 0.5, id.y + 0.5));
   const Hit hit = walk(eye, way, FAR, true, false);
   if (hit.distance >= FAR) {
     guideOut[cell] = 0;
     wasOut[cell] = 0;
-    return false;
+    return;
   }
   const Facet facet = facets[hit.facet];
   const Look look = looks[facet.owner];
@@ -636,40 +623,359 @@ bool sightOf(uint2 id, out float3 paint) {
   // vật có thể vừa dời chỗ, nhân vật có thể vừa cử động: tìm lại đúng điểm này của khung trước
   const Facet old = oldFacets[hit.facet];
   wasOut[cell] = float4(old.a + old.ab * hit.b + old.ac * hit.c, 1);
-  if (shiny || !thin || (fogEnd > fogStart && hit.distance > fogStart))
-    return false;
-  // y như màu của mặt đầu tiên trong follow
-  float3 color = linearColor(s.color);
-  if (s.image >= 0)
-    color *= linearColor(texelAt(s.image, look.repeat, hit.facet, hit.b, hit.c).xyz);
-  if (!(look.flags & CLEAN))
-    color = stick(color, eye + way * hit.distance, s.normal);
-  const float mirrored = look.gloss > 0 ? schlick(max(0, -dot(way, s.normal)), 0.04 + 0.86 * look.gloss * look.gloss) : 0;
-  paint = max(lerp(color, 1 + (color - 1) * look.gloss, mirrored), 0.02);
-  return true;
+}
+
+// ---------------------------- bước 1 lúc đang chơi ----------------------------
+// Mỗi khung chỉ kịp vài tia, nên cái gì tính chắc được thì không bốc ngẫu nhiên:
+//   - Mọi ngọn đèn đều cộng đủ bằng công thức. Tia chỉ để hỏi bóng của nắng và của ngọn đèn mạnh nhất tại đó
+//     (Heitz, Hill, McGuire 2018: phần sáng tính bằng công thức, chỉ phần bóng là ngẫu nhiên).
+//   - Gương, thủy tinh: đi đúng đường tia tới vật thật rồi coi vật đó là bề mặt chính, đi cả nhánh dội lẫn nhánh
+//     xuyên (primary surface replacement trong Quake II RTX).
+// Phần chắc chắn ghi thẳng vào clean, không bao giờ bị làm mịn. Chỉ bóng mềm và ánh sáng hắt là còn nhiễu, và chúng
+// vốn mềm nên làm mịn không mất gì.
+RWStructuredBuffer<float4> cleanOut : register(u5);
+
+struct Lit {
+  float3 light, shine;                       // của mọi đèn trừ ngọn mạnh nhất
+  float3 chief, chiefPlace; float chiefFacing; // ngọn mạnh nhất
+};
+
+// Một điểm ảnh phủ lên bao nhiêu chấm của ảnh dán thì dùng bản thu nhỏ tương ứng, không thì vân ở xa đứt nét, lấp lánh.
+// Như Render::texelAt.
+uint levelAt(int image, float repeat, uint number, Facet facet, float3 way, float distance) {
+  const Detail d = details[number];
+  const float3 across = cross(facet.ab, facet.ac);
+  const float area = max(1e-9, length(across));
+  const float onImage = abs((d.u1 - d.u0) * (d.v2 - d.v0) - (d.v1 - d.v0) * (d.u2 - d.u0));
+  const float slant = max(0.05, abs(dot(way, across)) / area);
+  const float covered = images[image].y * repeat * sqrt(onImage / area) * pixelSize * distance / sqrt(slant);
+  return (uint)max(0, floor(log2(max(1, covered * 1.414))));
+}
+
+Lit lampsAt(float3 place, float3 normal, float3 view, float gloss) {
+  Lit lit = (Lit)0;
+  float best = 0;
+  float3 chiefShine = 0;
+  [loop] for (uint i = 0; i < lampCount; i++) {
+    const Lamp lamp = lamps[i];
+    const float3 d = lamp.position - place;
+    if (dot(d, d) >= lamp.radius * lamp.radius)
+      continue;
+    const float3 to = normalize(d);
+    const float facing = dot(to, normal);
+    if (facing <= 0)
+      continue;
+    const float3 radiance = radianceOf(lamp, place);
+    const float power = largest(radiance) * facing;
+    if (power <= 0)
+      continue;
+    lit.light += radiance * facing;
+    if (gloss > 0)
+      lit.shine += radiance * highlight(dot(normal, normalize(to - view)), facing, gloss);
+    if (power > best) {
+      best = power;
+      lit.chief = radiance;
+      lit.chiefPlace = lamp.position;
+      lit.chiefFacing = facing;
+    }
+  }
+  lit.light -= lit.chief * lit.chiefFacing;
+  return lit;
+}
+
+float3x3 mirroring(float3 n) {
+  return float3x3(1 - 2 * n.x * n.x, -2 * n.x * n.y, -2 * n.x * n.z, -2 * n.x * n.y, 1 - 2 * n.y * n.y, -2 * n.y * n.z,
+                  -2 * n.x * n.z, -2 * n.y * n.z, 1 - 2 * n.z * n.z);
+}
+
+// việc của tia đang bắn
+static const uint PATH = 0, SUN = 1, CHIEF = 2, INDIRECT = 3, INDIRECT_SUN = 4, SIDE_SUN = 5;
+
+[numthreads(8, 8, 1)] void TraceLive(uint3 id : SV_DispatchThreadID) {
+  if (id.x >= width || id.y >= height)
+    return;
+  const uint cell = id.y * width + id.x;
+  // thin: card đuối thì phần nhiễu chỉ dò cho một nửa, hay một phần tư số điểm, xen kẽ nhau qua các khung
+  const bool rest = thin == 1 ? ((id.x + id.y + seed) & 1) != 0 : thin > 1 ? ((id.x + 2 * id.y + seed) & 3) != 0 : false;
+  startRandom(id.x, id.y, seed);
+  const float3 primary = normalize(rayThrough(id.x + 0.5, id.y + 0.5)); // không rung, vì phần này không cộng dồn
+  const float3 sunLight = linearLight(sun);
+  const bool sunny = largest(sun) > 0;
+
+  float3 clean = 0, tint = 0, bare = 0, once = 0;
+  float squares = 0;
+  float4 guideHere = 0, wasHere = 0;
+  bool settled = false; // đã có bề mặt chính cho phần nhiễu
+
+  // những nhánh còn phải đi
+  float3 laterFrom[4], laterWay[4], laterStrength[4];
+  uint later = 0;
+  float3 from = eye, way = primary, strength = 1;
+  float limit = FAR, travelled = 0, fog = 0;
+  uint depth = 0, job = PATH, taken = 0;
+  bool main = true, first = true, carry = false; // carry: nhánh vừa cất là phần tiếp của đường chính
+  float3x3 unfold = float3x3(1, 0, 0, 0, 1, 0, 0, 0, 1);
+  // bề mặt đang chờ hỏi bóng
+  float3 start = 0, facingUp = 0, weight = 0, chief = 0, chiefPlace = 0;
+  float chiefFacing = 0, sunFacing = 0;
+  float3 hitColor = 0;
+
+  // Chỉ một chỗ gọi walk cho mọi loại tia: cả nhóm điểm ảnh cùng đi một lượt, mỗi điểm làm việc riêng của mình
+  const uint most = 9 + samples * 4;
+  [loop] for (uint turn = 0; turn < most; turn++) {
+    const bool asking = job == SUN || job == CHIEF || job == INDIRECT_SUN || job == SIDE_SUN;
+    const Hit hit = walk(from, way, limit, first, asking);
+    const bool missed = hit.distance >= FAR;
+    first = false;
+    bool finished = false; // hết nhánh này, lấy nhánh khác
+    uint next = job;
+
+    if (job == PATH) {
+      if (missed) {
+        clean += strength * skyAt(way);
+        finished = true;
+      } else {
+        const Facet facet = facets[hit.facet];
+        const Look look = looks[facet.owner];
+        const Place s = placeAt(hit, facet, look);
+        const float gloss = look.gloss, refraction = look.refraction;
+        const float3 place = from + way * hit.distance;
+        if (main)
+          travelled += hit.distance;
+        if (turn == 0) {
+          if (fogEnd > fogStart) {
+            fog = saturate((hit.distance - fogStart) / (fogEnd - fogStart));
+            clean += linearColor(gradient(way)) * fog;
+            strength *= 1 - fog;
+          }
+          guideHere = float4(s.normal, -hit.distance);
+          wasHere = float4(place, 1);
+        }
+        float3 color = linearColor(s.color);
+        float solid = 1;
+        if (s.image >= 0) {
+          const float reach = main ? travelled : length(place - eye) + 2;
+          const float4 texel = texelAt(s.image, look.repeat, hit.facet, hit.b, hit.c, levelAt(s.image, look.repeat, hit.facet, facet, way, reach));
+          color *= linearColor(texel.xyz);
+          if (images[s.image].z == TRANSLUCENT)
+            solid = texel.w / 255;
+        }
+        const bool inside = dot(way, s.flat) > 0;
+        float3 normal = s.normal;
+        if ((dot(way, normal) > 0) != inside)
+          normal = s.flat;
+        if (solid < 1) { // tấm trong mờ: phủ một lớp rồi đi tiếp
+          clean += strength * color * solid * (look.glow + 0.3);
+          strength *= 1 - solid;
+          from = place + way * 1e-3;
+        } else if (refraction > 0) {
+          const float3 outside = inside ? -normal : normal;
+          const float ratio = inside ? refraction : 1 / refraction;
+          const float cosine = min(1, -dot(way, outside));
+          const float sine = ratio * sqrt(max(0, 1 - cosine * cosine));
+          const float straight = (1 - refraction) / (1 + refraction);
+          const float bounced = sine > 1 ? 1 : schlick(cosine, straight * straight);
+          const float3 back = normalize(way + outside * (2 * cosine));
+          if (!inside) { // đốm đèn, đốm nắng trên mặt kính
+            const Lit lit = lampsAt(place, normal, way, 0.8);
+            const float glint = refraction > 1.28 && refraction < 1.38 ? 0.05 : 0.35; // mặt nước rộng, để cao thì chói trắng
+            clean += strength * lit.shine * glint;
+            if (sunny)
+              clean += strength * sunLight * highlight(dot(normal, normalize(toSun - way)), max(0, dot(toSun, normal)), 0.8) * glint;
+          }
+          if (bounced >= 1) {
+            way = back;
+            from = place + outside * 1e-3;
+          } else {
+            if (!inside && later < 4 && depth < 4 && largest(strength) * bounced > 0.015) {
+              laterFrom[later] = place + outside * 1e-3;
+              laterWay[later] = back;
+              laterStrength[later++] = strength * bounced;
+            }
+            const float3 across = (way + outside * cosine) * ratio;
+            way = normalize(across - outside * sqrt(max(0, 1 - dot(across, across))));
+            from = place - outside * 1e-3;
+            strength *= color * (1 - bounced);
+          }
+          if (++depth > 6 || largest(strength) < 0.01)
+            finished = true;
+        } else {
+          if (main && !(look.flags & CLEAN))
+            color = stick(color, place, normal);
+          start = place;
+          if (look.flags & SMOOTH) {
+            const Detail d = details[hit.facet];
+            const float3 d0 = place - facet.a, d1 = d0 - facet.ab, d2 = d0 - facet.ac;
+            start -= d.n0 * (min(0, dot(d0, d.n0)) * (1 - hit.b - hit.c)) + d.n1 * (min(0, dot(d1, d.n1)) * hit.b) +
+                     d.n2 * (min(0, dot(d2, d.n2)) * hit.c);
+          }
+          start += s.flat * 1e-3;
+          facingUp = normal;
+          const Lit lit = lampsAt(place, normal, way, gloss);
+          const float mirrored = gloss > 0 ? schlick(max(0, -dot(way, normal)), 0.04 + 0.86 * gloss * gloss) : 0;
+          const float3 metal = 1 + (color - 1) * gloss;
+          const float3 back = normalize(way - normal * (2 * dot(way, normal)));
+          clean += strength * color * look.glow;
+          sunFacing = sunny ? dot(toSun, normal) : 0;
+          if (gloss > 0) {
+            clean += strength * metal * lit.shine * mirrored;
+            if (sunFacing > 0)
+              clean += strength * metal * mirrored * sunLight * highlight(dot(normal, normalize(toSun - way)), sunFacing, gloss);
+          }
+          weight = strength * color * 0.95 * (1 - mirrored);
+          clean += weight * lit.light;
+          chief = lit.chief;
+          chiefPlace = lit.chiefPlace;
+          chiefFacing = lit.chiefFacing;
+          const bool reflects = gloss > 0.6 && depth < 5 && dot(back, s.flat) > 0;
+          if (gloss > 0 && !reflects) // bóng mờ: soi chung chung bầu trời
+            clean += strength * metal * mirrored * ambientAt(back);
+          if (main && !settled && !reflects) {
+            settled = true;
+            tint = weight;
+            guideHere = float4(mul(unfold, normal), depth > 0 ? -travelled : travelled);
+            if (depth > 0) { // hình trong gương đứng yên ở phía sau gương, đúng bằng quãng đường tia đã đi
+              wasHere = float4(eye + primary * travelled, 1);
+            } else {
+              const Facet old = oldFacets[hit.facet];
+              wasHere = float4(old.a + old.ab * hit.b + old.ac * hit.c, 1);
+            }
+            if (rest || largest(weight) < 0.004)
+              finished = true;
+            else
+              next = SUN;
+          } else {
+            clean += weight * (chief * chiefFacing + ambientAt(normal * (2 / 3.0)));
+            if (reflects && later < 4) {
+              if (main && !settled) { // gương là đường chính, đi tiếp ngay sau khi xong mặt này
+                unfold = mul(unfold, mirroring(normal));
+                carry = true;
+              }
+              laterFrom[later] = start;
+              laterWay[later] = back;
+              laterStrength[later++] = strength * metal * mirrored;
+              depth++;
+            }
+            if (sunFacing > 0 && largest(weight) > 0.05)
+              next = SIDE_SUN;
+            else
+              finished = true;
+          }
+        }
+      }
+    } else if (job == SIDE_SUN) {
+      if (missed)
+        clean += weight * sunLight * sunFacing;
+      finished = true;
+    } else if (job == SUN) {
+      if (missed && dot(way, facingUp) > 0)
+        once += sunLight * dot(way, facingUp);
+      next = CHIEF;
+    } else if (job == CHIEF) {
+      if (missed)
+        once += chief * chiefFacing;
+      next = INDIRECT;
+    } else {
+      if (job == INDIRECT) {
+        if (missed) {
+          once += ambientAt(way);
+        } else {
+          const Facet facet = facets[hit.facet];
+          const Look look = looks[facet.owner];
+          const Place s = placeAt(hit, facet, look);
+          hitColor = linearColor(s.color);
+          if (s.image >= 0)
+            hitColor *= linearColor(texelAt(s.image, look.repeat, hit.facet, hit.b, hit.c, 4).xyz); // ánh hắt chỉ cần màu chung
+          const float3 place = from + way * hit.distance;
+          const Lit lit = lampsAt(place, s.normal, way, 0);
+          // chỗ này còn nhận ánh sáng nảy từ nơi khác nữa, lấy áng chừng nửa ánh trời
+          once += min(4, hitColor * (look.glow + lit.light + lit.chief * lit.chiefFacing + ambientAt(s.normal * (2 / 3.0)) * 0.5));
+          const float reached = sunny ? dot(toSun, s.normal) : 0;
+          if (reached > 0.02) {
+            hitColor *= reached;
+            from = place + s.flat * 1e-3;
+            way = toSun;
+            limit = FAR;
+            next = INDIRECT_SUN;
+          }
+        }
+      } else if (missed) {
+        once += min(4, hitColor * sunLight);
+      }
+      if (next != INDIRECT_SUN || job == INDIRECT_SUN) { // xong một lượt
+        bare += once;
+        const float l = brightness(once);
+        squares += l * l;
+        once = 0;
+        if (++taken < samples)
+          next = SUN;
+        else
+          finished = true;
+      }
+    }
+
+    // soạn tia kế tiếp
+    if (next == SUN && !finished) {
+      if (sunFacing <= -0.03) {
+        next = CHIEF;
+      } else {
+        from = start;
+        way = normalize(toSun + inSphere() * 0.02); // mặt trời có bề rộng nên bóng mềm dần
+        limit = FAR;
+      }
+    }
+    if (next == CHIEF && !finished) {
+      if (chiefFacing <= 0) {
+        next = INDIRECT;
+      } else {
+        const float3 target = chiefPlace + inSphere() * 0.08 - start;
+        from = start;
+        const float whole = length(target);
+        way = target / max(1e-6, whole);
+        limit = max(0.01, whole - 0.15); // đèn hay nằm lọt trong bóng đèn, chụp đèn, đừng để chính chúng che nó
+      }
+    }
+    if (next == INDIRECT && job != INDIRECT && !finished) {
+      from = start;
+      way = normalize(facingUp + normalize(inSphere()) * 0.999);
+      limit = FAR;
+    }
+    if (next == SIDE_SUN && !finished) {
+      from = start;
+      way = toSun;
+      limit = FAR;
+    }
+    job = next;
+    if (finished) {
+      if (later == 0)
+        break;
+      later--;
+      from = laterFrom[later];
+      way = laterWay[later];
+      strength = laterStrength[later];
+      limit = FAR;
+      job = PATH;
+      settled = settled || !carry;
+      main = carry;
+      carry = false;
+      if (!main)
+        depth = max(depth, 3); // nhánh phụ thì đi ngắn thôi
+    }
+  }
+  tint = max(tint, 1e-3);
+  bare /= max(1, taken);
+  cleanOut[cell] = float4(clean, 0);
+  tintOut[cell] = float4(tint, 0);
+  bareOut[cell] = float4(bare, 0);
+  freshOut[cell] = float4(bare * tint, settled && taken == 0 ? -1 : squares / max(1, taken));
+  guideOut[cell] = guideHere;
+  wasOut[cell] = wasHere;
 }
 
 [numthreads(8, 8, 1)] void Trace(uint3 id : SV_DispatchThreadID) {
-  // thin: mỗi luồng lo một cặp điểm ảnh nằm cạnh nhau, dò đủ cho một điểm, điểm kia để khung sau
-  const uint side = thin ? (id.y + seed) & 1 : 0;
-  const uint2 first = thin ? uint2(id.x * 2 + side, id.y) : id.xy, second = uint2(id.x * 2 + 1 - side, id.y);
-  bool both = false;
-  float3 paint;
-  if (thin && second.x < width && second.y < height) {
-    both = !sightOf(second, paint);
-    if (!both) {
-      const uint cell = second.y * width + second.x;
-      freshOut[cell] = float4(0, 0, 0, -1); // âm là chưa dò, xem Gather
-      tintOut[cell] = float4(paint, 0);
-      bareOut[cell] = 0;
-    }
-  }
-  if (first.x < width && first.y < height)
-    sightOf(first, paint);
-  [loop] for (uint k = 0; k < (both ? 2u : 1u); k++) {
-    const uint2 now = k ? second : first;
-    if (now.x < width && now.y < height)
-      traceFully(now);
+  if (id.x < width && id.y < height) {
+    sightOf(id.xy);
+    traceFully(id.xy);
   }
 }
 
@@ -697,7 +1003,7 @@ RWStructuredBuffer<float4> sumBareOut : register(u2);
   const float3 nowTint = tint[cell].xyz;
   float3 nowBare = bare[cell].xyz;
   float taken = samples;
-  if (now.w < 0) { // khung này chưa dò: mượn ánh sáng của bốn điểm sát bên, miễn là cùng bề mặt
+  if (now.w < 0) { // khung này chưa dò: mượn ánh sáng của mấy điểm sát bên, miễn là cùng bề mặt
     if (mode == 1 && oldSum[cell].w > 0) { // cảnh đứng yên thì chỉ cần giữ nguyên, khung sau tới lượt
       sumOut[cell] = oldSum[cell];
       sumTintOut[cell] = oldTint[cell];
@@ -708,8 +1014,8 @@ RWStructuredBuffer<float4> sumBareOut : register(u2);
     float total = 0;
     float4 close = 0, near4 = 0;
     float nearTotal = 0;
-    for (int k = 0; k < 4; k++) {
-      const int2 p = (int2)id.xy + int2(k == 0 ? 1 : k == 1 ? -1 : 0, k == 2 ? 1 : k == 3 ? -1 : 0);
+    for (int k = 0; k < 9; k++) {
+      const int2 p = (int2)id.xy + int2(k % 3 - 1, k / 3 - 1);
       if (any(p < 0) || p.x >= (int)width || p.y >= (int)height)
         continue;
       const uint there = p.y * width + p.x;
@@ -718,7 +1024,7 @@ RWStructuredBuffer<float4> sumBareOut : register(u2);
       const float4 borrowed = float4(bare[there].xyz, fresh[there].w);
       near4 += borrowed;
       nearTotal++;
-      if (guide[there].w != 0 && (guide[there].w < 0) == (own.w < 0) && dot(guide[there].xyz, own.xyz) > 0.8 && abs(abs(guide[there].w) - own.w) < own.w * 0.06) {
+      if (guide[there].w != 0 && (guide[there].w < 0) == (own.w < 0) && dot(guide[there].xyz, own.xyz) > 0.8 && abs(abs(guide[there].w) - abs(own.w)) < abs(own.w) * 0.06) {
         close += borrowed;
         total++;
       }
@@ -769,7 +1075,7 @@ RWStructuredBuffer<float4> sumBareOut : register(u2);
     light /= weight;
     squares /= weight;
     // hình trong gương đổi theo chỗ đứng nên nhớ ít thôi, kẻo thành vệt
-    count = min(count / weight, here.w < 0 ? 8 : live ? 40 : 64);
+    count = min(count / weight, live ? (here.w < 0 ? 24 : 40) : here.w < 0 ? 8 : 64);
     if (live) {
       // Bóng dời đi, lửa bập bùng thì ánh sáng cũ không còn đúng. So với các tia vừa bắn quanh đây,
       // lệch quá mức thì kéo về, không thì bóng cũ kéo thành vệt.
@@ -826,7 +1132,7 @@ float noiseAt(uint cell) {
   const float l = brightness(sumBares[cell].xyz), count = sums[cell].w;
   float variance = max(0, sumTints[cell].w - l * l);
   if (count < 12) // mới vài tia thì chưa đủ để biết nhiễu tới đâu, cứ coi như nhiều
-    variance = max(variance, l * l * 0.6 + 0.0004);
+    variance = max(variance, l * l * (live ? 0.12 : 0.6) + 0.0004);
   return variance / max(1, count);
 }
 
@@ -843,7 +1149,7 @@ float noiseAt(uint cell) {
   static const float KERNEL[3] = {0.375, 0.25, 0.0625};
   const uint cell = id.y * width + id.x;
   const float4 center = soft[cell], here = guide[cell];
-  if (here.w == 0 || (here.w < 0 && stride > 2)) { // trời không nhiễu, hình trong gương thì mịn ít thôi
+  if (here.w == 0 || (here.w < 0 && stride > 2 && !live)) { // trời không nhiễu, hình trong gương thì mịn ít thôi
     softOut[cell] = center;
     return;
   }
@@ -859,7 +1165,7 @@ float noiseAt(uint cell) {
       noise += soft[p.y * width + p.x].w * w;
       amount += w;
     }
-  const float sigma = (here.w < 0 ? 1.5 : 4) * sqrt(max(0, noise / amount)) + 1e-5;
+  const float sigma = (live ? 2.5 : here.w < 0 ? 1.5 : 4) * sqrt(max(0, noise / amount)) + 1e-5;
   const float l = brightness(center.xyz);
   const float3 place = rayThrough(id.x + 0.5, id.y + 0.5);
   const float3 position = normalize(place) * abs(here.w);
@@ -890,6 +1196,7 @@ float noiseAt(uint cell) {
 
 // ---------------------------- bước 4: ra màu màn hình ----------------------------
 RWStructuredBuffer<uint> pictureOut : register(u0);
+StructuredBuffer<float4> clean : register(t7); // chỉ có lúc đang chơi
 
 float toDisplay(float x) {
   if (x > 0.8)
@@ -902,7 +1209,9 @@ float toDisplay(float x) {
     return;
   const uint cell = id.y * width + id.x;
   float3 color = sums[cell].xyz;
-  if (smoothing) {
+  if (live) {
+    color = clean[cell].xyz + (smoothing ? soft[cell].xyz : sumBares[cell].xyz) * sumTints[cell].xyz;
+  } else if (smoothing) {
     // Hình đã làm mịn lệch khỏi hình thô nhiều hơn mức nhiễu gây ra được, nghĩa là nó đã xóa mất
     // chi tiết thật: hình trong gương, kẽ lá. Lệch càng quá mức thì trả lại càng nhiều.
     const float3 gap = sumBares[cell].xyz - soft[cell].xyz;

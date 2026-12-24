@@ -348,9 +348,11 @@ Trong code: `model.gloss = 1` là kim loại soi gương, thêm `model.mirror = 
 
 ### Path tracing ngay lúc chơi
 
-Bấm `F6`, hoặc chọn trong bảng Cài đặt. Game vẫn chạy bình thường, camera vẫn theo nhân vật, chỉ khác là hình được dò tia: gương, thủy tinh, bóng mềm, sáng hắt thật. Cần card màn hình hỗ trợ Direct3D 11. Máy tự chỉnh số tia để giữ 60 hình/giây. Card đuối thì mỗi khung chỉ dò một nửa số điểm ảnh, xen kẽ như bàn cờ, rồi mới bớt số lần nảy.
+Bấm `F6`, hoặc chọn trong bảng Cài đặt. Game vẫn chạy bình thường, camera vẫn theo nhân vật, chỉ khác là hình được dò tia: gương, thủy tinh, bóng mềm, sáng hắt thật. Cần card màn hình hỗ trợ Direct3D 11. Máy tự chỉnh số tia để giữ 60 hình/giây.
 
-Cảnh nằm trong `engine/render/GpuWorld`: mọi tam giác chung một cây hộp bao, vật nào động đậy thì chỉ sửa hộp của nó, còn dựng lại cây cho gọn thì một luồng khác làm ngầm.
+Mỗi khung chỉ kịp vài tia, nên cái gì tính chắc được thì không bốc ngẫu nhiên: mọi ngọn đèn cộng đủ bằng công thức, gương và thủy tinh đi đúng đường tia tới vật thật. Hai phần đó không bao giờ bị làm mịn nên luôn nét. Chỉ bóng mềm và ánh sáng hắt là còn nhiễu và được làm mịn, card đuối thì phần này chỉ dò cho một nửa hay một phần tư số điểm ảnh. Ý tưởng lấy từ mấy bài báo ghi trong [THIRD_PARTY.md](THIRD_PARTY.md).
+
+Cảnh nằm trong `engine/render/GpuWorld`: mọi tam giác chung một cây hộp bao, vật nào động đậy thì chỉ sửa hộp của nó, còn dựng lại cây cho gọn thì một luồng khác làm ngầm. Vật nào đi quá xa chỗ cũ thì tách sang một cây nhỏ, để hộp của cây lớn không phình ra làm chậm mọi tia.
 
 ### Đưa nhân vật vào game
 

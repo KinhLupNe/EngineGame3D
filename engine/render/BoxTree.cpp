@@ -16,6 +16,8 @@ float TreeBox::area() const {
   return x < 0 ? 0 : x * y + y * z + z * x;
 }
 
+static const uint32_t LARGEST_LEAF = 4;
+
 static float part(const TreePoint &p, int axis) { return axis == 0 ? p.x : axis == 1 ? p.y : p.z; }
 
 // Chia đôi dần, chọn chỗ chia sao cho tia ít phải thử nhất (SAH, 12 ngăn mỗi trục)
@@ -83,12 +85,19 @@ void buildTree(const std::vector<TreeBox> &boxes, std::vector<TreeNode> &nodes, 
         }
       }
     }
-    if (bestAxis < 0)
+    auto border = order.begin() + first + size / 2;
+    if (bestAxis >= 0) {
+      const float start = part(middle.low, bestAxis), length = part(middle.high, bestAxis) - start;
+      border = std::partition(order.begin() + first, order.begin() + first + size, [&](uint32_t i) {
+        return (std::min)(BINS - 1, static_cast<int>((part(centers[i], bestAxis) - start) / length * BINS)) < bestSplit;
+      });
+    } else if (size > LARGEST_LEAF) {
+      // Nhiều vật chồng khít một chỗ thì chia kiểu gì cũng vậy. Vẫn phải chia, theo số thứ tự để vật nào ra vật
+      // nấy: gộp chung mà một vật dời đi là cái lá to ấy phình khắp cảnh, tia nào cũng phải thử hết.
+      std::sort(order.begin() + first, order.begin() + first + size);
+    } else {
       continue; // chia nữa cũng không lợi
-    const float start = part(middle.low, bestAxis), length = part(middle.high, bestAxis) - start;
-    const auto border = std::partition(order.begin() + first, order.begin() + first + size, [&](uint32_t i) {
-      return (std::min)(BINS - 1, static_cast<int>((part(centers[i], bestAxis) - start) / length * BINS)) < bestSplit;
-    });
+    }
     const uint32_t left = static_cast<uint32_t>(border - order.begin()) - first;
     const uint32_t child = static_cast<uint32_t>(nodes.size());
     nodes[number].first = child;

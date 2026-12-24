@@ -7,6 +7,7 @@
 static_assert(sizeof(TreeNode) == 32 && sizeof(GpuFacet) == 48 && sizeof(GpuDetail) == 64 &&
               sizeof(GpuLook) == 48 && sizeof(GpuLamp) == 64 && sizeof(GpuImage) == 16 && sizeof(GpuDecal) == 80);
 
+static const size_t SMALL_OBJECT = 1000; // vật nhiều tam giác hơn thì dựng lại mỗi khung quá nặng
 static const uint32_t CLUMP = 128; // đánh dấu thay đổi theo cụm, khỏi gửi hàng nghìn mẩu lẻ
 static const TreePoint NOWHERE{1e30f, 1e30f, 1e30f};
 
@@ -36,10 +37,12 @@ int GpuWorld::numberOf(const std::shared_ptr<const std::vector<Texture>> &owner,
     keptTextures.push_back(owner);
     const uint32_t kind = texture.getKind() == Texture::Kind::CUTOUT        ? 1
                           : texture.getKind() == Texture::Kind::TRANSLUCENT ? 2 : 0;
-    images.items.push_back({static_cast<uint32_t>(texels.items.size()), static_cast<uint32_t>(texture.getSize()), kind, 0});
-    for (const Texel &texel : texture.getTexels())
-      texels.items.push_back(texel.color.r | texel.color.g << 8 | texel.color.b << 16 |
-                             static_cast<uint32_t>(texel.alpha) << 24);
+    images.items.push_back({static_cast<uint32_t>(texels.items.size()), static_cast<uint32_t>(texture.getSize()), kind,
+                            static_cast<uint32_t>(texture.getLevelCount())});
+    for (int level = 0; level < texture.getLevelCount(); level++)
+      for (const Texel &texel : texture.getLevel(level))
+        texels.items.push_back(texel.color.r | texel.color.g << 8 | texel.color.b << 16 |
+                               static_cast<uint32_t>(texel.alpha) << 24);
     images.all = texels.all = true;
   }
   return found->second;
@@ -81,6 +84,14 @@ static TreePoint moved(const Mat4 &matrix, const Vec3 &p) {
 }
 
 static TreePoint minus(const TreePoint &a, const TreePoint &b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
+
+// Đã đi quá xa chỗ của nó lúc cây bắt đầu dựng. Để nó ở lại cây thì mọi hộp chứa nó kéo dài từ chỗ cũ tới chỗ
+// mới, tia nào cũng vướng vào, chậm gấp mười.
+bool GpuWorld::hasStrayed(const Object &object) const {
+  const auto &now = object.matrix.m;
+  const float x = now[0][3] - object.planted.x, y = now[1][3] - object.planted.y, z = now[2][3] - object.planted.z;
+  return x * x + y * y + z * z > 9 && object.watch->indices.size() / 3 <= SMALL_OBJECT;
+}
 
 GpuFacet GpuWorld::facetOf(const Object &object, uint32_t triangle, bool old) const {
   const Watch &watch = *object.watch;
@@ -141,9 +152,38 @@ void GpuWorld::clearSlots(Object &object) {
   object.slots.clear();
 }
 
+// Gọi work(vật, tam giác) cho mọi tam giác đang có chỗ trong cây. Gom hết rồi mới chia cho các nhân: vật nhỏ thì nhiều,
+// gọi các nhân dậy cho từng vật rất phí.
+template <typename Work> void GpuWorld::eachTriangle(const std::vector<Object *> &list, Work work) {
+  std::vector<uint32_t> starts{0};
+  for (const Object *object : list)
+    starts.push_back(starts.back() + static_cast<uint32_t>(object->slots.size()));
+  parallelFor(static_cast<int>(starts.back()), [&](int first, int last) {
+    size_t number = std::upper_bound(starts.begin(), starts.end(), static_cast<uint32_t>(first)) - starts.begin() - 1;
+    for (int i = first; i < last; i++) {
+      while (static_cast<uint32_t>(i) >= starts[number + 1])
+        number++;
+      work(*list[number], i - starts[number]);
+    }
+  });
+}
+
+// tám nút từ first trở đi không nút nào bị đánh dấu
+bool GpuWorld::allClean(uint32_t first) const {
+  uint64_t marks;
+  if (first + 8 > dirtyNodes.size())
+    return false;
+  std::memcpy(&marks, &dirtyNodes[first], 8);
+  return marks == 0;
+}
+
 // Tính lại hộp từ dưới lên. Con luôn đứng sau cha nên đi ngược mảng là đúng thứ tự.
 void GpuWorld::refit(bool everything) {
   for (uint32_t i = mainNodes; i-- > 0;) {
+    if (!everything && i % 8 == 7 && allClean(i - 7)) {
+      i -= 7; // thường cả trăm nghìn nút chỉ vài nghìn nút đổi, nên bỏ qua từng tám nút một
+      continue;
+    }
     if (!everything && !dirtyNodes[i])
       continue;
     TreeNode &node = nodes.items[i];
@@ -166,21 +206,28 @@ void GpuWorld::refit(bool everything) {
   }
 }
 
-std::unique_ptr<GpuWorld::Job> GpuWorld::collect() const {
+std::unique_ptr<GpuWorld::Job> GpuWorld::collect() {
+  for (const auto &[model, object] : objects)
+    object->planted = {object->matrix.m[0][3], object->matrix.m[1][3], object->matrix.m[2][3]};
   auto fresh = std::make_unique<Job>();
   for (const auto &[model, object] : objects)
     for (uint32_t i = 0; i < object->watch->indices.size() / 3; i++)
       fresh->items.push_back({object->number, i});
   fresh->boxes.resize(fresh->items.size());
-  size_t at = 0;
+  std::vector<const Object *> owners;
+  std::vector<uint32_t> starts{0};
   for (const auto &[model, object] : objects) {
-    const size_t start = at, count = object->watch->indices.size() / 3;
-    parallelFor(static_cast<int>(count), [&](int first, int last) {
-      for (int i = first; i < last; i++)
-        fresh->boxes[start + i] = boxOf(facetOf(*object, i, false));
-    });
-    at += count;
+    owners.push_back(object.get());
+    starts.push_back(starts.back() + static_cast<uint32_t>(object->watch->indices.size() / 3));
   }
+  parallelFor(static_cast<int>(starts.back()), [&](int first, int last) {
+    size_t number = std::upper_bound(starts.begin(), starts.end(), static_cast<uint32_t>(first)) - starts.begin() - 1;
+    for (int i = first; i < last; i++) {
+      while (static_cast<uint32_t>(i) >= starts[number + 1])
+        number++;
+      fresh->boxes[i] = boxOf(facetOf(*owners[number], i - starts[number], false));
+    }
+  });
   return fresh;
 }
 
@@ -201,8 +248,8 @@ void GpuWorld::adopt(Job &done) {
   details.items.assign(mainFacets, {});
   for (uint32_t slot = 0; slot < mainFacets; slot++) {
     const auto found = byNumber.find(done.items[done.order[slot]].object);
-    if (found == byNumber.end())
-      continue;
+    if (found == byNumber.end() || hasStrayed(*found->second))
+      continue; // đã mất, hay đã đi xa trong lúc cây đang dựng
     Object &object = *found->second;
     if (object.slots.empty())
       object.slots.resize(object.watch->indices.size() / 3);
@@ -218,11 +265,10 @@ void GpuWorld::adopt(Job &done) {
     else
       parents[node.first] = parents[node.first + 1] = i;
   }
+  std::vector<Object *> all;
   for (const auto &[model, object] : objects)
-    parallelFor(static_cast<int>(object->slots.size()), [&](int first, int last) {
-      for (int i = first; i < last; i++)
-        write(*object, i, object->slots[i], true);
-    });
+    all.push_back(object.get());
+  eachTriangle(all, [&](const Object &object, uint32_t triangle) { write(object, triangle, object.slots[triangle], true); });
   dirtyNodes.assign(mainNodes, 0);
   dirtyFacets.assign(mainFacets / CLUMP + 1, 0);
   refit(true);
@@ -354,6 +400,10 @@ void GpuWorld::update(const Scene &scene, const FragmentShader &shader, const Sk
     object->matrix = matrix;
     object->normalMatrix = model->getNormalMatrix();
     object->seen = turn;
+    if (object->moved && !object->slots.empty() && hasStrayed(*object)) {
+      clearSlots(*object); // sang nằm tạm ở cây nhỏ
+      structure = true;
+    }
     if (object->moved)
       shifted.push_back(object.get());
     else if (wasShifted)
@@ -392,7 +442,9 @@ void GpuWorld::update(const Scene &scene, const FragmentShader &shader, const Sk
   changed = changed || structure || !shifted.empty();
 
   // ---- cây
-  const bool heavy = waitingTriangles > 4000 || mainNodes == 0; // chờ luồng khác thì cây nhỏ quá nặng
+  // Dựng ngay tại chỗ thì khung này đứng cả trăm ms, nên chỉ làm lúc mới mở màn. Bình thường thì vật mới nằm tạm ở cây
+  // nhỏ, dựng lại mỗi khung vài ms, chờ luồng khác dựng xong cây chính.
+  const bool heavy = mainNodes == 0 || waitingTriangles > (std::max)(20000u, mainFacets / 2);
   if (heavy && !objects.empty()) {
     if (job.valid())
       job.get(); // cây đang dựng dở đã cũ
@@ -404,13 +456,13 @@ void GpuWorld::update(const Scene &scene, const FragmentShader &shader, const Sk
   } else if (job.valid() && job.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
     const auto done = job.get();
     adopt(*done);
-    std::erase_if(waiting, [](const Object *object) { return !object->slots.empty(); });
+    waiting.clear();
+    for (const auto &[model, object] : objects)
+      if (object->slots.empty())
+        waiting.push_back(object.get());
   } else {
-    for (Object *object : shifted) {
-      parallelFor(static_cast<int>(object->slots.size()), [&](int first, int last) {
-        for (int i = first; i < last; i++)
-          write(*object, i, object->slots[i], false);
-      });
+    eachTriangle(shifted, [&](const Object &object, uint32_t triangle) { write(object, triangle, object.slots[triangle], false); });
+    for (const Object *object : shifted) {
       for (const uint32_t slot : object->slots) {
         dirtyFacets[slot / CLUMP] = 1;
         dirtyNodes[leafOf[slot]] = 1;
@@ -419,7 +471,9 @@ void GpuWorld::update(const Scene &scene, const FragmentShader &shader, const Sk
     refit(false);
     std::vector<char> clumps(mainNodes / CLUMP + 1, 0);
     for (uint32_t i = 0; i < mainNodes; i++)
-      if (dirtyNodes[i]) {
+      if (i % 8 == 0 && allClean(i)) {
+        i += 7;
+      } else if (dirtyNodes[i]) {
         clumps[i / CLUMP] = 1;
         dirtyNodes[i] = 0;
       }
@@ -428,7 +482,12 @@ void GpuWorld::update(const Scene &scene, const FragmentShader &shader, const Sk
     details.changed = facets.changed;
   }
   buildExtra(waiting);
-  if (untidy && !job.valid() && turn >= lastAdopt + 15 && !objects.empty()) {
+  // Thay cây là phải ghi và gửi lại mọi tam giác, nên đừng thay khi chưa cần: chỉ khi cây nhỏ đã nặng, hay lâu rồi
+  // chưa dọn. Vật đi xa đã tách ra nên cây cũ vẫn còn gọn.
+  size_t outside = 0;
+  for (const Object *object : waiting)
+    outside += object->watch->indices.size() / 3;
+  if (untidy && !job.valid() && (outside > 2500 || turn >= lastAdopt + (outside > 0 ? 120 : 600)) && !objects.empty()) {
     untidy = false;
     job = std::async(std::launch::async, [work = collect()]() mutable {
       buildTree(work->boxes, work->nodes, work->order);
