@@ -2,6 +2,7 @@
 // tiếng, động tác đè. Phần lớn là những lỗi tìm ra lúc đối chiếu engine với sách.
 #include "engine/anim/AnimatedModel.h"
 #include "engine/app/Game.h"
+#include "engine/editor/ToolWindow.h"
 #include "engine/physics/StageBodies.h"
 #include "engine/platform/FixedStep.h"
 #include "engine/platform/Log.h"
@@ -11,6 +12,9 @@
 #include <cstdio>
 #include <deque>
 #include <fstream>
+#include <thread>
+
+#undef near // windows.h chiếm mất tên này
 
 static int failures = 0;
 
@@ -624,12 +628,50 @@ static void testSameLight() {
   });
 }
 
+// Mở hai cửa sổ công cụ trên một desktop ẩn, chuột nằm trên cửa sổ này trong lúc cửa sổ kia đang vẽ.
+// Windows gửi tin cho cửa sổ dưới chuột ngay giữa chừng, nên mỗi cửa sổ phải giữ đúng giao diện của mình.
+static void testToolWindows() {
+  bool ready = false, kept = false;
+  std::thread([&] {
+    const HDESK desktop = CreateDesktopW(L"EngineGame3DTest", nullptr, nullptr, 0, GENERIC_ALL, nullptr);
+    if (!desktop || !SetThreadDesktop(desktop))
+      return;
+    try {
+      ToolWindow first(L"Một", "thu-mot", 0, 0.3f, 0.3f), second(L"Hai", "thu-hai", 0, 0.3f, 0.3f);
+      const HWND other = FindWindowW(L"EngineGame3D-thu-hai", nullptr);
+      // desktop ẩn không có chuột thật, nên tự chọn một điểm và hỏi y như Dear ImGui vẫn hỏi
+      const POINT mouse{200, 200};
+      SetWindowPos(other, HWND_TOP, 100, 100, 300, 300, SWP_NOACTIVATE);
+      ready = kept = other && WindowFromPoint(mouse) == other;
+      for (int i = 0; i < 5; i++) {
+        for (ToolWindow *window : {&first, &second})
+          window->poll();
+        ready = second.begin() && ready;
+        second.end();
+        ready = first.begin() && ready;
+        ImGuiContext *const mine = ImGui::GetCurrentContext();
+        WindowFromPoint(mouse);
+        kept = kept && ImGui::GetCurrentContext() == mine;
+        ImGui::SetCurrentContext(mine);
+        first.end();
+      }
+    } catch (const std::exception &error) {
+      std::printf("        %s\n", error.what());
+      ready = false;
+    }
+    CloseDesktop(desktop);
+  }).join();
+  check("cửa sổ công cụ: mở được hai cái cùng lúc", ready);
+  check("cửa sổ công cụ: chuột trên cửa sổ này không làm cửa sổ kia vẽ nhầm chỗ", ready && kept);
+}
+
 int main() {
   std::setvbuf(stdout, nullptr, _IONBF, 0);
   const std::pair<const char *, void (*)()> TESTS[] = {
       {"vật lý", testPhysicsEdges}, {"nhân vật", testCharacter}, {"màn chuyển động", testStageMotion}, {"hành vi", testBehaviors},
       {"ván lưu", testProgress}, {"phím", testInput}, {"tiếng", testVoices}, {"động tác đè", testOverlay},
-      {"lật gương", testMirror}, {"chỉnh số", testTuning}, {"cùng ánh sáng", testSameLight}, {"khói và kính", testSmokeBehindGlass}};
+      {"lật gương", testMirror}, {"chỉnh số", testTuning}, {"cùng ánh sáng", testSameLight}, {"khói và kính", testSmokeBehindGlass},
+      {"cửa sổ công cụ", testToolWindows}};
   for (const auto &[name, test] : TESTS)
     try {
       test();

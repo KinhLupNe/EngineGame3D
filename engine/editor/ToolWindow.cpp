@@ -55,8 +55,13 @@ LRESULT CALLBACK ToolWindow::handle(HWND window, UINT message, WPARAM wParam, LP
       self->lastKey = VK_LBUTTON;
     else if (message == WM_RBUTTONDOWN)
       self->lastKey = VK_RBUTTON;
-    ImGui::SetCurrentContext(self->gui); // mỗi cửa sổ một bộ giao diện riêng
-    if (ImGui_ImplWin32_WndProcHandler(window, message, wParam, lParam))
+    // Mỗi cửa sổ một bộ giao diện riêng. Windows có thể gửi tin tới đây ngay lúc cửa sổ khác đang vẽ
+    // dở (hỏi xem chuột nằm trên cửa sổ nào chẳng hạn), nên xong việc phải trả lại bộ đang dùng.
+    ImGuiContext *const drawing = ImGui::GetCurrentContext();
+    ImGui::SetCurrentContext(self->gui);
+    const LRESULT handled = ImGui_ImplWin32_WndProcHandler(window, message, wParam, lParam);
+    ImGui::SetCurrentContext(drawing);
+    if (handled)
       return 1;
   }
   switch (message) {
