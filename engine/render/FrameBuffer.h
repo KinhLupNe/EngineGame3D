@@ -36,7 +36,6 @@ struct Caption {
   std::u32string text;
   Color color;
   float anchor = 0;
-  bool status = false; // dòng trạng thái của engine: tốc độ, F1, F2, F6
 
   bool operator==(const Caption &) const = default;
 };

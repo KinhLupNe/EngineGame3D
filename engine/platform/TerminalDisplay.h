@@ -8,6 +8,7 @@
 #include "engine/platform/Display.h"
 #include "engine/platform/MouseCapture.h"
 #include <condition_variable>
+#include <map>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -34,9 +35,11 @@ private:
   TerminalMode mode = TerminalMode::COLOR;
   std::vector<Cell> cells;
 
-  std::vector<Cell> shownBars[2]; // dòng chữ trên và dưới hình đang hiện
-
-  void writeBar(std::string &out, const FrameBuffer &frame, bool status, int row, int left, int usedColumns);
+  struct Dotted {
+    std::u32string text;
+    std::vector<std::u32string> lines;
+  };
+  std::map<std::u32string, Dotted> dottedText; // chữ nào đã đổi ra chấm rồi thì dùng lại
 
   // before: ký tự đang hiện ở ô này
   Cell cellAt(const FrameBuffer &frame, int column, int row, int usedColumns,
@@ -53,7 +56,7 @@ class TerminalDisplay : public Display {
 private:
   std::atomic<TerminalMode> mode;
   std::atomic<float> pixelShape = 1;
-  const bool ownConsole;
+  const bool dots;
 
   // Terminal vẽ chậm, nên việc gửi hình chạy ở luồng riêng để game không phải chờ.
   // Game chỉ để lại khung mới nhất, khung cũ chưa kịp gửi thì bỏ.
@@ -76,7 +79,8 @@ private:
 public:
   // Trong terminal do openOwnTerminal mở thì cửa sổ giữ nguyên một cỡ, còn cỡ chữ tự chỉnh theo
   // khung hình để mỗi điểm có đúng một chỗ.
-  explicit TerminalDisplay(TerminalMode mode);
+  // dots: terminal này in được ký tự chấm nổi, nhờ đó chữ nhỏ vẫn đọc được khi ô chữ bé.
+  explicit TerminalDisplay(TerminalMode mode, bool dots);
 
   ~TerminalDisplay() override;
 
@@ -95,8 +99,7 @@ public:
 
   void toggleMode();
 
-  // Độ phân giải nào cũng in được chữ đọc được. Chỉ với terminal do openOwnTerminal mở, nó chừa sẵn chỗ.
-  bool writesText() const { return ownConsole; }
+  bool writesDots() const { return dots; }
 
   // đang vẽ bằng ký tự, nên khung hình cần kèm chất liệu
   bool showsLetters() const { return mode == TerminalMode::ASCII; }
@@ -110,6 +113,6 @@ public:
 // Chạy lại chính chương trình này trong một terminal mới. Các terminal khác không cho
 // chương trình đổi cỡ chữ nên hình sẽ thô. Trả về false nếu không mở được.
 // Máy có Windows Terminal từ 1.24 thì dùng console đi kèm nó, vẽ chữ bằng GPU nên nhanh hơn
-// console cũ của Windows nhiều lần.
+// console cũ của Windows nhiều lần. Khi đó chương trình được thêm tùy chọn --gpu-console.
 bool openOwnTerminal(const std::wstring &arguments);
 #endif

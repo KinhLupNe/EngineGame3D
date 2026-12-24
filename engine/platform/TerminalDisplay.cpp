@@ -197,43 +197,55 @@ static void appendColor(std::string &out, const char *kind, const Color &color) 
          std::to_string(color.b) + 'm';
 }
 
-// Gom chữ thành một dòng, in to gấp đôi mỗi chiều. Đó là lệnh có sẵn của terminal (DECDHL): in cùng một dòng
-// chữ hai lần, lần đầu lấy nửa trên của chữ, lần sau lấy nửa dưới.
-void TerminalEncoder::writeBar(std::string &out, const FrameBuffer &frame, bool status, int row, int left, int usedColumns) {
-  const int width = usedColumns / 2;
-  std::vector<Cell> line(width);
-  for (const float anchor : {0.0f, 0.5f, 1.0f}) {
-    std::vector<Cell> group; // những dòng cùng canh một bên thì nối đuôi nhau
-    for (const Caption &caption : frame.getCaptions()) {
-      if (caption.status != status || caption.anchor != anchor || caption.text.empty())
-        continue;
-      if (!group.empty())
-        group.resize(group.size() + 3);
-      for (const char32_t letter : caption.text)
-        group.push_back({letter, caption.color, {}});
-    }
-    const int length = std::min(static_cast<int>(group.size()), width);
-    const int start = static_cast<int>((width - length) * anchor);
-    std::copy_n(group.begin(), length, line.begin() + start);
-  }
-  std::vector<Cell> &shown = shownBars[status ? 0 : 1];
-  if (line == shown)
-    return;
-  shown = line;
-  for (int half = 0; half < 2; half++) {
-    out += "\x1b[" + std::to_string(row + half) + ";1H" + (half == 0 ? "\x1b#3" : "\x1b#4") + "\x1b[0m";
-    out += "\x1b[" + std::to_string(row + half) + ';' + std::to_string(left / 2 + 1) + 'H';
-    Color front;
-    bool colored = false;
-    for (const Cell &cell : line) {
-      if (cell.glyph != ' ' && (!colored || front != cell.front)) {
-        appendColor(out, "\x1b[38;2;", cell.front);
-        front = cell.front;
-        colored = true;
+// Vẽ một dòng chữ thành lưới chấm rồi đổi ra ký tự chấm nổi (braille, U+2800): mỗi ký tự có 2 x 4 chấm, nên chữ
+// nhỏ và nét hơn hẳn chữ ghép từ ô màu hay từ ký tự thường. Trả về từng hàng ký tự.
+static std::vector<std::u32string> dotted(const std::u32string &text) {
+  static const HFONT font = CreateFontW(-13, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+                                        CLIP_DEFAULT_PRECIS, NONANTIALIASED_QUALITY, DEFAULT_PITCH, L"Tahoma");
+  std::wstring wide;
+  for (const char32_t letter : text)
+    wide += static_cast<wchar_t>(letter);
+  const int length = static_cast<int>(wide.size());
+  HDC dc = CreateCompatibleDC(nullptr);
+  const HGDIOBJ oldFont = SelectObject(dc, font);
+  SIZE size{};
+  GetTextExtentPoint32W(dc, wide.c_str(), length, &size);
+  const int columns = (size.cx + 2) / 2, rows = (size.cy + 3) / 4, width = columns * 2;
+  BITMAPINFO info{};
+  info.bmiHeader.biSize = sizeof(info.bmiHeader);
+  info.bmiHeader.biWidth = width;
+  info.bmiHeader.biHeight = -rows * 4; // số âm: dòng đầu tiên nằm trên cùng
+  info.bmiHeader.biPlanes = 1;
+  info.bmiHeader.biBitCount = 32;
+  void *memory = nullptr;
+  HBITMAP bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &memory, nullptr, 0);
+  std::vector<std::u32string> lines;
+  if (bitmap) {
+    const HGDIOBJ oldBitmap = SelectObject(dc, bitmap);
+    PatBlt(dc, 0, 0, width, rows * 4, BLACKNESS);
+    SetBkMode(dc, TRANSPARENT);
+    SetTextColor(dc, RGB(255, 255, 255));
+    TextOutW(dc, 0, 0, wide.c_str(), length);
+    GdiFlush();
+    const auto *dots = static_cast<const uint32_t *>(memory);
+    static const int BITS[4][2] = {{0x01, 0x08}, {0x02, 0x10}, {0x04, 0x20}, {0x40, 0x80}};
+    for (int row = 0; row < rows; row++) {
+      std::u32string &line = lines.emplace_back();
+      for (int column = 0; column < columns; column++) {
+        char32_t bits = 0;
+        for (int y = 0; y < 4; y++)
+          for (int x = 0; x < 2; x++)
+            if (dots[(row * 4 + y) * width + column * 2 + x] & 0xFFFFFF)
+              bits |= BITS[y][x];
+        line += bits ? 0x2800 + bits : U' ';
       }
-      appendLetter(out, cell.glyph);
     }
+    SelectObject(dc, oldBitmap);
+    DeleteObject(bitmap);
   }
+  SelectObject(dc, oldFont);
+  DeleteDC(dc);
+  return lines;
 }
 
 std::string TerminalEncoder::encode(const FrameBuffer &frame, int columns, int rows,
@@ -257,38 +269,34 @@ std::string TerminalEncoder::encode(const FrameBuffer &frame, int columns, int r
   const int usedColumns = std::clamp(static_cast<int>(frame.getWidth() * scale + 0.5f), 1, columns);
   const int usedRows = std::clamp(static_cast<int>(frame.getHeight() * scale / 2 + 0.5f), 1, rows);
   const int left = (columns - usedColumns) / 2, top = (rows - usedRows) / 2;
-  // Ô chữ nhỏ quá thì chữ in trong hình không đọc nổi. Khi đó in ở dải đen trên và dưới hình, cỡ gấp đôi.
-  const bool bars = usedColumns > LARGE_CELLS && top >= 2 && rows - top - usedRows >= 2;
-  if (restart)
-    for (int row = 1; row <= rows; row++) // dòng nào từng to gấp đôi thì trả về cỡ thường
-      out += "\x1b[" + std::to_string(row) + ";1H\x1b#5";
-  if (restart)
-    shownBars[0].clear(), shownBars[1].clear();
-  if (bars) {
-    writeBar(out, frame, true, top - 1, left, usedColumns);
-    writeBar(out, frame, false, top + usedRows + 1, left, usedColumns);
-  }
-
-  // chữ in nguyên dạng, mỗi đầu chừa một ô trống cho khỏi dính vào hình
+  // Chữ in nguyên dạng, mỗi đầu chừa một ô trống cho khỏi dính vào hình. Ô chữ nhỏ quá thì in bằng chấm.
   std::vector<Cell> written;
   std::vector<char> covered;
-  if (!bars && !frame.getCaptions().empty()) {
+  if (!frame.getCaptions().empty()) {
     written.resize(static_cast<size_t>(usedColumns) * usedRows);
     covered.resize(written.size());
     for (const Caption &caption : frame.getCaptions()) {
-      const int length = static_cast<int>(caption.text.size());
-      const int row = caption.y * usedRows / frame.getHeight();
-      const int start = caption.x * usedColumns / frame.getWidth() - static_cast<int>(length * caption.anchor);
-      if (row < 0 || row >= usedRows || length == 0)
+      if (caption.text.empty())
         continue;
-      for (int i = -1; i <= length; i++) {
-        if (start + i < 0 || start + i >= usedColumns)
-          continue;
-        const size_t at = static_cast<size_t>(row) * usedColumns + start + i;
-        written[at] = {i < 0 || i == length ? U' ' : caption.text[i], caption.color, {12, 12, 16}};
-        covered[at] = 1;
-      }
+      if (usedColumns > LARGE_CELLS && caption.text != dottedText[caption.text].text)
+        dottedText[caption.text] = {caption.text, dotted(caption.text)};
+      const std::vector<std::u32string> lines = usedColumns > LARGE_CELLS ? dottedText[caption.text].lines : std::vector{caption.text};
+      if (lines.empty())
+        continue;
+      const int length = static_cast<int>(lines[0].size()), tall = static_cast<int>(lines.size());
+      const int first = caption.y * usedRows / frame.getHeight() - tall / 2;
+      const int start = caption.x * usedColumns / frame.getWidth() - static_cast<int>(length * caption.anchor);
+      for (int k = 0; k < tall; k++)
+        for (int i = -1; i <= length; i++) {
+          if (first + k < 0 || first + k >= usedRows || start + i < 0 || start + i >= usedColumns)
+            continue;
+          const size_t at = static_cast<size_t>(first + k) * usedColumns + start + i;
+          written[at] = {i < 0 || i == length ? U' ' : lines[k][i], caption.color, {12, 12, 16}};
+          covered[at] = 1;
+        }
     }
+    if (dottedText.size() > 60)
+      dottedText.clear(); // đồng hồ đổi liên tục, đừng giữ mãi chữ cũ
   }
 
   bool hasFront = false, hasBack = false;
@@ -515,7 +523,7 @@ public:
   }
 };
 
-TerminalDisplay::TerminalDisplay(TerminalMode mode) : mode(mode), ownConsole(classicConsole() != nullptr) {
+TerminalDisplay::TerminalDisplay(TerminalMode mode, bool dots) : mode(mode), dots(dots) {
   HANDLE output = GetStdHandle(STD_OUTPUT_HANDLE);
   if (GetConsoleMode(output, &originalMode))
     SetConsoleMode(output, originalMode | ENABLE_PROCESSED_OUTPUT |
@@ -765,7 +773,7 @@ bool openOwnTerminal(const std::wstring &arguments) {
     const std::wstring key = std::wstring(L"Console\\") + CONSOLE_NAME;
     if (RegSetKeyValueW(HKEY_CURRENT_USER, key.c_str(), L"UseDx", REG_DWORD, &on, sizeof(on)) ==
             ERROR_SUCCESS &&
-        startConsole(gpuConsole, arguments, CONSOLE_NAME))
+        startConsole(gpuConsole, arguments + L" --gpu-console", CONSOLE_NAME))
       return true;
   }
   // console cũ mà bật UseDx thì lại càng chậm, nên không được mang cái tên trên

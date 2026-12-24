@@ -205,7 +205,7 @@ static void play(const GameConfig &config, Engine &engine, std::unique_ptr<Game>
     window = std::make_unique<WindowDisplay>(config.title, frame.getWidth(), frame.getHeight());
   if (hasTerminal)
     terminal = std::make_unique<TerminalDisplay>(
-        engine.option("--color") ? TerminalMode::COLOR : TerminalMode::ASCII);
+        engine.option("--color") ? TerminalMode::COLOR : TerminalMode::ASCII, engine.option("--gpu-console").has_value());
   std::vector<Display *> displays;
   if (window)
     displays.push_back(window.get());
@@ -487,7 +487,7 @@ static void play(const GameConfig &config, Engine &engine, std::unique_ptr<Game>
     engine.render.drawFrame();
     {
       ProfileScope scope("chữ và ảnh");
-      engine.render.getFrameBuffer().startCaptions(!displays.empty() && (!terminal || terminal->writesText() || frame.getWidth() <= 240));
+      engine.render.getFrameBuffer().startCaptions(!displays.empty() && (!terminal || frame.getWidth() <= (terminal->writesDots() ? DOT_CELLS : LARGE_CELLS)));
       Canvas canvas(engine.render.getFrameBuffer());
       if (!photo.isActive())
         guarded("draw", [&] { game->draw(engine, canvas); });
@@ -515,14 +515,14 @@ static void play(const GameConfig &config, Engine &engine, std::unique_ptr<Game>
         const std::shared_ptr<const Font> bold = letters && !captions ? engine.assets.font("tahomabd.ttf", 12) : nullptr;
         const Font &font = bold ? *bold : smallFont(); // ghép từ ký tự thì nét phải dày mới đọc ra
         // chữ thật thì thấp hơn chữ tô, xếp sát lại cho gọn
-        const int step = !captions ? font.getLineHeight() : window ? (std::max)(4, (frame.getHeight() + 29) / 30) : 2;
+        const int step = !captions ? font.getLineHeight() : window ? (std::max)(4, (frame.getHeight() + 29) / 30) : frame.getWidth() > LARGE_CELLS ? 8 : 2;
         int y = captions ? step - font.getLineHeight() / 2 : 3;
         for (const std::string &line : lines) {
           // ghép chữ từ ký tự thì phải có nền trống phía sau mới đọc ra
           if (!captions && letters)
             canvas.fillRect({2, y, static_cast<int>(font.measure(line)) + 5, step}, {0, 0, 0});
           if (captions)
-            engine.render.getFrameBuffer().addCaption({frame.getWidth() / 80, y + font.getLineHeight() / 2, lettersOf(line), {255, 255, 255}, 0, true});
+            engine.render.getFrameBuffer().addCaption({frame.getWidth() / 80, y + font.getLineHeight() / 2, lettersOf(line), {255, 255, 255}});
           else
             canvas.drawText(font, line, 4, y, {{255, 255, 255}});
           y += step;
