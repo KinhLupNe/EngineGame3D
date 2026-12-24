@@ -1,4 +1,5 @@
 #include "engine/platform/TerminalDisplay.h"
+#include "engine/platform/CaptionText.h"
 #include "engine/platform/CrashHandler.h"
 #include <algorithm>
 #include <array>
@@ -198,7 +199,7 @@ static void appendColor(std::string &out, const char *kind, const Color &color) 
 }
 
 std::string TerminalEncoder::encode(const FrameBuffer &frame, int columns, int rows,
-                                    TerminalMode mode) {
+                                    TerminalMode mode, bool captions) {
   std::string out;
   const bool restart = columns != this->columns || rows != this->rows ||
                        mode != this->mode || cells.empty();
@@ -218,11 +219,12 @@ std::string TerminalEncoder::encode(const FrameBuffer &frame, int columns, int r
   const int usedColumns = std::clamp(static_cast<int>(frame.getWidth() * scale + 0.5f), 1, columns);
   const int usedRows = std::clamp(static_cast<int>(frame.getHeight() * scale / 2 + 0.5f), 1, rows);
   const int left = (columns - usedColumns) / 2, top = (rows - usedRows) / 2;
+  area[0] = left, area[1] = top, area[2] = usedColumns, area[3] = usedRows;
 
   // chữ in nguyên dạng, mỗi đầu chừa một ô trống cho khỏi dính vào hình
   std::vector<Cell> written;
   std::vector<char> covered;
-  if (!frame.getCaptions().empty()) {
+  if (captions && !frame.getCaptions().empty()) {
     written.resize(static_cast<size_t>(usedColumns) * usedRows);
     covered.resize(written.size());
     for (const Caption &caption : frame.getCaptions()) {
@@ -335,6 +337,7 @@ private:
   HWND window;
   std::vector<Face> faces; // từ to tới nhỏ
   RECT place{};            // cửa sổ nằm ở đâu, tính cả viền
+  int cellWidth = 0, cellHeight = 0; // cỡ ô chữ đang dùng
 
   static int rowsOf(int height) { return (height + 1) / 2; } // mỗi ô chứa hai điểm chồng nhau
 
@@ -428,6 +431,8 @@ public:
       room = now;
     const Face &face = *largest(width, height, room.right - room.left - frameWidth, room.bottom - room.top - frameHeight);
     setFont(face.size);
+    cellWidth = face.width;
+    cellHeight = face.height;
     if (!wide)
       for (int i = 0; i < 20; i++) { // đổi chữ xong console tự co giãn cửa sổ, có khi muộn hơn mình
         SetWindowPos(window, nullptr, room.left, room.top, room.right - room.left, room.bottom - room.top, SWP_NOZORDER | SWP_NOACTIVATE);
@@ -444,6 +449,8 @@ public:
       }
     return 2.0f * face.width / face.height;
   }
+
+  std::pair<int, int> getCell() const { return {cellWidth, cellHeight}; }
 
   // Vừa đổi cỡ chữ xong console còn tự chỉnh lại cửa sổ một hai lần nữa, nên ngay sau đó phải canh thêm một lúc
   void hold() const {
@@ -465,7 +472,7 @@ public:
   }
 };
 
-TerminalDisplay::TerminalDisplay(TerminalMode mode) : mode(mode) {
+TerminalDisplay::TerminalDisplay(TerminalMode mode) : mode(mode), ownConsole(classicConsole() != nullptr) {
   HANDLE output = GetStdHandle(STD_OUTPUT_HANDLE);
   if (GetConsoleMode(output, &originalMode))
     SetConsoleMode(output, originalMode | ENABLE_PROCESSED_OUTPUT |
@@ -512,6 +519,7 @@ void TerminalDisplay::sendFrames() {
   TerminalEncoder encoder;
   FrameBuffer frame;
   std::optional<ConsoleFit> console;
+  CaptionCover cover;
   std::chrono::steady_clock::time_point holdUntil;
   int fittedWidth = 0, fittedHeight = 0;
   while (true) {
@@ -547,9 +555,18 @@ void TerminalDisplay::sendFrames() {
       columns = info.srWindow.Right - info.srWindow.Left + 1;
       rows = info.srWindow.Bottom - info.srWindow.Top + 1;
     }
-    const std::string text = encoder.encode(frame, columns, rows, mode);
+    // ô chữ còn to thì in luôn bằng ký tự, nhỏ quá thì viết đè lên bằng phông thường
+    const bool covered = console && frame.getWidth() > LARGE_CELLS;
+    const std::string text = encoder.encode(frame, columns, rows, mode, !covered);
     if (!closing)
       send(text);
+    if (covered && !closing) {
+      const auto area = encoder.getArea();
+      const auto [cellWidth, cellHeight] = console->getCell();
+      cover.show(classicConsole(), frame, {area.left * cellWidth, area.top * cellHeight, area.columns * cellWidth, area.rows * cellHeight});
+    } else {
+      cover.hide();
+    }
     shownFrames++;
   }
 }

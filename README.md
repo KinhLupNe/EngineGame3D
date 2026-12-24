@@ -99,7 +99,7 @@ https://github.com/user-attachments/assets/3aa335b5-0aa1-4bc7-b1d4-7adcd95303ec
 4. **Lắp ráp primitive** – chuyển bộ chỉ số thành các tam giác.
 5. **NDC → Viewport** – ánh xạ toạ độ lên khung hình.
 6. **Rasterization** – tô tam giác bằng số nguyên, các mặt khít nhau không hở.
-7. **Texture mapping** – dán ảnh lên mặt, đúng phối cảnh, có bản thu nhỏ (mipmap) cho mặt ở xa, có lá đục lỗ và kính trong.
+7. **Texture mapping** – dán ảnh lên mặt, đúng phối cảnh, có bản thu nhỏ (mipmap) cho mặt ở xa, có lá đục lỗ và kính trong. Mặt gương, thủy tinh, mặt nước soi được những gì đang nằm trong khung hình (screen space reflection), qua thủy tinh dày thì cảnh hiện ra lộn ngược.
 8. **Bóng đổ** – vẽ cảnh thêm một lần từ phía mặt trời để biết chỗ nào bị che nắng.
 9. **Chiếu sáng** – chỉ tính cho điểm ảnh nhìn thấy được: nắng hoặc trăng theo giờ trong ngày, đuốc và đèn nón có bóng đổ, ánh sáng hắt giữa các vật, ánh sáng nền (chỗ nào không thấy trời thì tối), đốm loáng, sương mù. Cộng trộn theo lượng ánh sáng thật bằng số thực.
 10. **Kính, nước, khói, lửa** – vẽ chung một lượt từ xa tới gần.
@@ -227,7 +227,7 @@ Cảnh vật lý: chạy `out\build\x64-release\games\physics_demo\physics_demo_
 | chuột phải, `E` | ném cầu, lần lượt bạc, thủy tinh, vàng, cầu sáng |
 | `C`, `R` | cầm camera bay tự do, làm lại từ đầu |
 
-Bấm `F6` để bật path tracing, hoặc mở bằng `--path-tracing`: gương, thủy tinh, bóng đổ lúc đó mới đẹp hết cỡ.
+Bấm `F6` để bật path tracing, hoặc mở bằng `--path-tracing`: phản chiếu đúng cả những thứ nằm ngoài khung hình, bóng đổ mềm.
 
 ### Cửa sổ Log
 

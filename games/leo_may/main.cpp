@@ -30,6 +30,9 @@ static Color rainbow(float turn, float pale = 0.15f) {
   return {part(0), part(2 / 3.0f), part(1 / 3.0f)};
 }
 
+// màu thủy tinh, đậm để nhìn là biết
+static const Color RUBY{255, 96, 104}, AMBERGLASS{255, 176, 72}, LEAF{104, 236, 140}, SKY{92, 196, 255}, PLUM{186, 124, 255}, ROSE{255, 128, 204};
+
 static Vec3 lightOf(const Color &color) { return Vec3(color.r / 255.0f, color.g / 255.0f, color.b / 255.0f); }
 
 static std::string clockText(float seconds) {
@@ -243,6 +246,24 @@ private:
     }
   }
 
+  // Đốm sáng nhỏ bay vòng quanh khối thủy tinh, để thấy ánh sáng đi xuyên qua nó thế nào
+  struct Orbiter {
+    Model orb;
+    size_t lamp;
+    Vec3 center;
+    float reach, phase;
+  };
+  std::deque<Orbiter> orbiters;
+
+  // đèn treo cành cây, gió thổi đung đưa
+  struct Bulb {
+    Model bulb;
+    size_t lamp;
+    Vec3 anchor;
+    float drop, phase;
+  };
+  std::deque<Bulb> bulbs;
+
   // Đảo bay: mặt cỏ, dưới là đá nhọn. top là giữa mặt trên.
   void isle(const Vec3 &top, float width, float deep, uint32_t seed, bool rocky = false) {
     Builder &skin = rocky ? stone : grass;
@@ -259,20 +280,95 @@ private:
     }
   }
 
-  void tree(const Vec3 &foot, float size, uint32_t seed) {
+  // Cây tán tròn. Tán là nhiều tấm lá đục lỗ, nắng lọt qua kẽ lá xuống đất. bulbCount: treo mấy ngọn đèn màu.
+  void tree(const Vec3 &foot, float size, uint32_t seed, int bulbCount = 0) {
     Dice dice(seed);
-    dark.color = {112, 80, 54};
-    dark.tube(foot, 0.16f * size, 0.11f * size, 1.1f * size, 7);
-    const Color leaf = shade({104, 168, 78}, dice.between(0.8f, 1.15f));
-    dark.color = leaf;
-    for (int i = 0; i < 3; i++)
-      dark.tube(foot + Vec3(0, (0.8f + i * 0.62f) * size, 0), (0.95f - i * 0.22f) * size, 0, 1.15f * size, 8);
+    dark.color = {116, 82, 56};
+    dark.tube(foot, 0.2f * size, 0.13f * size, 1.5f * size, 7);
+    const Vec3 fork = foot + Vec3(0, 1.35f * size, 0);
+    const float turn = dice.between(0, 2 * PI);
+    for (int i = 0; i < 3; i++) {
+      const float angle = turn + i * 2 * PI / 3;
+      dark.tube(fork, 0.1f * size, 0.05f * size, 0.95f * size, 5, Quat::around(Vec3(std::cos(angle), 0, -std::sin(angle)), 0.75f));
+      leafCluster(fork + Vec3(std::sin(angle) * 0.72f, 0.72f, std::cos(angle) * 0.72f) * size, 0.78f * size, bulbCount > 0 ? 11 : 6, dice);
+    }
+    leafCluster(fork + Vec3(0, 1.25f, 0) * size, 0.95f * size, bulbCount > 0 ? 13 : 7, dice);
     BodySettings settings;
     settings.motion = Motion::FIXED;
     physics->add(Shape::cylinder(0.22f * size, 2 * size), foot + Vec3(0, size, 0), {}, settings);
+
+    static const Color GLOWS[] = {{255, 176, 70}, {80, 220, 255}, {255, 90, 170}, {130, 255, 140}, {190, 120, 255}};
+    for (int i = 0; i < bulbCount; i++) {
+      const float angle = turn + 0.5f + i * 2 * PI / bulbCount;
+      const Color color = GLOWS[(seed + i) % 5];
+      Bulb &one = bulbs.emplace_back();
+      one.anchor = fork + Vec3(std::sin(angle) * 1.15f, 0.75f, std::cos(angle) * 1.15f) * size;
+      one.drop = dice.between(0.6f, 0.95f) * size;
+      one.phase = angle * 3;
+      one.bulb.mesh = smallBall;
+      one.bulb.scale = Vec3(0.17f, 0.21f, 0.17f);
+      one.bulb.color = color;
+      one.bulb.glow = 1.6f;
+      one.bulb.castsShadow = false;
+      one.bulb.name = "đèn treo cây";
+      scene->addModel(&one.bulb);
+      dark.color = {70, 60, 52};
+      dark.box(one.anchor - Vec3(0, one.drop / 2, 0), Vec3(0.025f, one.drop, 0.025f));
+      one.lamp = lamps.size();
+      lamp(one.anchor, lightOf(color) * 1.15f, 6.5f, 1);
+    }
   }
 
-  void lamp(const Vec3 &place, const Vec3 &color, float radius = 11) {
+  // Chùm lá quanh center: các tấm xoay đủ hướng, tấm nào cũng có hai mặt. Một mặt hướng lên trời nên ăn nắng,
+  // mặt kia hướng ra ngoài và chúc xuống nên ăn ánh đèn treo.
+  void leafCluster(const Vec3 &center, float radius, int count, Dice &dice) {
+    const Color tone = shade({255, 255, 255}, dice.between(0.82f, 1));
+    for (int i = 0; i < count; i++) {
+      const Quat turn = Quat::around(Vec3(0, 1, 0), dice.between(0, 2 * PI)) * Quat::around(Vec3(1, 0, 0), dice.between(-1.1f, 1.1f));
+      const Vec3 middle = center + Vec3(dice.between(-0.4f, 0.4f), dice.between(-0.35f, 0.4f), dice.between(-0.4f, 0.4f)) * radius;
+      const float half = radius * dice.between(0.75f, 1.0f);
+      static const Vec2 UV[] = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};
+      for (const bool back : {false, true}) {
+        const uint32_t first = static_cast<uint32_t>(foliage.vertices.size());
+        for (const Vec2 &uv : UV) {
+          const Vec3 place = middle + turn.rotate(Vec3(uv.x * 2 - 1, uv.y * 2 - 1, 0)) * half;
+          const Vec3 out = (place - center).normalize();
+          foliage.vertices.emplace_back(place, (out * 0.6f + Vec3(0, back ? -0.35f : 1, 0)).normalize());
+        }
+        for (const int k : {0, 1, 2, 0, 2, 3}) {
+          const int corner = back ? (4 - k) % 4 : k;
+          foliage.indices.push_back(first + corner);
+          foliage.cornerUVs.push_back(UV[corner]);
+        }
+        foliage.triangleColors.insert(foliage.triangleColors.end(), 2, tone);
+      }
+    }
+  }
+  Mesh foliage;
+
+  static Texture paintLeaves() {
+    const int size = 64;
+    std::vector<Texel> texels(static_cast<size_t>(size) * size, Texel{{70, 120, 46}, 0});
+    Dice dice(77);
+    for (int i = 0; i < 62; i++) {
+      const float angle = dice.between(0, 2 * PI), away = std::sqrt(dice.next()) * 0.86f, lean = dice.between(0, PI);
+      const float cx = (std::cos(angle) * away + 1) * size / 2, cy = (std::sin(angle) * away + 1) * size / 2;
+      const float length = dice.between(4.5f, 7), width = length * 0.45f;
+      const Color leaf = shade(dice.next() < 0.2f ? Color{224, 232, 96} : Color{126, 206, 84}, dice.between(0.78f, 1.12f));
+      for (int y = 0; y < size; y++)
+        for (int x = 0; x < size; x++) {
+          const float dx = x + 0.5f - cx, dy = y + 0.5f - cy;
+          const float u = (dx * std::cos(lean) + dy * std::sin(lean)) / length, v = (dy * std::cos(lean) - dx * std::sin(lean)) / width;
+          if (u * u + v * v < 1)
+            texels[static_cast<size_t>(y) * size + x] = {shade(leaf, std::abs(v) < 0.14f ? 1.18f : 1 - 0.18f * std::abs(v)), 255};
+        }
+    }
+    return Texture(size, std::move(texels));
+  }
+
+  // day: ban ngày sáng mấy phần, 0 là chỉ bật khi trời tối
+  void lamp(const Vec3 &place, const Vec3 &color, float radius = 11, float day = 0) {
+    lampDay.push_back(day);
     lamps.emplace_back(place, radius, color, 0.0f);
     lamps.back().name = "đèn pha lê";
     scene->addLight(&lamps.back());
@@ -369,7 +465,7 @@ private:
     static const struct {
       Stuff stuff;
       Color tint;
-    } LOOKS[] = {{Stuff::CHROME, {}}, {Stuff::GLASS, {236, 248, 255}}, {Stuff::GOLD, {}}, {Stuff::GLASS, {255, 200, 226}}, {Stuff::COPPER, {}}, {Stuff::GLASS, {190, 255, 214}}};
+    } LOOKS[] = {{Stuff::CHROME, {}}, {Stuff::GLASS, RUBY}, {Stuff::GOLD, {}}, {Stuff::GLASS, SKY}, {Stuff::GLASS, LEAF}, {Stuff::GLASS, PLUM}};
     Dice dice(seed);
     for (int i = 0; i < count; i++) {
       const float radius = dice.between(0.3f, 0.52f);
@@ -413,9 +509,9 @@ private:
       addLoose(Stuff::WOOD, crateMesh, Shape::box(size), size, place, 420);
       coin(place + Vec3(0, 0.3f, 0));
     }
-    roller(Vec3(3.4f, 0.4f, -12), 0.55f, Stuff::GLASS, {255, 190, 220});
-    roller(Vec3(-3.6f, 0.4f, -14), 0.6f, Stuff::GLASS, {190, 255, 220});
-    roller(Vec3(3.6f, 0.4f, -17.4f), 0.5f, Stuff::GLASS, {255, 236, 170});
+    roller(Vec3(3.4f, 0.4f, -12), 0.55f, Stuff::GLASS, ROSE);
+    roller(Vec3(-3.6f, 0.4f, -14), 0.6f, Stuff::GLASS, LEAF);
+    roller(Vec3(3.6f, 0.4f, -17.4f), 0.5f, Stuff::GLASS, AMBERGLASS);
     coin(Vec3(-3.4f, -1.9f, -17));
     coin(Vec3(3.6f, -1.9f, -14.6f));
     step(Vec3(0, 0.3f, -8.5f));
@@ -529,6 +625,50 @@ private:
     scene->addModel(&frame);
   }
 
+  // Khối thủy tinh màu đặt trên bệ vàng, ngang tầm mắt, có đốm sáng bay quanh
+  void showpiece(const Vec3 &foot, float radius, const Color &tint, bool cut = false, float stand = 0.95f) {
+    if (stand > 0) {
+      Model &base = fixed.emplace_back(foot, pedestalMesh);
+      base.scale = Vec3(radius, stand, radius);
+      dress(base, Stuff::GOLD);
+      base.gloss = 0.92f;
+      base.name = "bệ vàng";
+      scene->addModel(&base);
+      BodySettings settings;
+      settings.motion = Motion::FIXED;
+      physics->add(Shape::cylinder(0.55f * radius, stand), foot + Vec3(0, stand / 2, 0), {}, settings);
+    }
+    const Vec3 center = foot + Vec3(0, stand + radius * (cut ? 1.15f : 0.97f), 0);
+    if (cut) { // tinh thể mài cạnh
+      Model &gem = fixed.emplace_back(center, gemMesh);
+      gem.scale = Vec3(radius * 1.7f, radius * 1.25f, radius * 1.7f);
+      dress(gem, Stuff::GLASS, tint);
+      gem.name = "tinh thể màu";
+      scene->addModel(&gem);
+      floaters.emplace_back(&gem, center, 0.0f); // 0: đứng tại chỗ mà xoay
+    } else {
+      ball(center, radius, Stuff::GLASS, tint);
+    }
+    Orbiter &one = orbiters.emplace_back();
+    one.orb.mesh = smallBall;
+    one.orb.scale = Vec3(0.11f, 0.11f, 0.11f);
+    one.orb.color = paler(tint);
+    one.orb.glow = 2;
+    one.orb.castsShadow = false;
+    one.orb.name = "đốm sáng";
+    scene->addModel(&one.orb);
+    one.center = center;
+    one.reach = radius * 1.55f + 0.1f;
+    one.phase = orbiters.size() * 1.7f;
+    one.lamp = lamps.size();
+    lamp(center, lightOf(tint) * 1.2f, 6, 1);
+  }
+
+  static Color paler(const Color &tint) { return mixColor(tint, {255, 255, 255}, 0.45f); }
+
+  // khối thủy tinh màu lơ lửng bên lối đi
+  void floatingGlass(const Vec3 &center, float radius, const Color &tint, bool cut) { showpiece(center - Vec3(0, radius, 0), radius, tint, cut, 0); }
+
   void halo(const Vec3 &center, float yaw = 0) {
     Halo &one = halos.emplace_back();
     one.ring.mesh = haloMesh;
@@ -540,12 +680,13 @@ private:
     one.hue = halos.size() * 0.13f;
     scene->addModel(&one.ring);
   }
-  std::shared_ptr<Mesh> haloMesh;
+  std::shared_ptr<Mesh> haloMesh, pedestalMesh;
+  std::vector<float> lampDay;
 
   // Cầu thủy tinh có lõi sáng, đạp lên thì nhún bật lên
   void bouncer(const Vec3 &top, float radius, const Color &color) {
     Model &globe = ball(top - Vec3(0, radius, 0), radius, Stuff::GLASS, shade(color, 1));
-    globe.color = {static_cast<uint8_t>(190 + color.r / 4), static_cast<uint8_t>(190 + color.g / 4), static_cast<uint8_t>(190 + color.b / 4)};
+    globe.color = mixColor(color, {255, 255, 255}, 0.35f);
     Model &core = fixed.emplace_back(Vec3(), ballMesh);
     core.scale = Vec3(0.34f, 0.34f, 0.34f);
     core.color = color;
@@ -612,20 +753,30 @@ private:
 
   void buildMorning() {
     isle(Vec3(0, 0, 0), 13, 12, 1);
-    tree(Vec3(-4.6f, 0, 2.5f), 1.3f, 1);
-    tree(Vec3(4.9f, 0, 0.4f), 1.0f, 2);
-    tree(Vec3(3.9f, 0, 4.2f), 1.5f, 3);
-    flag(Vec3(0, 0, 2.4f), 8);
-    roller(Vec3(-1.7f, 0.85f, -2.4f), 0.8f, Stuff::GLASS);
+    tree(Vec3(-4.7f, 0, -0.6f), 1.25f, 1, 3);
+    tree(Vec3(4.9f, 0, 0.2f), 1.1f, 2, 3);
+    tree(Vec3(4.4f, 0, 4.4f), 1.4f, 3);
+    flag(Vec3(0, 0, 2.4f), 7.2f);
+    showpiece(Vec3(-2.9f, 0, -4.5f), 0.85f, RUBY);
+    showpiece(Vec3(2.9f, 0, -4.5f), 0.85f, SKY);
+    roller(Vec3(-1.7f, 0.85f, -2.4f), 0.7f, Stuff::GLASS, LEAF);
     roller(Vec3(1.6f, 0.65f, -3.4f), 0.6f, Stuff::GOLD);
     roller(Vec3(-0.2f, 0.45f, -4.4f), 0.4f, Stuff::CHROME);
     planet(Vec3(-10, 4.5f, -17), 1.9f, Stuff::CHROME);
-    planet(Vec3(8.5f, 7, -37), 2.2f, Stuff::GLASS, {200, 240, 255});
+    planet(Vec3(8.5f, 7, -37), 2.2f, Stuff::GLASS, SKY);
     planet(Vec3(-9.5f, 11, -62), 2.0f, Stuff::GOLD);
 
     // hồ nước: nhảy bè, hoặc bơi
     buildLake();
+    showpiece(Vec3(-5.9f, 0.3f, -8.6f), 0.62f, AMBERGLASS, true, 0.7f);
+    showpiece(Vec3(5.9f, 0.3f, -8.6f), 0.62f, PLUM, true, 0.7f);
+    showpiece(Vec3(-5.9f, 0.3f, -20.8f), 0.7f, LEAF, false, 0.7f);
+    showpiece(Vec3(5.9f, 0.3f, -20.8f), 0.7f, ROSE, false, 0.7f);
     isle(Vec3(-1, 1.6f, -24.5f), 4.4f, 4.4f, 4);
+    // hai hàng thủy tinh màu lơ lửng dọc cầu treo
+    static const Color ROW[] = {RUBY, AMBERGLASS, LEAF, SKY, PLUM, ROSE};
+    for (int i = 0; i < 6; i++)
+      floatingGlass(Vec3(-1 + (i % 2 ? 2.7f : -2.7f), 2.5f + 0.25f * (i % 3), -28.6f - i * 1.9f), 0.62f, ROW[i], i % 3 == 1);
     coin(Vec3(-1, 1.6f, -24.5f));
     halo(Vec3(-0.6f, 2.7f, -21.6f));
     step(Vec3(-1, 1.6f, -24.5f));
@@ -634,14 +785,16 @@ private:
 
     // bệ nhún lên đảo cao
     isle(Vec3(-1, 1.6f, -43.5f), 6.4f, 7, 5);
-    tree(Vec3(-3.4f, 1.6f, -45.5f), 1.1f, 6);
+    tree(Vec3(-3.5f, 1.6f, -45.8f), 1.1f, 6, 3);
+    showpiece(Vec3(1.5f, 1.6f, -41.4f), 0.75f, RUBY, true);
     spring(Vec3(-1, 1.6f, -45));
     step(Vec3(-1, 1.6f, -42));
     coinArc(Vec3(-1, 5, -47), Vec3(-1, 7.4f, -51), 4, 1.2f);
     halo(Vec3(-1, 7.6f, -46.8f));
     isle(Vec3(-1, 6.6f, -53.5f), 7.5f, 7, 7);
-    tree(Vec3(1.8f, 6.6f, -51.6f), 1.2f, 8);
-    roller(Vec3(-2.4f, 7.5f, -54.6f), 0.85f, Stuff::GLASS, {255, 214, 232});
+    tree(Vec3(2.2f, 6.6f, -56), 1.1f, 8, 3);
+    showpiece(Vec3(-3.8f, 6.6f, -51.4f), 0.8f, PLUM);
+    roller(Vec3(-2.4f, 7.5f, -54.6f), 0.75f, Stuff::GLASS, ROSE);
     roller(Vec3(0.6f, 7.3f, -55.6f), 0.6f, Stuff::CHROME);
     step(Vec3(-1, 6.6f, -53.5f));
 
@@ -654,8 +807,10 @@ private:
     halo(Vec3(-1, 8, -69));
     isle(Vec3(-1, 6.6f, -74), 8, 8, 9);
     roller(Vec3(1.0f, 7.4f, -73.6f), 0.7f, Stuff::COPPER);
-    roller(Vec3(-2.6f, 7.2f, -72.6f), 0.5f, Stuff::GLASS, {200, 255, 214});
-    tree(Vec3(-4, 6.6f, -76.4f), 1.4f, 10);
+    roller(Vec3(-2.6f, 7.2f, -72.6f), 0.5f, Stuff::GLASS, LEAF);
+    tree(Vec3(-4.2f, 6.6f, -76.8f), 1.3f, 10, 3);
+    showpiece(Vec3(2.2f, 6.6f, -76.9f), 0.8f, SKY);
+    showpiece(Vec3(-4.2f, 6.6f, -71), 0.7f, AMBERGLASS, true);
     step(Vec3(-1, 6.6f, -72), within(Vec3(-1, 6.6f, -70.5f), 5.2f));
   }
 
@@ -682,7 +837,12 @@ private:
     isle(Vec3(-1, 6.6f, -87), 12, 12, 11, true);
     for (const float x : {-5.0f, 5.0f})
       for (const float z : {-5.0f, 5.0f})
-        column(Vec3(-1 + x, 6.6f, -87 + z), x * z > 0 ? 3.4f : 2.0f);
+      {
+        const float tall = x * z > 0 ? 3.4f : 2.0f;
+        const Vec3 foot(-1 + x, 6.6f, -87 + z);
+        column(foot, tall);
+        showpiece(foot + Vec3(0, tall + 0.62f, 0), 0.75f, x > 0 ? (z > 0 ? RUBY : SKY) : z > 0 ? LEAF : AMBERGLASS, x * z > 0, 0);
+      }
     stone.tube(Vec3(-1, 6.6f, -87), 0.6f, 0.5f, 1.5f, 12);
     solid(Vec3(-1, 7.4f, -87), Vec3(0.9f, 1.6f, 0.9f));
     gadgets.push_back(std::make_unique<Spinner>(*scene, *physics, barMesh(9.6f), Vec3(-1, 7.1f, -87), 9.6f, 1.5f));
@@ -695,7 +855,7 @@ private:
     step(Vec3(-0.6f, 6.6f, -92));
 
     planet(Vec3(9.5f, 11, -98), 2.1f, Stuff::COPPER);
-    planet(Vec3(-10.5f, 13, -118), 2.4f, Stuff::GLASS, {255, 226, 190});
+    planet(Vec3(-10.5f, 13, -118), 2.4f, Stuff::GLASS, AMBERGLASS);
     scatter(Vec3(-1, 6.7f, -84.4f), 8, 3, 9, 51); // thanh quay hất cầu bay tứ tung
     scatter(Vec3(-1, 6.7f, -89.6f), 8, 3, 9, 52);
     halo(Vec3(-0.6f, 9.3f, -102.9f), 0.7f);
@@ -721,6 +881,10 @@ private:
     // cầu hẹp có ba cái búa
     isle(Vec3(0, 8.6f, -115.5f), 5, 4.4f, 12, true);
     step(Vec3(0, 8.6f, -115.5f));
+    showpiece(Vec3(-1.9f, 8.6f, -116.8f), 0.5f, ROSE, false, 0.8f);
+    showpiece(Vec3(1.9f, 8.6f, -116.8f), 0.5f, SKY, false, 0.8f);
+    for (int i = 0; i < 3; i++) // đèn thủy tinh treo dưới xà của ba cái búa
+      floatingGlass(Vec3(i % 2 ? -3.6f : 3.6f, 14.6f, -122 - i * 5.4f), 0.75f, i == 0 ? PLUM : i == 1 ? AMBERGLASS : LEAF, true);
     stone.box(Vec3(0, 8.3f, -127.6f), Vec3(2.6f, 0.6f, 19.8f));
     solid(Vec3(0, 8.3f, -127.6f), Vec3(2.6f, 0.6f, 19.8f));
     for (int i = 0; i < 3; i++) {
@@ -754,6 +918,8 @@ private:
     }
     isle(Vec3(0, 8.6f, -141.5f), 8, 8, 13, true);
     column(Vec3(3.3f, 8.6f, -144.6f), 2.6f);
+    showpiece(Vec3(3.3f, 11.82f, -144.6f), 0.75f, RUBY, false, 0);
+    showpiece(Vec3(-3.2f, 13.42f, -144.6f), 0.75f, SKY, true, 0);
     column(Vec3(-3.2f, 8.6f, -144.6f), 4.2f);
     brickWall(Vec3(0, 8.6f, -138.9f), 7, 5);
     step(Vec3(0, 8.6f, -141));
@@ -777,10 +943,12 @@ private:
     const Vec3 up = tilt.rotate(Vec3(0, 1, 0)), centre = (low + high) * 0.5f - up * 0.4f;
     stone.box(centre, Vec3(lengthOf(high - low) + 0.6f, 0.8f, 6.4f), tilt);
     solid(centre, Vec3(lengthOf(high - low) + 0.6f, 0.8f, 6.4f), tilt);
+    // cầu lăn hết dốc thì chạy tiếp qua cả sàn dưới chân dốc, tới mép mới rơi
+    const float big = 0.64f, bend = big * std::tan(std::asin(way.y) / 2);
+    const Vec3 above = up * big;
     for (int i = 0; i < 6; i++) {
-      const float lane = (i * 2 % 3 - 1) * 2.0f;
-      const Vec3 lift(0, 0.64f, lane);
-      auto one = std::make_unique<Boulder>(*scene, ballMesh, high + lift + way * 2, low + lift + way * 0.5f, 0.64f, 5.2f, i * 7.0f, 42.0f);
+      const Vec3 lane(0, 0, (i * 2 % 3 - 1) * 2.0f);
+      auto one = std::make_unique<Boulder>(*scene, ballMesh, high + above + way * 0.3f + lane, low + above + way * bend + lane, Vec3(9.7f, low.y + big, low.z) + lane, big, 5.2f, i * 7.0f, 42.0f);
       static const Stuff METALS[] = {Stuff::CHROME, Stuff::GOLD, Stuff::COPPER};
       dress(one->model, METALS[i % 3]);
       gadgets.push_back(std::move(one));
@@ -805,6 +973,8 @@ private:
         Loose &cube = addLoose(row % 2 ? Stuff::CHROME : Stuff::GOLD, plainMesh, Shape::box(size), size, Vec3(42.4f, 23.82f + row * 0.81f, -141.5f + (i - (2 - row) / 2.0f) * 0.84f), 9);
         dress(cube.model, row % 2 ? Stuff::CHROME : Stuff::GOLD);
       }
+    showpiece(Vec3(46.4f, 23.4f, -138.4f), 1.1f, RUBY);
+    showpiece(Vec3(42, 23.4f, -138), 0.7f, AMBERGLASS, true);
     step(Vec3(43.5f, 23.4f, -141.5f));
   }
 
@@ -837,6 +1007,8 @@ private:
     isle(Vec3(46, 26.8f, -182), 11.5f, 11.5f, 16, true);
     crystal(Vec3(41.4f, 26.8f, -177.6f), 1.2f, VIOLET, VIOLET_LIGHT);
     crystal(Vec3(50.6f, 26.8f, -186.4f), 1.3f, GREEN, GREEN_LIGHT);
+    showpiece(Vec3(50.7f, 26.8f, -177.3f), 0.9f, SKY);
+    showpiece(Vec3(41.3f, 26.8f, -186.7f), 0.9f, ROSE);
     stone.tube(Vec3(46, 26.8f, -182), 0.6f, 0.5f, 1.4f, 12);
     solid(Vec3(46, 27.6f, -182), Vec3(0.9f, 1.6f, 0.9f));
     gadgets.push_back(std::make_unique<Spinner>(*scene, *physics, barMesh(9.4f), Vec3(46, 27.3f, -182), 9.4f, -1.25f));
@@ -908,6 +1080,7 @@ private:
     coin(hub + Vec3(0, 6, 0));
     isle(Vec3(46, 31, -208.5f), 7, 6, 17, true);
     crystal(Vec3(43.2f, 31, -210.4f), 0.9f, AMBER, AMBER_LIGHT);
+    showpiece(Vec3(48.8f, 31, -206.6f), 0.7f, PLUM, true);
     step(Vec3(46, 31, -207), within(Vec3(46, 31, -206), 5.6f, 0.6f));
     flag(Vec3(46, 31, -208.5f), 21.2f, Vec3(2, 0, 0));
 
@@ -920,7 +1093,7 @@ private:
     }
     halo(Vec3(46.8f, 35.2f, -219), 0.25f);
     halo(Vec3(46.1f, 36.2f, -224.8f), -0.35f);
-    planet(Vec3(56, 38, -222), 2.2f, Stuff::GLASS, {255, 206, 236});
+    planet(Vec3(56, 38, -222), 2.2f, Stuff::GLASS, ROSE);
     planet(Vec3(35, 37, -232), 2.4f, Stuff::COPPER);
 
     // bậc thang kính: giẫm lên là nứt, rồi vỡ thành mảnh
@@ -948,6 +1121,8 @@ private:
     crystal(Vec3(42.4f, high, -258.6f), 1.0f, PINK, PINK_LIGHT);
     crystal(Vec3(49.6f, high, -258.6f), 1.0f, CYAN, CYAN_LIGHT);
     flag(Vec3(46, high, -253.4f), 21.8f);
+    showpiece(Vec3(42.5f, high, -253), 0.85f, LEAF);
+    showpiece(Vec3(49.5f, high, -253), 0.85f, RUBY, true);
     flags.back().drop = 26; // cầu trượt phía sau xuống rất thấp
     const Vec3 tall(2.2f, 7.4f, 0.6f);
     pillarHome = Vec3(46, high + tall.y / 2 + 0.03f, -259.0f);
@@ -982,7 +1157,7 @@ private:
     }
     step(Vec3(46, high - 0.42f, -270), [this] { return true; });
     planet(Vec3(56.5f, 45, -268), 2.4f, Stuff::CHROME);
-    planet(Vec3(35, 44, -276), 2.2f, Stuff::GLASS, {255, 220, 190});
+    planet(Vec3(35, 44, -276), 2.2f, Stuff::GLASS, AMBERGLASS);
 
     // cầu trượt vàng: trơn tuột, lao thẳng xuống đích
     slideTop = Vec3(46, high, -276.2f);
@@ -1039,6 +1214,8 @@ private:
       finishRings[i].gloss = 0.93f;
       scene->addModel(&finishRings[i]);
     }
+    showpiece(finish + Vec3(-5.8f, 0, 0), 1.0f, SKY);
+    showpiece(finish + Vec3(5.8f, 0, 0), 1.0f, ROSE);
     lamp(finish + Vec3(0, 3.4f, 1.6f), Vec3(1, 0.8f, 0.45f), 15);
     scatter(finish + Vec3(0, 0.1f, 4.4f), 8, 2.4f, 10, 55); // lao xuống húc tung đống cầu
     step(finish + Vec3(0, 0, 4));
@@ -1171,12 +1348,24 @@ private:
     brickMesh->textures = onePicture(paintGround({226, 210, 190}, 12));
     waterMesh = makeWater(10, 26, 5, 0.035f);
     haloMesh = makeRing(1.35f, 0.075f, 28, 5);
+    Builder base;
+    base.tube(Vec3(), 0.75f, 0.68f, 0.14f, 14);
+    base.tube(Vec3(0, 0.14f, 0), 0.4f, 0.34f, 0.66f, 14);
+    base.tube(Vec3(0, 0.8f, 0), 0.42f, 0.62f, 0.2f, 14);
+    pedestalMesh = base.build();
     buildMorning();
     buildEvening();
     buildDusk();
     buildNight();
     buildScenery();
     buildLights();
+    foliage.smooth = true;
+    foliage.textures = onePicture(paintLeaves());
+    Model &leaves = fixed.emplace_back(Vec3(), std::make_shared<Mesh>(std::move(foliage)));
+    leaves.matter = Matter::PLANT;
+    leaves.glow = 0.1f; // lá mỏng, nắng phía sau vẫn làm nó sáng lên
+    leaves.name = "tán lá";
+    scene->addModel(&leaves);
     for (const auto &[builder, pictures, name] : {std::tuple(&grass, ground, "cỏ"), std::tuple(&stone, stoneSet, "đá"), std::tuple(&dark, Pictures(), "đất đá")}) {
       Model &model = fixed.emplace_back(Vec3(), builder->build(pictures));
       model.name = name;
@@ -1199,7 +1388,7 @@ private:
     const Vec3 next = route[(std::min)(home.step + 1, route.size() - 1)].place() - home.place;
     player->teleport(home.place + Vec3(next.x, 0, next.z).normalize() * 1.3f + Vec3(0, 0.1f, 0)); // đứng trước cột cờ
     rig.yaw = std::atan2(-next.x, -next.z);
-    rig.pitch = -0.28f;
+    rig.pitch = -0.2f;
     rig.cut();
     facing = rig.yaw;
     robotStep = home.step;
@@ -1625,9 +1814,25 @@ private:
       auto &[model, home, pace] = floaters[i];
       if (!isNear(home))
         continue;
-      model->position = home + Vec3(0, 0.45f * std::sin(clock * 0.8f + home.z), 0);
+      model->position = home + Vec3(0, (pace == 0 ? 0.08f : 0.45f) * std::sin(clock * 0.8f + home.z), 0);
+      if (pace == 0)
+        model->orientation = Quat::around(Vec3(0, 1, 0), clock * 0.7f + home.z);
       if (pace < 0)
         model->orientation = Quat::around(Vec3(0, 1, 0), clock * 0.5f + home.z) * Quat::around(Vec3(1, 0, 0), 1.15f + 0.25f * std::sin(clock * 0.6f + home.x));
+    }
+    for (Orbiter &one : orbiters) {
+      if (!isNear(one.center))
+        continue;
+      const float angle = clock * 1.3f + one.phase;
+      one.orb.position = one.center + Vec3(std::sin(angle) * one.reach, std::sin(angle * 1.7f) * one.reach * 0.45f, std::cos(angle) * one.reach);
+      lamps[one.lamp].setPosition(one.orb.position);
+    }
+    for (Bulb &one : bulbs) {
+      if (!isNear(one.anchor))
+        continue;
+      const Quat sway = Quat::around(Vec3(1, 0, 0), 0.05f * std::sin(clock * 1.4f + one.phase)) * Quat::around(Vec3(0, 0, 1), 0.06f * std::sin(clock * 1.1f + one.phase * 2));
+      one.bulb.position = one.anchor + sway.rotate(Vec3(0, -one.drop - 0.12f, 0));
+      lamps[one.lamp].setPosition(one.bulb.position - Vec3(0, 0.1f, 0));
     }
     for (Halo &one : halos) {
       if (!isNear(one.ring.position))
@@ -1713,14 +1918,23 @@ private:
     const float night = smoothStep((hour - 17.0f) / 1.4f);
     FragmentShader &shader = engine->render.getShader();
     shader.getDistantLight().setIntensity(1 + night * 2.2f);
+    // Mặt trời luôn ở phía trước mặt người chạy, để thấy nó, thấy nắng xuyên qua thủy tinh và tán lá. Chặng dốc đá
+    // chạy sang phải thì nó cũng dời sang và lặn dần, sau đó trăng lên thế chỗ.
+    const bool moonlit = hour > 18.5f;
+    const float aside = moonlit ? -0.3f : 0.42f + 0.95f * smoothStep((hour - 16.2f) / 1.2f);
+    const float high = moonlit ? 0.27f : 0.24f - 0.2f * smoothStep((hour - 15.6f) / 2.9f);
+    const auto heading = [&](float height) { return Vec3(std::sin(aside) * std::cos(height), std::sin(height), -std::cos(aside) * std::cos(height)); };
+    shader.getDistantLight().setDir(heading(0.52f)); // nắng rọi từ cao hơn chỗ nhìn thấy, không thì bóng dài quá
     Sky sky = engine->render.getSky(); // trời đêm tím xanh chứ không đen, để cầu kim loại còn có cái mà soi
     sky.horizon = mixColor(sky.horizon, {78, 54, 146}, night * 0.7f);
     sky.zenith = mixColor(sky.zenith, {14, 20, 70}, night * 0.7f);
+    sky.toSun = heading(high) * (moonlit ? -1.0f : 1.0f);
+    sky.sunColor = mixColor({255, 240, 186}, {255, 178, 96}, smoothStep((hour - 15.6f) / 2));
     engine->render.setSky(sky);
     const float lift = 1 + night * 0.9f;
     shader.setAmbientLight(AmbientLight(shader.ambient(Vec3(0, 1, 0)) * lift, shader.ambient(Vec3(0, -1, 0)) * lift));
     for (size_t i = 0; i < lamps.size(); i++)
-      lamps[i].setIntensity(night * (0.95f + 0.12f * std::sin(clock * 2 + i)));
+      lamps[i].setIntensity(isNear(lamps[i].getPosition(), 80) ? (std::max)(night, lampDay[i]) * (0.95f + 0.12f * std::sin(clock * 2 + i)) : 0); // xa quá thì tắt cho nhẹ
   }
 
 public:
@@ -1767,6 +1981,7 @@ public:
 
     engine.render.setFog(55, 190);
     engine.render.setBounce(0.6f);
+    engine.render.setMist(0.09f); // thấy được tia nắng và quầng sáng quanh đèn
     engine.render.setShadows(1024, 26);
     camera.aspect = engine.getAspect();
     camera.zFar = 320;

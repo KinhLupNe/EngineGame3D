@@ -91,6 +91,15 @@ void Render::lightMist(const View &view) {
           const float step = (to - from) / LAMP_STEPS;
           if (step <= 0)
             continue;
+          if (!lampShadow && !lightBlocker && lamp->getConeAngle() == 0) {
+            // Không có gì chắn thì khỏi đi từng bước: đèn yếu dần theo (1 - d²/r²)², cộng dồn dọc tia ra được công thức
+            const float b = 1 / (radius * radius), a = inside * b;
+            const auto sum = [&](float s) { return s * (a * a - s * s * (2 * a * b / 3 - s * s * b * b / 5)); };
+            const float middle = (from + to) / 2, amount = sum(to - closest) - sum(from - closest);
+            const float turn = Vec3::multi(way, lamp->getDirection(view.position + way * (middle + 0.01f)));
+            light = light + lamp->getColor() * (lamp->getIntensity() * amount * std::exp(-thickness * middle) * thickness * LAMP_GAIN * phase(turn));
+            continue;
+          }
           for (int i = 0; i < LAMP_STEPS; i++) {
             const float at = from + (i + shift) * step;
             const Vec3 place = view.position + way * at, radiance = lamp->getRadiance(place);

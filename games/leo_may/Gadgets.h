@@ -249,7 +249,7 @@ public:
 // Đá tròn lăn xuống dốc, hết dốc thì quay lại đầu
 class Boulder : public Gadget {
 private:
-  Vec3 top, bottom;
+  Vec3 top, bottom, edge; // lăn từ đỉnh xuống chân dốc, chạy tiếp trên sàn tới mép rồi mới rơi
   float radius, speed, start, lap;
 
   float gone(float clock) const { return std::fmod(clock * speed + start, lap); }
@@ -257,17 +257,20 @@ private:
 public:
   Model model;
 
-  Boulder(Scene &scene, std::shared_ptr<Mesh> mesh, const Vec3 &top, const Vec3 &bottom, float radius, float speed, float start, float lap)
-    : top(top), bottom(bottom), radius(radius), speed(speed), start(start), lap(lap), model(top, std::move(mesh)) {
+  Boulder(Scene &scene, std::shared_ptr<Mesh> mesh, const Vec3 &top, const Vec3 &bottom, const Vec3 &edge, float radius, float speed, float start, float lap)
+    : top(top), bottom(bottom), edge(edge), radius(radius), speed(speed), start(start), lap(lap), model(top, std::move(mesh)) {
     model.name = "đá lăn";
     scene.addModel(&model);
   }
 
   Vec3 place(float clock) const {
-    const float went = gone(clock), whole = lengthOf(bottom - top);
-    const Vec3 way = (bottom - top).normalize();
-    const float past = (std::max)(0.0f, went - whole); // lăn khỏi mép thì rơi
-    return top + way * went - Vec3(0, past * past * 0.35f, 0);
+    const float went = gone(clock), slope = lengthOf(bottom - top), flat = lengthOf(edge - bottom);
+    if (went < slope)
+      return blend(top, bottom, went / slope);
+    if (went < slope + flat)
+      return blend(bottom, edge, (went - slope) / flat);
+    const float fallen = (went - slope - flat) / speed;
+    return edge + (edge - bottom).normalize() * (fallen * speed) - Vec3(0, 9 * fallen * fallen, 0);
   }
 
   void update(float clock, float, const Runner &) override {

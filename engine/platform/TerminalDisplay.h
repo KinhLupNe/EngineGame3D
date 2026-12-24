@@ -31,6 +31,7 @@ private:
 
   int columns = 0;
   int rows = 0;
+  int area[4] = {}; // trái, trên, số cột, số dòng của khung hình
   TerminalMode mode = TerminalMode::COLOR;
   std::vector<Cell> cells;
 
@@ -41,14 +42,23 @@ private:
   static Cell inkCell(const Color &top, const Color &bottom, Matter topMatter, Matter bottomMatter, char32_t before);
 
 public:
-  // khung hình tự co giãn cho vừa columns x rows ô, giữ đúng tỉ lệ
-  std::string encode(const FrameBuffer &frame, int columns, int rows, TerminalMode mode);
+  // khung hình chiếm những ô nào
+  struct Area {
+    int left = 0, top = 0, columns = 0, rows = 0;
+  };
+
+  // Khung hình tự co giãn cho vừa columns x rows ô, giữ đúng tỉ lệ. captions: in luôn những dòng chữ đi kèm
+  // khung hình bằng ký tự, tắt nếu đã có chỗ khác viết.
+  std::string encode(const FrameBuffer &frame, int columns, int rows, TerminalMode mode, bool captions = true);
+
+  Area getArea() const { return {area[0], area[1], area[2], area[3]}; }
 };
 
 class TerminalDisplay : public Display {
 private:
   std::atomic<TerminalMode> mode;
   std::atomic<float> pixelShape = 1;
+  const bool ownConsole;
 
   // Terminal vẽ chậm, nên việc gửi hình chạy ở luồng riêng để game không phải chờ.
   // Game chỉ để lại khung mới nhất, khung cũ chưa kịp gửi thì bỏ.
@@ -89,6 +99,9 @@ public:
   void releaseMouse() override { mouse.stop(); }
 
   void toggleMode();
+
+  // Viết được chữ thật đè lên terminal không, xem CaptionCover. Chỉ với terminal do openOwnTerminal mở.
+  bool writesText() const { return ownConsole; }
 
   // đang vẽ bằng ký tự, nên khung hình cần kèm chất liệu
   bool showsLetters() const { return mode == TerminalMode::ASCII; }

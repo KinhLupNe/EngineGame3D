@@ -57,6 +57,12 @@ private:
     float distanceNear(float x, float y) const { return 1 / std::clamp(a * x + b * y + c, low, high); }
   };
 
+  // Hình đã tô, để mặt gương, thủy tinh, mặt nước lấy lại mà soi. Chỉ soi được thứ đang nằm trong khung hình.
+  struct Seen {
+    std::vector<Vec3> light;
+    std::vector<float> distance; // tính theo hướng nhìn thẳng, trời thì rất xa
+  };
+
   // Lượng ánh sáng thật ở một điểm ảnh, chưa đổi ra màu màn hình. level: độ sáng cho chế độ ký tự, 0 là trời
   struct Glow {
     Vec3 light;
@@ -151,6 +157,8 @@ private:
   // dùng lại giữa các khung, khỏi xin bộ nhớ mới
   std::vector<Surface> surfaces;
   std::vector<Glow> glows;
+  Seen seen;
+  bool canReflect = false; // seen đang dùng được
   std::vector<Face> faces;
   std::vector<Vec4> clipPositions;
   std::vector<Vec3> normals;
@@ -219,6 +227,16 @@ private:
   void measureSky(const View &view);
 
   float openAt(int x, int y, float distance, const Vec3 &normal) const;
+
+  // chép hình đang có vào seen
+  void remember(const View &view);
+
+  // Từ position nhìn theo way thì thấy gì trong seen. sure: chắc tới đâu, 0 là chỗ đó không có trong khung hình.
+  // straight: khỏi dò xem vướng gì, cứ lấy cảnh ở xa, cho tia đi xuyên thủy tinh.
+  Vec3 lookFrom(const Vec3 &position, const Vec3 &way, const View &view, bool straight, float &sure) const;
+
+  // cảnh xung quanh ở hướng này khi không soi được gì: trời, và phần dưới chân trời lấy áng chừng
+  Vec3 surroundings(const Vec3 &way, float gloss) const;
 
   // màu cuối cùng: từ ánh sáng thật ra màu màn hình
   void finish();

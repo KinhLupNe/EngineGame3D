@@ -132,23 +132,31 @@ float3 gradient(float3 way) {
   return mixColor(horizon, zenith, floor(sqrt(max(0, way.y)) * 20 + 0.5) / 20);
 }
 
-bool inSquare(float3 way, float3 target, float size) {
+float awayFrom(float3 way, float3 target) {
   const float ahead = dot(way, target);
-  if (ahead <= 0)
-    return false;
-  const float3 side = normalize(cross(float3(0, 0, 1), target));
-  const float3 above = cross(target, side);
-  return abs(dot(way, side)) < size * ahead && abs(dot(way, above)) < size * ahead;
+  return ahead <= 0 ? 1 : sqrt(max(0, 1 - ahead * ahead));
+}
+
+float haloAt(float away, float reach, float strength) {
+  const float t = max(0, 1 - away / reach);
+  return floor(t * t * t * strength * 24 + 0.5) / 24;
 }
 
 float3 skyAt(float3 way) {
   const float3 base = gradient(way);
-  if (!skyHasSun || way.y <= 0)
+  if (!skyHasSun)
     return linearColor(base);
-  if (inSquare(way, skySun, 0.06))
+  const float3 moon = float3(222, 228, 240);
+  const float sunAway = awayFrom(way, skySun), moonAway = awayFrom(way, -skySun);
+  if (way.y > 0 && sunAway < 0.07)
     return linearColor(sunColor);
-  if (inSquare(way, -skySun, 0.045))
-    return linearColor(float3(222, 228, 240));
+  if (way.y > 0 && moonAway < 0.05)
+    return linearColor(moon);
+  const float halo = skySun.y > 0 ? haloAt(sunAway, 0.8, 0.8) : haloAt(moonAway, 0.5, 0.35);
+  if (halo > 0)
+    return linearColor(mixColor(base, skySun.y > 0 ? sunColor : moon, halo));
+  if (way.y <= 0)
+    return linearColor(base);
   if (stars > 0 && way.y > 0.05) {
     const int x = (int)floor(way.x / (way.y + 0.4) * 90), z = (int)floor(way.z / (way.y + 0.4) * 90);
     uint h = (uint)x * 374761393u + (uint)z * 668265263u;

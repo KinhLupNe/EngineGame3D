@@ -679,6 +679,58 @@ static void testWater() {
   check("nước: bờ cao thì không trèo được", blocked.isSwimming() && blocked.getPosition().y < 3.5f);
 }
 
+// Vẽ thường, không dò tia: gương và thủy tinh vẫn phải soi được vật đang nằm trong khung hình
+static void testReflections() {
+  Render render(160, 90);
+  render.getShader().setAmbientLight(AmbientLight(Vec3(1, 1, 1), Vec3(1, 1, 1)));
+  render.disableShadows();
+  Sky sky;
+  sky.horizon = sky.zenith = {120, 160, 220};
+  render.setSky(sky);
+  Camera eye(Vec3(0, 1.5f, 6), 0, -0.1f, 0.1f, 80, 16 / 9.0f);
+  Scene &scene = render.getScene();
+  scene.set_camera(&eye);
+  const auto cube = std::make_shared<Mesh>(Mesh::createBox(Vec3(1, 1, 1)));
+  Model floor(Vec3(0, -0.5f, 0), cube), wall(Vec3(0, 1.5f, -6), cube);
+  floor.scale = Vec3(12, 1, 12);
+  floor.gloss = 1;
+  wall.scale = Vec3(5, 3, 1);
+  wall.color = {255, 30, 30};
+  scene.addModel(&floor);
+  scene.addModel(&wall);
+  const auto redAt = [&](int x, int y) {
+    const Color c = render.getFrameBuffer().at(x, y).color();
+    return c.r > 90 && c.r > c.b * 1.5f;
+  };
+  render.drawFrame();
+  int mirrored = 0;
+  for (int y = 0; y < 45; y++)
+    mirrored += redAt(80, y);
+  scene.removeModel(&wall);
+  render.drawFrame();
+  int alone = 0;
+  for (int y = 0; y < 45; y++)
+    alone += redAt(80, y);
+  check("phản chiếu: sàn gương soi bức tường đỏ", mirrored > 5 && alone == 0);
+
+  // tấm đỏ chỉ ở nửa trên, nhìn qua quả cầu thủy tinh thì nó nằm nửa dưới
+  scene.removeModel(&floor);
+  Model banner(Vec3(0, 7.5f, -10), cube), ball(Vec3(0, 1.0f, 0), std::make_shared<Mesh>(Mesh::createSphere(1, 24)));
+  banner.scale = Vec3(30, 12, 1);
+  banner.color = {255, 30, 30};
+  ball.scale = Vec3(1.2f, 1.2f, 1.2f);
+  ball.refraction = 1.5f;
+  scene.addModel(&banner);
+  scene.addModel(&ball);
+  render.drawFrame();
+  int high = 0, low = 0;
+  for (int y = 0; y < 90; y++)
+    for (int x = 72; x < 88; x++)
+      if (std::hypot(x - 80.0f, y - 45.0f) < 11)
+        (y > 45 ? high : low) += redAt(x, y);
+  check("thủy tinh: cảnh sau lưng hiện ra lộn ngược", low > high * 2 && low > 20);
+}
+
 // Bóng của đèn đứng yên được giữ lại qua các khung. Vật quanh nó nhúc nhích thì phải tính lại, ra đúng như
 // một bộ vẽ mới tinh.
 static void testLampShadowReuse() {
@@ -762,7 +814,7 @@ int main() {
       {"vật lý", testPhysicsEdges}, {"nhân vật", testCharacter}, {"màn chuyển động", testStageMotion}, {"hành vi", testBehaviors},
       {"ván lưu", testProgress}, {"phím", testInput}, {"tiếng", testVoices}, {"động tác đè", testOverlay},
       {"lật gương", testMirror}, {"chỉnh số", testTuning}, {"cùng ánh sáng", testSameLight}, {"khói và kính", testSmokeBehindGlass},
-      {"nước", testWater}, {"bóng đèn", testLampShadowReuse}, {"cửa sổ công cụ", testToolWindows}};
+      {"nước", testWater}, {"phản chiếu", testReflections}, {"bóng đèn", testLampShadowReuse}, {"cửa sổ công cụ", testToolWindows}};
   for (const auto &[name, test] : TESTS)
     try {
       test();

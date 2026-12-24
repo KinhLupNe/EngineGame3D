@@ -18,6 +18,9 @@ struct Sky {
   // màu trời khi nhìn theo hướng ray, ray dài bao nhiêu cũng được
   Color at(const Vec3 &ray) const;
 
+  // hướng này nhìn trúng mặt trời hay mặt trăng không
+  bool hitsDisc(const Vec3 &ray) const;
+
   // như trên nhưng bỏ mặt trời, trăng, sao, dùng cho sương mù
   Color hazeAt(const Vec3 &ray) const;
 };

@@ -15,6 +15,9 @@ struct Resolution {
 };
 inline constexpr Resolution RESOLUTIONS[] = {{160, 90}, {240, 134}, {320, 180}, {464, 260}};
 
+// khung hình rộng tới chừng này thì ô chữ của terminal còn đủ to để in chữ bằng chính nó
+inline constexpr int LARGE_CELLS = 160;
+
 // cửa sổ game chiếm tối đa mấy phần tám màn hình, mỗi chiều
 inline constexpr int SCREEN_SHARE = 7;
 

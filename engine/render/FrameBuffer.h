@@ -36,6 +36,8 @@ struct Caption {
   std::u32string text;
   Color color;
   float anchor = 0;
+
+  bool operator==(const Caption &) const = default;
 };
 
 class FrameBuffer {

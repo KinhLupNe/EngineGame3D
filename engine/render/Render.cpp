@@ -11,6 +11,7 @@
 
 static const uint32_t NO_FACE = 0xFFFFFFFF;
 static const float INDOOR_GAIN = 1.8f;
+static const float MIRROR = 0.6f; // bóng từ mức này trở lên thì soi được cảnh quanh nó
 // Màn hình chia thành chừng này ô cho các nhân CPU tô. Chia ô vuông chứ không chia dải ngang, vì cảnh
 // ngoài trời thì gần như mọi vật dồn vào mấy dòng quanh chân trời.
 static const int COLUMNS = 10, ROWS = 12;
@@ -78,14 +79,90 @@ void Render::drawFrame(bool plain) {
     });
   }
 
+  {
+    // Mặt gương soi cảnh vừa tô xong, nên phải tô lại lượt nữa
+    ProfileScope scope("phản chiếu");
+    const auto isMirror = [&](const Surface &surface) { return surface.face != NO_FACE && faces[surface.face].model->getLook().gloss >= MIRROR; };
+    if (std::any_of(surfaces.begin(), surfaces.end(), isMirror)) {
+      remember(view);
+      parallelFor(frameBuffer.getHeight(), [&](int first, int last) {
+        for (int y = first; y < last; y++)
+          for (int x = 0; x < frameBuffer.getWidth(); x++)
+            if (const size_t cell = static_cast<size_t>(y) * frameBuffer.getWidth() + x; isMirror(surfaces[cell])) {
+              float alpha;
+              glows[cell] = shade(x, y, surfaces[cell], view, false, alpha);
+            }
+      });
+      canReflect = false;
+    }
+  }
+
   lightMist(view);
   drawMist(view);
   markMatters(view);
   ProfileScope scope("kính, hạt, nét");
+  if (!translucents.empty())
+    remember(view);
   drawLayers(view, true);
+  canReflect = false;
   finish();
   drawLines(lines, view);
   drawLines(debugLines, view);
+}
+
+void Render::remember(const View &view) {
+  seen.light.resize(glows.size());
+  seen.distance.resize(glows.size());
+  parallelFor(view.height, [&](int first, int last) {
+    for (size_t i = static_cast<size_t>(first) * view.width; i < static_cast<size_t>(last) * view.width; i++) {
+      seen.light[i] = glows[i].light;
+      seen.distance[i] = surfaces[i].face == NO_FACE ? 1e6f : distanceAt(surfaces[i].depth, view);
+    }
+  });
+  canReflect = true;
+}
+
+Vec3 Render::lookFrom(const Vec3 &position, const Vec3 &way, const View &view, bool straight, float &sure) const {
+  sure = 0;
+  Vec3 found;
+  // đi xa dần, mỗi bước gần gấp đôi, tới khi chui ra sau thứ gì đó trong hình
+  float before = 0;
+  for (float far_ = straight ? 14.0f : 0.5f; far_ < 90; before = far_, far_ *= 1.6f) {
+    const Vec3 d = position + way * far_ - view.position;
+    const float ahead = Vec3::multi(d, view.forward);
+    if (ahead < 0.1f)
+      return sure = 0, found;
+    const float sx = Vec3::multi(d, view.right) / (ahead * view.halfWidth), sy = Vec3::multi(d, view.up) / (ahead * view.halfHeight);
+    const float edge = (std::max)(std::abs(sx), std::abs(sy));
+    if (edge >= 1)
+      return sure = 0, found; // ra khỏi khung hình rồi, không biết ngoài đó có gì
+    const int x = std::clamp(static_cast<int>((sx + 1) * 0.5f * view.width), 0, view.width - 1);
+    const int y = std::clamp(static_cast<int>((sy + 1) * 0.5f * view.height), 0, view.height - 1);
+    const size_t cell = static_cast<size_t>(y) * view.width + x;
+    const float there = seen.distance[cell];
+    const bool sky = there > 1e5f;
+    // sát mép hình thì pha dần sang cảnh áng chừng, để hình soi không bị cắt ngang
+    const float trust = std::clamp((1 - edge) * 6, 0.0f, 1.0f);
+    if (straight || (!sky && ahead > there && ahead - there < (far_ - before) * 1.5f + 0.3f)) {
+      sure = trust;
+      return seen.light[cell];
+    }
+    if (sky) { // chưa vướng gì, tạm coi là thấy trời
+      found = seen.light[cell];
+      sure = trust;
+    } else {
+      sure = 0;
+    }
+  }
+  return found;
+}
+
+Vec3 Render::surroundings(const Vec3 &way, float gloss) const {
+  const Vec3 glowing = LightMath::linearLight(shader.ambient(way));
+  const float above = std::clamp(way.y * 5 + 0.5f, 0.0f, 1.0f); // chân trời nhòe một chút
+  const Vec3 high = sky.hasSun ? glowing + (LightMath::linearOf(sky.hazeAt(way)) - glowing) * gloss : glowing;
+  const Vec3 low = glowing + sunLight * 0.25f;
+  return low + (high - low) * above;
 }
 
 void Render::finish() {
@@ -1000,8 +1077,8 @@ Render::Glow Render::shade(int x, int y, const Surface &surface, const View &vie
   Vec3 light, shine;
   const auto add = [&](const Vec3 &radiance, const Vec3 &toLight, float facing) {
     light = light + radiance * facing;
-    if (look.gloss > 0)
-      shine = shine + radiance * LightMath::highlight(Vec3::multi(normal, (toLight - way).normalize()), facing, look.gloss);
+    if (const float gloss = isGlass && look.refraction > 0 ? (std::max)(look.gloss, 0.8f) : look.gloss; gloss > 0)
+      shine = shine + radiance * LightMath::highlight(Vec3::multi(normal, (toLight - way).normalize()), facing, gloss);
   };
   float sun = 0;
   const Vec3 toSun = shader.getDistantLight().getDirection(position);
@@ -1044,20 +1121,53 @@ Render::Glow Render::shade(int x, int y, const Surface &surface, const View &vie
 
   Vec3 result(color.x * light.x, color.y * light.y, color.z * light.z);
   if (look.gloss > 0) {
-    // Phần bật lại như gương: đốm loáng của đèn, và cảnh xung quanh. Cảnh thì chỉ có bầu trời là thật,
-    // phần dưới chân trời lấy áng chừng.
+    // Phần bật lại như gương: đốm loáng của đèn, và cảnh xung quanh. Cảnh nào không có trong khung hình thì
+    // chỉ có bầu trời là thật, phần dưới chân trời lấy áng chừng.
     const float mirrored = LightMath::mirrorShare(-Vec3::multi(way, normal), look.gloss);
     const Vec3 back = way - normal * (2 * Vec3::multi(way, normal));
-    const Vec3 glowing = LightMath::linearLight(shader.ambient(back));
-    const float above = std::clamp(back.y * 5 + 0.5f, 0.0f, 1.0f); // chân trời nhòe một chút
-    const Vec3 high = sky.hasSun ? glowing + (LightMath::linearOf(sky.hazeAt(back)) - glowing) * look.gloss : glowing;
-    const Vec3 low = glowing + sunLight * 0.25f;
-    Vec3 around = (low + (high - low) * above) * open;
+    Vec3 around = surroundings(back, look.gloss) * open;
     if (bounceStrength > 0)
       around = around + bounce.at(position, back) * bounced;
+    if (canReflect && look.gloss >= MIRROR) {
+      float sure;
+      const Vec3 image = lookFrom(position, back, view, false, sure);
+      sure *= (look.gloss - MIRROR) / (1 - MIRROR); // mặt chưa bóng hẳn thì hình soi nhòe, trộn với cảnh chung
+      around = around * (1 - sure) + image * sure;
+    }
     const Vec3 seen = (shine + around) * (mirrored * corner);
     const auto metal = [&](float own) { return 1 + (own - 1) * look.gloss; }; // kim loại thì nhuộm màu của nó
     result = result * (1 - mirrored) + Vec3(seen.x * metal(color.x), seen.y * metal(color.y), seen.z * metal(color.z));
+  }
+  // Thủy tinh dày và mặt nước. Kính mỏng chỉ là một lớp màu, tính như trên là đủ.
+  const Matter matter = look.matter != Matter::AUTO ? look.matter : guessMatter({}, 0, look.glow, look.refraction);
+  const bool water = isGlass && look.refraction > 0 && matter == Matter::WATER;
+  if (canReflect && isGlass && (water || look.refraction >= 1.4f)) {
+    const float facing = std::clamp(-Vec3::multi(way, normal), 0.0f, 1.0f);
+    const Vec3 back = way - normal * (2 * Vec3::multi(way, normal));
+    float sure;
+    Vec3 image = lookFrom(position, back, view, false, sure);
+    image = surroundings(back, 1) * (1 - sure) + image * sure;
+    const float mirrored = LightMath::schlick(facing, 0.04f);
+    // đốm nắng, đốm đèn trên mặt
+    const Vec3 glints = shine * (water ? 0.05f : 0.35f);
+    if (water) {
+      const float whole = alpha + mirrored - alpha * mirrored;
+      result = (result * (alpha * (1 - mirrored)) + image * mirrored + glints) * (1 / whole);
+      alpha = whole;
+    } else {
+      // Tia gãy lúc vào rồi gãy lần nữa lúc ra, tính như với quả cầu, nên cảnh sau lưng hiện ra lộn ngược
+      const float thin = 1 / look.refraction, turn = std::sqrt((std::max)(0.0f, 1 - thin * thin * (1 - facing * facing)));
+      const Vec3 inside = way * thin + normal * (thin * facing - turn);
+      const Vec3 exit = normal - inside * (2 * Vec3::multi(normal, inside));
+      const Vec3 out = inside * look.refraction + exit * (facing - look.refraction * turn);
+      Vec3 through = lookFrom(position, out.normalize(), view, true, sure);
+      through = surroundings(out.normalize(), 1) * (1 - sure) + through * sure;
+      // màu ngấm vào ánh sáng đi qua, chỗ dày ở giữa thì đậm hơn. Đèn rọi vào thì cả khối ửng lên.
+      const auto stain = [&](float own, float passing, float lit) { return passing * std::pow(own, 0.6f + 0.9f * turn) + own * lit * 0.12f; };
+      result = Vec3(stain(color.x, through.x, light.x), stain(color.y, through.y, light.y), stain(color.z, through.z, light.z)) * (1 - mirrored) +
+               image * mirrored + glints;
+      alpha = 1;
+    }
   }
   result = result + color * look.glow;
   const float bright = (light.x + light.y + light.z + (shine.x + shine.y + shine.z) * look.gloss) / 3 + look.glow;
@@ -1095,7 +1205,7 @@ void Render::markMatters(const View &view) {
     for (int y = first; y < last; y++)
       for (int x = 0; x < view.width; x++) {
         const Surface &surface = surfaces[static_cast<size_t>(y) * view.width + x];
-        frameBuffer.setMatter(x, y, surface.face == NO_FACE ? Matter::SKY : matterOf(x, y, surface));
+        frameBuffer.setMatter(x, y, surface.face != NO_FACE ? matterOf(x, y, surface) : sky.hitsDisc(view.rayAt(x, y)) ? Matter::LIGHT : Matter::SKY);
       }
   });
   const Tile whole = Tile::part(0, 1, 1, view.width, view.height);

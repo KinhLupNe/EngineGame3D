@@ -81,6 +81,7 @@ add_library(engine STATIC
         engine/math/Math.cpp
         engine/physics/Body.cpp
         engine/platform/AssetPath.cpp
+        engine/platform/CaptionText.cpp
         engine/platform/CrashHandler.cpp
         engine/platform/CursorCover.cpp
         engine/platform/ImageFile.cpp

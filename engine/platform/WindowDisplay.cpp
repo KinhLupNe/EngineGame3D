@@ -1,4 +1,5 @@
 #include "engine/platform/WindowDisplay.h"
+#include "engine/platform/CaptionText.h"
 #include "engine/platform/MouseCapture.h"
 #include <algorithm>
 #include <stdexcept>
@@ -40,8 +41,7 @@ struct WindowDisplay::Impl {
   HBITMAP bitmap = nullptr;
   HGDIOBJ firstBitmap = nullptr;
   int pictureWidth = 0, pictureHeight = 0;
-  HFONT font = nullptr;
-  int fontHeight = 0;
+  CaptionText captions;
 
   HDC startPicture(HDC screen, int width, int height) {
     if (!picture)
@@ -60,37 +60,6 @@ struct WindowDisplay::Impl {
     return picture;
   }
 
-  // chữ nhỏ viết bằng phông của Windows theo cỡ cửa sổ, nên độ phân giải thấp mấy vẫn nét
-  void writeCaptions(const FrameBuffer &frame, int left, int top, int scale, int windowHeight) {
-    if (frame.getCaptions().empty())
-      return;
-    if (const int height = std::max(14, windowHeight / 36); height != fontHeight) {
-      if (font)
-        DeleteObject(font);
-      font = CreateFontW(-height, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
-                         CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Tahoma");
-      fontHeight = height;
-    }
-    const HGDIOBJ oldFont = SelectObject(picture, font);
-    SetBkMode(picture, TRANSPARENT);
-    for (const Caption &caption : frame.getCaptions()) {
-      std::wstring text;
-      for (const char32_t letter : caption.text)
-        text += static_cast<wchar_t>(letter); // chữ Việt nào cũng vừa một wchar_t
-      const int length = static_cast<int>(text.size());
-      SIZE size{};
-      GetTextExtentPoint32W(picture, text.c_str(), length, &size);
-      const int x = left + caption.x * scale - static_cast<int>(size.cx * caption.anchor);
-      const int y = top + caption.y * scale - size.cy / 2;
-      SetTextColor(picture, RGB(0, 0, 0)); // viền tối cho dễ đọc trên nền nào cũng được
-      for (const POINT &off : {POINT{-1, 0}, POINT{1, 0}, POINT{0, -1}, POINT{0, 1}, POINT{2, 2}})
-        TextOutW(picture, x + off.x, y + off.y, text.c_str(), length);
-      SetTextColor(picture, RGB(caption.color.r, caption.color.g, caption.color.b));
-      TextOutW(picture, x, y, text.c_str(), length);
-    }
-    SelectObject(picture, oldFont);
-  }
-
   ~Impl() {
     if (picture) {
       if (firstBitmap)
@@ -99,8 +68,6 @@ struct WindowDisplay::Impl {
     }
     if (bitmap)
       DeleteObject(bitmap);
-    if (font)
-      DeleteObject(font);
   }
 
   static LRESULT CALLBACK handle(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
@@ -238,7 +205,7 @@ void WindowDisplay::show(const FrameBuffer &frame) {
   PatBlt(dc, 0, top + h, client.right, client.bottom - top - h, BLACKNESS);
   PatBlt(dc, 0, top, left, h, BLACKNESS);
   PatBlt(dc, left + w, top, client.right - left - w, h, BLACKNESS);
-  impl->writeCaptions(frame, left, top, scale, client.bottom);
+  impl->captions.write(dc, frame, left, top, static_cast<float>(scale), static_cast<float>(scale), std::max(14, h / 36), true);
   BitBlt(screen, 0, 0, client.right, client.bottom, dc, 0, 0, SRCCOPY);
   ReleaseDC(impl->window, screen);
   shownFrames++;

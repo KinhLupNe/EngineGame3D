@@ -12,15 +12,23 @@ static Color gradient(const Sky &sky, const Vec3 &direction) {
   return mixColor(sky.horizon, sky.zenith, std::floor(height * BANDS + 0.5f) / BANDS);
 }
 
-// điểm nhìn có nằm trong ô vuông cạnh 2 * size quanh hướng target không
-static bool inSquare(const Vec3 &direction, const Vec3 &target, float size) {
+// lệch khỏi hướng target bao nhiêu (sin của góc), quay lưng lại thì tính là 1
+static float awayFrom(const Vec3 &direction, const Vec3 &target) {
   const float ahead = Vec3::multi(direction, target);
-  if (ahead <= 0)
-    return false;
-  const Vec3 side = (Vec3(0, 0, 1) * target).normalize();
-  const Vec3 up = target * side;
-  return std::abs(Vec3::multi(direction, side)) < size * ahead &&
-         std::abs(Vec3::multi(direction, up)) < size * ahead;
+  return ahead <= 0 ? 1.0f : std::sqrt((std::max)(0.0f, 1 - ahead * ahead));
+}
+
+// quầng sáng quanh mặt trời, mặt trăng, cũng chia bậc như nền trời
+static float haloAt(float away, float reach, float strength) {
+  const float t = (std::max)(0.0f, 1 - away / reach);
+  return std::floor(t * t * t * strength * 24 + 0.5f) / 24;
+}
+
+static const float SUN_SIZE = 0.07f, MOON_SIZE = 0.05f; // trong PathTracer.hlsl cũng có hai số này
+
+bool Sky::hitsDisc(const Vec3 &ray) const {
+  const Vec3 direction = ray.normalize();
+  return hasSun && direction.y > 0 && (awayFrom(direction, toSun) < SUN_SIZE || awayFrom(direction, toSun * -1) < MOON_SIZE);
 }
 
 Color Sky::hazeAt(const Vec3 &ray) const { return gradient(*this, ray.normalize()); }
@@ -28,12 +36,19 @@ Color Sky::hazeAt(const Vec3 &ray) const { return gradient(*this, ray.normalize(
 Color Sky::at(const Vec3 &ray) const {
   const Vec3 direction = ray.normalize();
   const Color base = gradient(*this, direction);
-  if (!hasSun || direction.y <= 0)
-    return base; // dưới đường chân trời không có gì
-  if (inSquare(direction, toSun, 0.06f))
+  if (!hasSun)
+    return base;
+  const Color moon{222, 228, 240};
+  const float sunAway = awayFrom(direction, toSun), moonAway = awayFrom(direction, toSun * -1);
+  if (direction.y > 0 && sunAway < SUN_SIZE)
     return sunColor;
-  if (inSquare(direction, toSun * -1, 0.045f))
-    return {222, 228, 240};
+  if (direction.y > 0 && moonAway < MOON_SIZE)
+    return moon;
+  // thiên thể còn trên chân trời thì mới có quầng, và quầng lan xuống cả dưới chân trời
+  if (const float halo = toSun.y > 0 ? haloAt(sunAway, 0.8f, 0.8f) : haloAt(moonAway, 0.5f, 0.35f); halo > 0)
+    return mixColor(base, toSun.y > 0 ? sunColor : moon, halo);
+  if (direction.y <= 0)
+    return base; // dưới đường chân trời không có sao
   if (stars > 0 && direction.y > 0.05f) {
     // chia trời thành ô nhỏ, khoảng một phần trăm ô có sao, sáng yếu khác nhau
     const int x = static_cast<int>(std::floor(direction.x / (direction.y + 0.4f) * 90));
