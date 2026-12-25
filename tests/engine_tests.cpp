@@ -2107,6 +2107,117 @@ static void testPathTracer() {
             saved.at(4, 0).color == Color{0, 0, 0} && saved.at(8, 4).color == Color{0, 0, 255});
 }
 
+// tổng độ sáng của một vùng hình
+static int brightnessOf(const Render &render, int left, int bottom, int right, int top) {
+  int sum = 0;
+  for (int y = bottom; y < top; y++)
+    for (int x = left; x < right; x++) {
+      const Color c = render.getFrameBuffer().at(x, y).color();
+      sum += c.r + c.g + c.b;
+    }
+  return sum;
+}
+
+static void testRelief() {
+  // mái dốc đều: ảnh cao dần sang phải, tức là mặt nào cũng ngả về bên trái
+  std::vector<float> ramp;
+  for (int i = 0; i < 64; i++)
+    ramp.push_back((i % 8) / 8.0f);
+  Texture hill(8, std::vector<Texel>(64));
+  const uint64_t before = hill.getId();
+  hill.setRelief(ramp, 8);
+  check("gồ ghề: dốc cao dần sang phải thì ngả về bên trái", hill.slopeAt(0.5f, 0.5f).right < -80 && hill.slopeAt(0.5f, 0.5f).up == 0);
+  check("gồ ghề: đổi độ gồ ghề thì ảnh có số mới, card mới biết mà lấy lại", hill.getId() != before);
+
+  // tường quay về phía mình, đèn đặt bên trái rồi bên phải. Hình soi gương và kéo lệch vẫn phải đúng chiều.
+  for (const Vec3 scale : {Vec3(1, 1, 1), Vec3(3, 0.5f, 1)}) {
+    std::vector<Slope> lean(64, Slope{-80, 0});
+    Texture leaning(8, std::vector<Texel>(64, Texel{{160, 160, 160}}));
+    leaning.setSlopes(lean);
+    Model wall(Vec3(), std::make_shared<Mesh>(Mesh::createQuad(4, 4)));
+    wall.scale = scale;
+    wall.mesh->textures = std::make_shared<std::vector<Texture>>(1, std::move(leaning));
+    Camera view(Vec3(0, 0, 3), 0, 0, 0.1f, 50, 1, 0.6f);
+    const auto shoot = [&](float side, int how) {
+      Render render(SIZE, SIZE);
+      render.setBackground({0, 0, 0});
+      render.setSkyOcclusion(false);
+      PointLight lamp(Vec3(side, 0, 2), 12, Vec3(1, 1, 1), 1);
+      render.getScene().set_camera(&view);
+      render.getScene().addModel(&wall);
+      render.getScene().addLight(&lamp);
+      if (how > 0) {
+        render.startPhoto(how == 2);
+        render.getPhoto()->settings.smooth = false;
+        render.getPhoto()->traceExactly(view, SIZE, SIZE, 8);
+        int sum = 0;
+        for (int y = 20; y < 40; y++)
+          for (int x = 20; x < 40; x++)
+            sum += render.getPhoto()->colorAt(x, y).g;
+        return sum;
+      }
+      render.drawFrame();
+      return brightnessOf(render, 20, 20, 40, 40);
+    };
+    const char *names[] = {"vẽ thường", "dò tia CPU", "dò tia card"};
+    for (int how = 0; how < 3; how++) {
+      const int left = shoot(-3, how), right = shoot(3, how);
+      check((std::string("gồ ghề: mặt ngả về trái thì ăn đèn bên trái, ") + names[how] + (scale.x > 1 ? ", vật bị kéo dẹt" : "")).c_str(), left > right * 1.3f);
+    }
+  }
+}
+
+static void testBloom() {
+  Render render(120, 120);
+  render.setBackground({0, 0, 0});
+  Model bulb(Vec3(), std::make_shared<Mesh>(Mesh::createSphere(0.3f, 16)));
+  bulb.glow = 2;
+  render.getShader().setDistantLight(DistantLight(Mat4::getRotationMatrix(Vec3(0, 0, 0)), 0, Vec3(1, 1, 1)));
+  Camera view(Vec3(0, 0, 4), 0, 0, 0.1f, 50, 1, 1);
+  render.getScene().set_camera(&view);
+  render.getScene().addModel(&bulb);
+  render.drawFrame();
+  const auto plain = render.getFrameBuffer().getPixels();
+  const int near = brightnessOf(render, 75, 55, 80, 65), far = brightnessOf(render, 0, 0, 6, 6);
+  render.setBloom(0.6f);
+  render.drawFrame();
+  const int glowing = brightnessOf(render, 75, 55, 80, 65), mirrored = brightnessOf(render, 40, 55, 45, 65);
+  check("quầng sáng: tỏa ra quanh bóng đèn, góc xa vẫn gần như đen", near == 0 && glowing > 50 * 20 && far == 0 && brightnessOf(render, 0, 0, 6, 6) < 36 * 3 * 12);
+  check("quầng sáng: hai bên đều nhau", std::abs(glowing - mirrored) < glowing / 20);
+  render.setBloom(0);
+  render.drawFrame();
+  check("quầng sáng: tắt thì hình y như chưa từng bật", plain == render.getFrameBuffer().getPixels());
+  bulb.glow = 0.3f;
+  render.setBloom(0.6f);
+  render.drawFrame();
+  check("quầng sáng: đèn mờ thì không tỏa", brightnessOf(render, 75, 55, 80, 65) == 0);
+
+  // mắt quen dần
+  render.setBloom(0);
+  render.setBackground({12, 12, 12});
+  bulb.glow = 0.1f;
+  render.setEyeAdaptation(0.6f, 2);
+  render.drawFrame();
+  const float dark = render.getExposure();
+  render.setBackground({250, 250, 250});
+  render.drawFrame();
+  const float still = render.getExposure();
+  for (int i = 0; i < 30; i++)
+    render.passTime(1 / 60.0f);
+  render.drawFrame();
+  const float halfway = render.getExposure();
+  for (int i = 0; i < 600; i++)
+    render.passTime(1 / 60.0f);
+  render.drawFrame();
+  const float bright = render.getExposure();
+  check("mắt: chỗ tối thì hình được nâng sáng, chỗ sáng thì hạ xuống", dark > 1.5f && bright < 0.8f);
+  check("mắt: đổi dần theo giờ trong game, đứng giờ thì đứng yên", still == dark && halfway < dark && halfway > bright);
+  render.setBackground({12, 12, 12});
+  render.resetEye();
+  render.drawFrame();
+  check("mắt: cắt cảnh thì quen ngay", std::abs(render.getExposure() - dark) < 0.01f);
+}
+
 static void testGpuTracer() {
   if (!PathTracer(true).isOnGpu()) {
     std::printf("[bỏ qua] máy này không có card màn hình phù hợp, không thử được bộ dò tia trên card\n");
@@ -2119,7 +2230,10 @@ static void testGpuTracer() {
       for (int x = 0; x < 8; x++)
         texels.push_back({{static_cast<uint8_t>(90 + x * 20), static_cast<uint8_t>(200 - y * 20), 90},
                           static_cast<uint8_t>(kind == 0 || (x + y) % 3 ? 255 : kind == 1 ? 0 : 90)});
-    return std::make_shared<std::vector<Texture>>(1, Texture(8, texels));
+    Texture made(8, texels);
+    if (kind == 0) // sàn gồ ghề
+      made.setReliefFromImage(3);
+    return std::make_shared<std::vector<Texture>>(1, std::move(made));
   };
   Render render(SIZE, SIZE);
   Scene &scene = render.getScene();
@@ -2597,6 +2711,8 @@ static void runAll() {
   testProfiler();
   testStats();
   testColor();
+  testRelief();
+  testBloom();
   testNoHoles();
   testSharedEdge();
   testTerminal();

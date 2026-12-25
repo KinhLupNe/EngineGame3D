@@ -6,6 +6,7 @@
  */
 #ifndef RENDER_H
 #define RENDER_H
+#include "engine/render/Bloom.h"
 #include "engine/render/BounceLight.h"
 #include "engine/render/FragmentShader.h"
 #include "engine/render/FrameBuffer.h"
@@ -36,6 +37,7 @@ private:
     uint32_t firstNormal;  // pháp tuyến của lưới này bắt đầu ở đâu trong normals
     const Texture *texture; // nullptr là màu trơn
     float texelsPerUnit;    // một đơn vị trong thế giới trải trên bao nhiêu điểm của ảnh
+    Vec3 imageRight, imageUp; // chiều của ảnh trên mặt này, chỉ có khi ảnh gồ ghề
   };
 
   // thứ nằm gần camera nhất tại một điểm ảnh
@@ -216,6 +218,12 @@ private:
   std::vector<OpenCell> openCells;
   Vec3 sunLight;            // nắng, lượng ánh sáng thật
 
+  float bloomStrength = 0, bloomThreshold = 1;
+  Bloom bloom;
+  float eyeDarkest = 1, eyeBrightest = 1; // bằng nhau và bằng 1 là mắt không tự chỉnh
+  float exposure = 1, untilSeen = -1;     // untilSeen: bao nhiêu giây trong game đã trôi từ khung trước, âm là vừa vào cảnh
+  void adaptEye();
+
   float mist = 0;
   bool matters = false;
   std::vector<MistCell> mistCells, mistSoft;
@@ -324,6 +332,9 @@ private:
   static const Texel &texelAt(const Face &face, const Surface &surface, float distance,
                               float slant, const View &view);
 
+  // chỗ này của ảnh nghiêng về đâu, chọn bản thu nhỏ y như texelAt
+  static Slope slopeAt(const Face &face, const Surface &surface, float distance, float slant, const View &view);
+
   // ánh sáng tới mắt, alpha cho biết đục tới đâu. isGlass: đang tô một lớp kính
   Glow shade(int x, int y, const Surface &surface, const View &view, bool isGlass, float &alpha) const;
 
@@ -424,6 +435,32 @@ public:
   void setMist(float amount) { mist = (std::max)(0.0f, amount); }
 
   float getMist() const { return mist; }
+
+  // Quầng sáng quanh đèn, lửa, đốm loáng, mặt trời. strength 0 là tắt, 0,5 là rõ, 1 là mơ màng.
+  // threshold: sáng cỡ nào mới tỏa, 1 là trắng hết cỡ.
+  void setBloom(float strength, float threshold = 0.9f) {
+    bloomStrength = (std::max)(0.0f, strength);
+    bloomThreshold = threshold;
+  }
+
+  // Mắt quen dần: ở chỗ tối lâu thì thấy rõ hơn, bước ra nắng thì chói rồi dịu lại. Hình được nhân sáng trong
+  // khoảng từ darkest tới brightest lần. Để cả hai bằng 1 là tắt.
+  void setEyeAdaptation(float darkest, float brightest) {
+    eyeDarkest = darkest;
+    eyeBrightest = brightest;
+    exposure = std::clamp(exposure, darkest, brightest);
+  }
+
+  // Cắt cảnh, dịch chuyển: mắt quen ngay với chỗ mới, khỏi chờ
+  void resetEye() { untilSeen = -1; }
+
+  float getExposure() const { return exposure; }
+
+  // engine tự gọi mỗi bước, để mắt quen nhanh chậm theo giờ trong game chứ không theo số khung hình
+  void passTime(float seconds) {
+    if (untilSeen >= 0)
+      untilSeen += seconds;
+  }
 
   // các đoạn thẳng vẽ đè lên cảnh, giữ nguyên tới lần gọi sau
   void setLines(std::vector<Line> lines) { this->lines = std::move(lines); }

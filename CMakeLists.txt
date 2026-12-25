@@ -92,6 +92,7 @@ add_library(engine STATIC
         engine/platform/TerminalDisplay.cpp
         engine/platform/WindowDisplay.cpp
         engine/render/AmbientLight.cpp
+        engine/render/Bloom.cpp
         engine/render/BounceLight.cpp
         engine/render/BoxTree.cpp
         engine/render/Culling.cpp

@@ -192,6 +192,33 @@ private:
     return made = std::make_shared<std::vector<Texture>>(1, Texture(texture.getSize(), std::move(texels)));
   }
 
+  // Ảnh màu kèm thêm độ gồ ghề. color trống thì là ảnh trắng, chỉ lấy độ gồ ghề.
+  std::map<std::pair<const Texture *, const cgltf_image *>, TextureList> rough;
+
+  TextureList withRelief(const TextureList &color, const cgltf_image &image, float strength) {
+    const TextureList source = find(image);
+    if (!source)
+      return color;
+    TextureList &made = rough[{color ? &color->front() : nullptr, &image}];
+    if (made)
+      return made;
+    const Texture &bumps = source->front();
+    const int size = color ? color->front().getSize() : bumps.getSize();
+    std::vector<Slope> slopes;
+    slopes.reserve(static_cast<size_t>(size) * size);
+    for (int y = 0; y < size; y++)
+      for (int x = 0; x < size; x++) {
+        const int from = bumps.getSize();
+        const Color &c = bumps.getTexels()[static_cast<size_t>(y * from / size) * from + x * from / size].color;
+        const float right = (c.r / 127.5f - 1) * strength, up = (c.g / 127.5f - 1) * strength;
+        const float whole = 127 / (std::max)(1.0f, std::sqrt(right * right + up * up));
+        slopes.push_back({static_cast<int8_t>(std::lround(right * whole)), static_cast<int8_t>(std::lround(up * whole))});
+      }
+    Texture picture = color ? color->front() : Texture(size, std::vector<Texel>(slopes.size()));
+    picture.setSlopes(std::move(slopes));
+    return made = std::make_shared<std::vector<Texture>>(1, std::move(picture));
+  }
+
 public:
   ModelFile &file;
   std::set<std::string> ignored; // có trong file mà engine chưa vẽ được
@@ -246,8 +273,16 @@ public:
     if (material.unlit)
       surface.look.glow = 1;
 
-    if (material.normal_texture.texture)
-      ignored.insert("ảnh gồ ghề");
+    if (const cgltf_texture *texture = material.normal_texture.texture) {
+      const cgltf_image *image = texture->image ? texture->image : texture->webp_image;
+      if (!surface.textures)
+        surface.uvSet = material.normal_texture.texcoord;
+      // Engine chỉ có một bộ toạ độ cho mọi ảnh
+      if (image && !surface.clear && material.normal_texture.texcoord == surface.uvSet)
+        surface.textures = withRelief(surface.textures, *image, material.normal_texture.scale);
+      else
+        ignored.insert("ảnh gồ ghề");
+    }
     if (base.metallic_roughness_texture.texture)
       ignored.insert("ảnh độ bóng");
     return surface;

@@ -40,7 +40,7 @@ struct Decal { // vết dán: ảnh chiếu lên mọi thứ nằm trong một c
   float3 color; int image;
 };
 static const uint SMOOTH = 1, HIDDEN = 2, OWN_COLORS = 4, TINTED = 8, CLEAN = 16; // Look.flags
-static const uint CUTOUT = 1, TRANSLUCENT = 2;                        // loại ảnh
+static const uint CUTOUT = 1, TRANSLUCENT = 2, RELIEF = 4;            // loại ảnh, RELIEF cộng thêm vào
 static const float FAR = 1e30;
 
 cbuffer Frame : register(b0) {
@@ -190,6 +190,35 @@ float4 texelAt(int image, float repeat, uint facet, float b, float c, uint level
   return float4(packed & 255, (packed >> 8) & 255, (packed >> 16) & 255, packed >> 24);
 }
 
+// Ngả pháp tuyến theo chỗ lồi lõm của ảnh, như LightMath::imageAxes và LightMath::tilt
+float3 roughen(float3 normal, int image, float repeat, uint number, Facet facet, float b, float c, uint level) {
+  const uint4 where = images[image];
+  if (!(where.z & RELIEF))
+    return normal;
+  const Detail d = details[number];
+  const float u1 = d.u1 - d.u0, v1 = d.v1 - d.v0, u2 = d.u2 - d.u0, v2 = d.v2 - d.v0;
+  const float area = u1 * v2 - u2 * v1;
+  if (abs(area) < 1e-12)
+    return normal;
+  const float side = area < 0 ? -1 : 1;
+  float3 right = normalize((facet.ab * v2 - facet.ac * v1) * side), up = normalize((facet.ac * u1 - facet.ab * u2) * side);
+  right -= normal * dot(right, normal);
+  up -= normal * dot(up, normal);
+  // độ nghiêng nằm sau mọi mức của ảnh màu
+  int wide = (int)where.y;
+  uint start = where.x + (4 * where.y * where.y - 1) / 3;
+  [loop] for (uint i = min(level, where.w - 1); i > 0; i--) {
+    start += wide * wide;
+    wide >>= 1;
+  }
+  const float a = 1 - b - c;
+  const float2 uv = float2(d.u0 * a + d.u1 * b + d.u2 * c, d.v0 * a + d.v1 * b + d.v2 * c) * repeat;
+  const int x = (int)floor(uv.x * wide) & (wide - 1), y = (int)floor(uv.y * wide) & (wide - 1);
+  const uint packed = texels[start + (wide - 1 - y) * wide + x];
+  const float2 lean = float2((int)(packed & 255) - 128, (int)((packed >> 8) & 255) - 128) / 127.0;
+  return normalize(normal * sqrt(max(0.05, 1 - dot(lean, lean))) + right * lean.x + up * lean.y);
+}
+
 // tô các vết dán lên màu của bề mặt, vết sau đè lên vết trước. Như DecalBox::cover trong Decal.cpp.
 float3 stick(float3 color, float3 place, float3 normal) {
   [loop] for (uint i = 0; i < decalCount; i++) {
@@ -283,7 +312,7 @@ Hit walk(float3 from, float3 way, float limit, bool primary, bool anyHit) {
           continue;
         const Look look = looks[facet.owner];
         const int image = imageOf(look.image, facet.image);
-        const uint kind = image >= 0 ? images[image].z : 0;
+        const uint kind = image >= 0 ? images[image].z & 3 : 0;
         if (anyHit) {
           if (look.glow > 0.5 || kind == TRANSLUCENT || look.refraction > 0)
             continue;
@@ -465,7 +494,7 @@ float3 follow(float3 from, float3 way, out float3 tint) {
     if (s.image >= 0) {
       const float4 texel = texelAt(s.image, look.repeat, hit.facet, hit.b, hit.c);
       color *= linearColor(texel.xyz);
-      const bool pane = images[s.image].z == TRANSLUCENT;
+      const bool pane = (images[s.image].z & 3) == TRANSLUCENT;
       // kính mờ: tia lọt qua hay dừng lại
       if (pane && real() * 255 >= texel.w) {
         if (++passed > 16)
@@ -478,6 +507,11 @@ float3 follow(float3 from, float3 way, out float3 tint) {
     float3 normal = s.normal;
     if ((dot(way, normal) > 0) != inside)
       normal = s.flat;
+    if (sharp && s.image >= 0) {
+      const float3 rough = roughen(normal, s.image, look.repeat, hit.facet, facet, hit.b, hit.c, 0);
+      if ((dot(way, rough) > 0) == inside)
+        normal = rough;
+    }
     if (sharp && refraction <= 0 && !(look.flags & CLEAN)) // tia đã tản thì vết nhỏ không còn thấy được
       color = stick(color, place, normal);
     bounce++;
@@ -618,7 +652,7 @@ void sightOf(uint2 id) {
   const Look look = looks[facet.owner];
   const Place s = placeAt(hit, facet, look);
   // gương và thủy tinh đánh dấu bằng khoảng cách âm
-  const bool shiny = look.refraction > 0 || look.gloss > 0.75 || (s.image >= 0 && images[s.image].z == TRANSLUCENT);
+  const bool shiny = look.refraction > 0 || look.gloss > 0.75 || (s.image >= 0 && (images[s.image].z & 3) == TRANSLUCENT);
   guideOut[cell] = float4(s.normal, shiny ? -hit.distance : hit.distance);
   // vật có thể vừa dời chỗ, nhân vật có thể vừa cử động: tìm lại đúng điểm này của khung trước
   const Facet old = oldFacets[hit.facet];
@@ -753,17 +787,24 @@ static const uint PATH = 0, SUN = 1, CHIEF = 2, INDIRECT = 3, INDIRECT_SUN = 4, 
         }
         float3 color = linearColor(s.color);
         float solid = 1;
+        uint level = 0;
         if (s.image >= 0) {
           const float reach = main ? travelled : length(place - eye) + 2;
-          const float4 texel = texelAt(s.image, look.repeat, hit.facet, hit.b, hit.c, levelAt(s.image, look.repeat, hit.facet, facet, way, reach));
+          level = levelAt(s.image, look.repeat, hit.facet, facet, way, reach);
+          const float4 texel = texelAt(s.image, look.repeat, hit.facet, hit.b, hit.c, level);
           color *= linearColor(texel.xyz);
-          if (images[s.image].z == TRANSLUCENT)
+          if ((images[s.image].z & 3) == TRANSLUCENT)
             solid = texel.w / 255;
         }
         const bool inside = dot(way, s.flat) > 0;
         float3 normal = s.normal;
         if ((dot(way, normal) > 0) != inside)
           normal = s.flat;
+        if (s.image >= 0) {
+          const float3 rough = roughen(normal, s.image, look.repeat, hit.facet, facet, hit.b, hit.c, level);
+          if ((dot(way, rough) > 0) == inside)
+            normal = rough;
+        }
         if (solid < 1) { // tấm trong mờ: phủ một lớp rồi đi tiếp
           clean += strength * color * solid * (look.glow + 0.3);
           strength *= 1 - solid;

@@ -69,6 +69,26 @@ inline uint8_t encode(float light) {
                            : TABLES.high[static_cast<int>((std::min)(1.0f, light) * 1024 + 0.5f)];
 }
 
+// Chiều "sang phải" và "lên trên" của ảnh dán trên một tam giác. ab, ac là hai cạnh; u1, v1, u2, v2 là toạ độ ảnh
+// ở b và c trừ đi ở a. Ảnh bị dẹp thành một vạch thì trả về hai số 0, tức là coi như phẳng.
+inline void imageAxes(const Vec3 &ab, const Vec3 &ac, float u1, float v1, float u2, float v2, Vec3 &right, Vec3 &up) {
+  const float area = u1 * v2 - u2 * v1;
+  if (std::abs(area) < 1e-12f) {
+    right = up = Vec3();
+    return;
+  }
+  const float side = area < 0 ? -1.0f : 1.0f;
+  right = ((ab * v2 - ac * v1) * side).normalize();
+  up = ((ac * u1 - ab * u2) * side).normalize();
+}
+
+// ngả pháp tuyến theo chỗ lồi lõm của ảnh. tiltRight, tiltUp từ -1 tới 1.
+inline Vec3 tilt(const Vec3 &normal, const Vec3 &right, const Vec3 &up, float tiltRight, float tiltUp) {
+  const Vec3 r = right - normal * Vec3::multi(right, normal), u = up - normal * Vec3::multi(up, normal);
+  const float ahead = std::sqrt((std::max)(0.05f, 1 - tiltRight * tiltRight - tiltUp * tiltUp));
+  return (normal * ahead + r * tiltRight + u * tiltUp).normalize();
+}
+
 // tỉ lệ sáng bật lại khi nhìn xiên (Schlick)
 inline float schlick(float cosine, float straight) {
   const float m = std::clamp(1 - cosine, 0.0f, 1.0f);

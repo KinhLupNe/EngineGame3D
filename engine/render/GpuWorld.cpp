@@ -37,12 +37,17 @@ int GpuWorld::numberOf(const std::shared_ptr<const std::vector<Texture>> &owner,
     keptTextures.push_back(owner);
     const uint32_t kind = texture.getKind() == Texture::Kind::CUTOUT        ? 1
                           : texture.getKind() == Texture::Kind::TRANSLUCENT ? 2 : 0;
-    images.items.push_back({static_cast<uint32_t>(texels.items.size()), static_cast<uint32_t>(texture.getSize()), kind,
+    const uint32_t relief = texture.hasRelief() ? 4 : 0;
+    images.items.push_back({static_cast<uint32_t>(texels.items.size()), static_cast<uint32_t>(texture.getSize()), kind | relief,
                             static_cast<uint32_t>(texture.getLevelCount())});
     for (int level = 0; level < texture.getLevelCount(); level++)
       for (const Texel &texel : texture.getLevel(level))
         texels.items.push_back(texel.color.r | texel.color.g << 8 | texel.color.b << 16 |
                                static_cast<uint32_t>(texel.alpha) << 24);
+    if (relief) // độ nghiêng nằm ngay sau mọi mức của ảnh màu, cũng đủ từng ấy mức
+      for (int level = 0; level < texture.getLevelCount(); level++)
+        for (const Slope &slope : texture.getReliefLevel(level))
+          texels.items.push_back(static_cast<uint32_t>(slope.right + 128) | static_cast<uint32_t>(slope.up + 128) << 8);
     images.all = texels.all = true;
   }
   return found->second;

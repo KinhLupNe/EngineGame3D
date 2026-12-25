@@ -94,6 +94,7 @@ struct Surface {
   V normal;       // của mặt phẳng, hướng ra ngoài
   V corner[3];    // pháp tuyến ba góc, dùng khi smooth
   Vec2 uv[3];
+  V imageRight, imageUp; // chiều của ảnh trên mặt này, dùng khi ảnh gồ ghề
   const Texture *texture;
   Color color;
   float gloss, glow, refraction;
@@ -185,6 +186,9 @@ void PathTracer::Impl::addModel(const Model &model) {
     if (s.texture) {
       for (int i = 0; i < 3; i++)
         s.uv[i] = Vec2(mesh.cornerUVs[k + i].x * model.getRepeat(), mesh.cornerUVs[k + i].y * model.getRepeat());
+      Vec3 right, up;
+      LightMath::imageAxes(to(ab), to(ac), s.uv[1].x - s.uv[0].x, s.uv[1].y - s.uv[0].y, s.uv[2].x - s.uv[0].x, s.uv[2].y - s.uv[0].y, right, up);
+      s.imageRight = from(right), s.imageUp = from(up);
       s.cutout = s.texture->getKind() == Texture::Kind::CUTOUT;
       s.translucent = s.texture->getKind() == Texture::Kind::TRANSLUCENT;
     }
@@ -476,6 +480,13 @@ V PathTracer::Impl::follow(Ray ray, Random &random) const {
       normal = unit(s.corner[0] * (1 - hit.b - hit.c) + s.corner[1] * hit.b + s.corner[2] * hit.c);
       if ((dot(ray.way, normal) > 0) != inside)
         normal = s.normal;
+    }
+    if (sharp && s.texture && s.texture->hasRelief()) {
+      const float a = 1 - hit.b - hit.c;
+      const Slope slope = s.texture->slopeAt(s.uv[0].x * a + s.uv[1].x * hit.b + s.uv[2].x * hit.c, s.uv[0].y * a + s.uv[1].y * hit.b + s.uv[2].y * hit.c);
+      const V rough = from(LightMath::tilt(to(normal), to(s.imageRight), to(s.imageUp), slope.right / 127.0f, slope.up / 127.0f));
+      if ((dot(ray.way, rough) > 0) == inside)
+        normal = rough;
     }
     if (sharp && s.refraction <= 0 && !s.clean) // tia đã tản thì vết nhỏ không còn thấy được
       for (const DecalBox &decal : decals) {

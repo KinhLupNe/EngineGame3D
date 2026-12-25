@@ -7,6 +7,11 @@
 #include "engine/render/Color.h"
 #include <vector>
 
+// Độ nghiêng của bề mặt tại một điểm trên ảnh: pháp tuyến ngả về bên phải và lên trên bao nhiêu, 127 là nằm hẳn
+struct Slope {
+  int8_t right = 0, up = 0;
+};
+
 struct Texel {
   Color color;
   uint8_t alpha = 255; // 0 là trong suốt hoàn toàn
@@ -24,6 +29,7 @@ private:
   // Ảnh gốc rồi tới các bản thu nhỏ một nửa dần. Mặt ở xa dùng bản nhỏ,
   // không thì mỗi điểm ảnh vớ đại một chấm trên ảnh gốc, nhìn lấp lánh như cát.
   std::vector<std::vector<Texel>> levels;
+  std::vector<std::vector<Slope>> relief; // trống là phẳng lì, không thì khớp từng mức với levels
   int size = 0;
   Kind kind = Kind::SOLID;
   uint64_t id; // mỗi ảnh một số, bản sao thì cùng số
@@ -31,6 +37,27 @@ private:
 public:
   // texels: size x size điểm, dòng đầu là dòng trên cùng của ảnh. size phải là lũy thừa của 2.
   Texture(int size, std::vector<Texel> texels);
+
+  // ---------------- gồ ghề ----------------
+  // Mặt vẫn phẳng, chỉ có ánh sáng đổi theo từng chỗ lồi lõm nên nhìn như có gờ thật. Gọi trước khi đưa ảnh cho
+  // vật nào dùng.
+
+  // heights: mỗi điểm cao bao nhiêu, từ 0 tới 1, xếp như texels. depth: từ thấp nhất tới cao nhất bằng mấy điểm
+  // của ảnh, 1 là gờ nhẹ, 4 là sâu.
+  Texture &setRelief(const std::vector<float> &heights, float depth);
+
+  // Đoán từ chính ảnh: chỗ sáng là lồi, chỗ tối là lõm. Hợp với gạch, đá, gỗ có khe sẫm.
+  Texture &setReliefFromImage(float depth);
+
+  // độ nghiêng có sẵn, ví dụ từ ảnh gồ ghề (normal map) của file mô hình
+  Texture &setSlopes(std::vector<Slope> slopes);
+
+  bool hasRelief() const { return !relief.empty(); }
+
+  const std::vector<Slope> &getReliefLevel(int level) const { return relief[level]; }
+
+  // cùng cách tính chỗ với sample
+  Slope slopeAt(float u, float v, int level = 0) const;
 
   // u sang phải, v lên trên, từ 0 tới 1 là hết một ảnh, quá nữa thì lặp lại
   const Texel &sample(float u, float v, int level = 0) const;

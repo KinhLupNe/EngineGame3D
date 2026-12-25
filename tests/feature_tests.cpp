@@ -862,8 +862,14 @@ static void testForeignModels() {
   check("mở file: lưới bị nén thì nói rõ chứ không ra một điểm", refusal.find("Draco") != std::string::npos);
   Log::clear();
   writeTriangle(at("go.gltf"), R"("normalTexture":{"index":0})", image(std::string("data:image/png;base64,") + RED_DOT));
+  file = loadModelFile(at("go.gltf"));
+  const auto &bumpy = file->parts[0].mesh.textures;
+  check("mở file: ảnh gồ ghề đi vào ảnh dán, màu vẫn trắng",
+        bumpy && bumpy->front().hasRelief() && bumpy->front().getAverage() == Color{255, 255, 255} && bumpy->front().slopeAt(0.5f, 0.5f).right > 50 &&
+            bumpy->front().slopeAt(0.5f, 0.5f).up < -90 && Log::count(LogLevel::WARN) == 0);
+  writeTriangle(at("go.gltf"), R"("pbrMetallicRoughness":{"metallicRoughnessTexture":{"index":0}})", image(std::string("data:image/png;base64,") + RED_DOT));
   loadModelFile(at("go.gltf"));
-  check("mở file: có thứ chưa vẽ được thì nhắc một dòng", Log::count(LogLevel::WARN) == 1 && Log::getEntries().back().text.find("gồ ghề") != std::string::npos);
+  check("mở file: có thứ chưa vẽ được thì nhắc một dòng", Log::count(LogLevel::WARN) == 1 && Log::getEntries().back().text.find("ảnh độ bóng") != std::string::npos);
 }
 
 static void testKeeping() {

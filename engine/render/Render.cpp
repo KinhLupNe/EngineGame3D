@@ -239,7 +239,54 @@ Vec3 Render::surroundings(const Vec3 &way, float gloss) const {
   return low + (high - low) * above;
 }
 
+// Hình đang sáng cỡ nào thì chỉnh cho gần mức vừa mắt. Lấy trung bình theo cấp nhân, nên một ngọn đèn chói không
+// kéo cả hình tối sầm lại.
+void Render::adaptEye() {
+  if (eyeDarkest >= 1 && eyeBrightest <= 1) {
+    exposure = 1;
+    return;
+  }
+  double sum = 0, weights = 0;
+  const int width = frameBuffer.getWidth(), height = frameBuffer.getHeight();
+  for (int y = 0; y < height; y += 3)
+    for (int x = 0; x < width; x += 3) {
+      const Vec3 &light = glows[static_cast<size_t>(y) * width + x].light;
+      const float dx = (x - width * 0.5f) / width, dy = (y - height * 0.5f) / height;
+      const float weight = 1.2f - 1.6f * (dx * dx + dy * dy); // giữa hình đáng kể hơn
+      sum += weight * std::log((std::max)(0.004f, light.x * 0.3f + light.y * 0.59f + light.z * 0.11f));
+      weights += weight;
+    }
+  const float usual = static_cast<float>(std::exp(sum / weights));
+  // chỉ bù một phần, không thì đêm cũng sáng như ngày
+  const float wanted = std::clamp(std::pow(0.17f / usual, 0.45f), eyeDarkest, eyeBrightest);
+  if (untilSeen < 0) {
+    exposure = wanted;
+  } else {
+    const float seconds = wanted < exposure ? 0.45f : 1.4f; // ra chỗ sáng thì quen nhanh, vào chỗ tối thì lâu
+    exposure += (wanted - exposure) * (1 - std::exp(-untilSeen / seconds));
+  }
+  untilSeen = 0;
+}
+
 void Render::finish() {
+  adaptEye();
+  const int width = frameBuffer.getWidth();
+  if (exposure != 1)
+    for (Glow &glow : glows) {
+      glow.light = glow.light * exposure;
+      glow.level *= std::sqrt(exposure);
+    }
+  if (bloomStrength > 0) {
+    ProfileScope scope("quầng sáng");
+    bloom.build(width, frameBuffer.getHeight(), bloomThreshold, [&](int x, int y) { return glows[static_cast<size_t>(y) * width + x].light; });
+    parallelFor(frameBuffer.getHeight(), [&](int first, int last) {
+      for (int y = first; y < last; y++)
+        for (int x = 0; x < width; x++) {
+          Vec3 &light = glows[static_cast<size_t>(y) * width + x].light;
+          light = light + bloom.at(x, y) * bloomStrength;
+        }
+    });
+  }
   parallelFor(frameBuffer.getHeight(), [&](int first, int last) {
     for (int y = first; y < last; y++)
       for (int x = 0; x < frameBuffer.getWidth(); x++) {
@@ -923,7 +970,7 @@ void Render::prepareBatch(const Batch &batch, const View &view, BatchResult &res
   const Model &model = *item.model;
   const Mesh &mesh = *model.mesh;
   const Vec4 *positions = &clipPositions[item.firstVertex];
-  const Mat4 normalMatrix = model.getNormalMatrix();
+  const Mat4 normalMatrix = model.getNormalMatrix(), worldMatrix = model.getWorldMatrix();
 
   for (size_t k = batch.firstIndex; k < batch.lastIndex; k += 3) {
     const uint32_t i0 = mesh.indices[k], i1 = mesh.indices[k + 1], i2 = mesh.indices[k + 2];
@@ -972,7 +1019,14 @@ void Render::prepareBatch(const Batch &batch, const View &view, BatchResult &res
                                      (uv[1].y - uv[0].y) * (uv[2].x - uv[0].x));
       face.texelsPerUnit =
           face.texture->getSize() * model.getRepeat() * std::sqrt(onImage / std::sqrt(Vec3::multi(cross, cross)));
-
+      if (face.texture->hasRelief()) {
+        const auto turn = [&](const Vec3 &v) {
+          const Vec4 w = worldMatrix * Vec4(v.x, v.y, v.z, 0.0f);
+          return Vec3(w.x, w.y, w.z);
+        };
+        LightMath::imageAxes(turn(b - a), turn(c - a), uv[1].x - uv[0].x, uv[1].y - uv[0].y, uv[2].x - uv[0].x, uv[2].y - uv[0].y,
+                             face.imageRight, face.imageUp);
+      }
     }
     if (model.getLook().refraction > 0 || (face.texture && face.texture->getKind() == Texture::Kind::TRANSLUCENT)) {
       const float distance = (positions[i0].w + positions[i1].w + positions[i2].w) / 3;
@@ -1067,6 +1121,15 @@ const Texel &Render::texelAt(const Face &face, const Surface &surface, float dis
   return face.texture->sample(u * repeat, v * repeat, std::ilogb((std::max)(1.0f, covered * 1.414f)));
 }
 
+Slope Render::slopeAt(const Face &face, const Surface &surface, float distance, float slant, const View &view) {
+  const Vec2 *uv = &face.model->mesh->cornerUVs[face.firstIndex];
+  const float repeat = face.model->getRepeat();
+  const float u = uv[0].x + (uv[1].x - uv[0].x) * surface.b + (uv[2].x - uv[0].x) * surface.c;
+  const float v = uv[0].y + (uv[1].y - uv[0].y) * surface.b + (uv[2].y - uv[0].y) * surface.c;
+  const float covered = face.texelsPerUnit * view.pixelSize * distance / std::sqrt(slant);
+  return face.texture->slopeAt(u * repeat, v * repeat, std::ilogb((std::max)(1.0f, covered * 1.414f)));
+}
+
 void Render::measureSky(const View &view) {
   if (!skyLight || !shadowReady)
     return;
@@ -1143,6 +1206,12 @@ Render::Glow Render::shade(int x, int y, const Surface &surface, const View &vie
     const Texel &texel = texelAt(face, surface, distance, slant, view);
     tint(LightMath::linearOf(texel.color));
     alpha = texel.alpha / 255.0f;
+    if (face.texture->hasRelief()) {
+      const Slope slope = slopeAt(face, surface, distance, slant, view);
+      const Vec3 rough = LightMath::tilt(normal, face.imageRight, face.imageUp, slope.right / 127.0f, slope.up / 127.0f);
+      if (Vec3::multi(way, rough) < 0) // gờ khuất sau lưng thì giữ mặt phẳng
+        normal = rough;
+    }
   }
   const int columns = (frameBuffer.getWidth() + TILE - 1) / TILE;
   const size_t tile = static_cast<size_t>(y / TILE) * columns + x / TILE;

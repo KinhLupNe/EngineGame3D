@@ -486,6 +486,7 @@ static void play(const GameConfig &config, Engine &engine, std::unique_ptr<Game>
             engine.stage.beginStep();
             try {
               engine.timers.update(engine.step);
+              engine.render.passTime(engine.step);
               engine.stage.runBehaviors(engine);
               game->update(engine);
               engine.stage.endStep(engine);
