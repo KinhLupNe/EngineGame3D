@@ -150,6 +150,8 @@ Bộ ba Heitz – Hill – McGuire toàn mấy ông chuyên săn những mánh t
 - **Mình được:** cảnh rừng chạy mượt, bóng vẫn y như vẽ lại từ đầu.
 - **Khác bài gốc:** mình không bắt game khai vật nào đứng yên, engine tự để ý. Vật bị dời hay gỡ đi thì chỉ xóa và vẽ lại đúng chỗ đó.
 
+Đường đua của Lướt Sáng: đối thủ được cân theo tay nghề và chỗ nên đứng, như Black Rock kể về game Pure trong [The Pure Advantage](https://gamedeveloper.com/design/the-pure-advantage-advanced-racing-game-ai).
+
 Quầng sáng quanh chỗ chói dùng cách thu nhỏ rồi phóng dần lên của Jorge Jimenez, Call of Duty: Advanced Warfare, SIGGRAPH 2014.
 
 ### Phần tự tìm ra, không nhờ bài báo nào

@@ -214,6 +214,17 @@ add_game(mat_troi_vo
         MODULES craft
 )
 
+# đua tàu lơ lửng tương lai, bốn thế giới, tám đường đua
+add_game(luot_sang
+        games/luot_sang/main.cpp
+        games/luot_sang/Race.cpp
+        games/luot_sang/Ship.cpp
+        games/luot_sang/Songs.cpp
+        games/luot_sang/Track.cpp
+        games/luot_sang/World.cpp
+        MODULES craft
+)
+
 # ---------------- bài thử cho engine: build.cmd test ----------------
 add_executable(engine_tests tests/engine_tests.cpp engine/platform/utf8.manifest)
 target_link_libraries(engine_tests PRIVATE engine physics voxel)

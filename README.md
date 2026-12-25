@@ -10,6 +10,10 @@ Dự án mang tính học thuật: dựng lại pipeline đồ họa từ con s�
 
 ## 🎬 Demo
 
+| Lướt Sáng | Mặt Trời Vỡ |
+|---|---|
+| ![Lướt Sáng](./assets/demo-luot-sang.png) | ![Mặt Trời Vỡ](./assets/demo-mat-troi-vo.png) |
+
 | Showcase | Leo Mây |
 |---|---|
 | ![Showcase](./assets/demo-phim.png) | ![Leo Mây](./assets/demo-leo-may.png) |
@@ -34,10 +38,12 @@ Vẽ hoàn toàn bằng ký tự trong terminal:
   - Bề mặt nhám, kim loại, kính, nước, gương phẳng và gương cầu lồi lõm.
 - ✅ **Hạt và vết dán**
   - Khói, lửa, tia lửa, bụi, vết đạn.
-- ⬜ **Normal map**
+- ✅ **Normal map**
   - Mặt phẳng nhìn vẫn thấy gồ ghề mà không phải thêm tam giác.
-- ⬜ **Bloom và tự chỉnh độ sáng**
+- ✅ **Bloom và tự chỉnh độ sáng**
   - Đèn tỏa quầng, mắt quen dần khi đi từ chỗ tối ra chỗ sáng.
+- ✅ **Giữ lại bóng của vật đứng yên**
+  - Cả khu rừng chỉ vẽ bóng một lần, camera đi thì vẽ thêm phần mới lộ ra.
 - ⬜ **LOD và loại vật bị che**
   - Vật ở xa dùng lưới thưa hơn, vật khuất sau tường thì khỏi vẽ, để làm được màn chơi lớn.
 
@@ -64,6 +70,8 @@ Vẽ hoàn toàn bằng ký tự trong terminal:
   - Mỗi chất liệu một bộ chữ riêng, độ sáng quyết định chữ nhiều hay ít mực.
 - ✅ **Tô kín màu và bốn mức độ phân giải**
   - Từ 160x90 tới 464x260, đổi ngay lúc chơi.
+- ✅ **Chữ tách mảng rõ**
+  - Viền tối quanh vật đứng trước, tăng tương phản từng vùng, cảnh nhiều sương vẫn đọc được.
 - ⬜ **Chữ bám theo đường viền**
   - Cạnh nghiêng thì chọn chữ nghiêng như `/` và `\`, để hình rõ nét hơn ở độ phân giải thấp.
 - ⬜ **Ảnh thật trong terminal (Sixel)**
@@ -109,7 +117,8 @@ Vẽ hoàn toàn bằng ký tự trong terminal:
 
 - ✅ **Showcase**: sân chơi khoe vật lý và vật liệu.
 - ✅ **Leo Mây**: game vượt chướng ngại vật.
-- ⬜ **Game hoàn chỉnh đầu tiên của tôi trên engine này**
+- ✅ **Lướt Sáng**: đua tàu lơ lửng tương lai, bốn thế giới, tám đường đua, bốn giải đấu, gara, vũ khí, đua với bóng ma của chính mình.
+- ⬜ **Mặt Trời Vỡ**: phiêu lưu hành động. Vùng 1 đã chơi được từ đầu tới trùm, còn bốn vùng nữa.
 
 ## 📖 Hai dự án gốc, tôi code tay
 

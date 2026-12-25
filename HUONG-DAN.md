@@ -32,7 +32,7 @@ Engine tự đoán chất từ màu, độ bóng, độ trong, độ tự sáng 
 
 Góc trên bên trái luôn ghi số hình/giây, `F1`, `F2`, `F6` đang ở chế độ nào, và đang vẽ bằng CPU hay GPU (vẽ thường là CPU, path tracing là GPU). Tắt được trong bảng Cài đặt.
 
-Bấm `F2` trong game để tăng dần 160x90, 240x134, 320x180, 464x260 rồi quay về đầu, càng nét càng chậm, hoặc mở bằng `--size=320x180`. Thêm `--hour=21` để bắt đầu lúc 21 giờ trong game. Thêm `--mute` để tắt tiếng. Thêm `--here` nếu muốn chơi ngay trong terminal đang gõ lệnh, khi đó hình tự co cho vừa nên sẽ thô hơn.
+Bấm `F2` trong game để tăng dần 160x90, 240x134, 320x180, 464x260 rồi quay về đầu, càng nét càng chậm, hoặc mở bằng `--size=320x180`. Thêm `--hour=21` để bắt đầu lúc 21 giờ trong game. Thêm `--mute` để tắt tiếng. Thêm `--times` thì lúc thoát in ra mỗi phần của engine tốn bao nhiêu mili giây mỗi khung. Thêm `--here` nếu muốn chơi ngay trong terminal đang gõ lệnh, khi đó hình tự co cho vừa nên sẽ thô hơn.
 
 **Ghi một lượt chơi rồi phát lại y hệt**, để quay cùng một cảnh ở nhiều kiểu hình: `--record=luot.txt` ghi phím và chuột theo từng nhịp của game, `--replay=luot.txt` phát lại rồi tự thoát. Mỗi nhịp ghi kèm vị trí camera và số tóm tắt vị trí mọi vật; phát lại xong, `luot.txt.ket-qua.txt` ghi `KHỚP` hoặc `LỆCH` từ nhịp nào. Thêm `--every-step` để mỗi khung hình đúng một nhịp, không theo đồng hồ. Sửa code của game thì lượt ghi cũ có thể không còn khớp. Xem `engine/app/Replay.h`.
 
@@ -242,6 +242,17 @@ scene.addDecal(&hole);
 // sương mỏng để thấy tia nắng, luồng đèn
 engine.render.setMist(0.35f);
 
+// bề mặt gồ ghề: đoán từ chính ảnh (chỗ sáng là lồi), hoặc đưa độ cao riêng. Ảnh gồ ghề trong file glTF tự có.
+picture.setReliefFromImage(4);
+
+// quầng sáng quanh chỗ chói, mắt quen dần với chỗ tối. Mặc định tắt.
+engine.render.setBloom(0.5f);
+engine.render.setEyeAdaptation(0.8f, 1.5f);
+
+// vẽ bằng ký tự mà cảnh bệt màu: tăng tương phản, kẻ viền tối quanh vật đứng trước
+engine.render.setLetterClarity(0.7f, 0.8f);
+if (engine.render.drawsLetters()) engine.render.setMist(0);
+
 // đặt một bản sao của vật mẫu
 StageObject &lamp = engine.stage.addPrefab("đèn đường", Vec3(5, 0, 0));
 
@@ -319,7 +330,7 @@ File `.pdb` trong `out\pack` đừng gửi đi mà giữ lại: người chơi g
 
 ```
 engine/       Phần dùng chung: render, scene, physics, anim, audio, editor, platform...
-modules/      Phần phụ, game nào cần thì bật (khối vuông, dựng hình và tiếng bằng công thức)
+modules/      Phần phụ, game nào cần thì bật (khối vuông, dựng hình, cây cỏ và tiếng bằng công thức)
 games/        Mỗi game một thư mục
 tests/        Bài thử, chạy bằng build.cmd test
 ```

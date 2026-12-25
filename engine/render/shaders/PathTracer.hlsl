@@ -801,7 +801,7 @@ static const uint PATH = 0, SUN = 1, CHIEF = 2, INDIRECT = 3, INDIRECT_SUN = 4, 
         if ((dot(way, normal) > 0) != inside)
           normal = s.flat;
         if (s.image >= 0) {
-          const float3 rough = roughen(normal, s.image, look.repeat, hit.facet, facet, hit.b, hit.c, level);
+          const float3 rough = roughen(normal, s.image, look.repeat, hit.facet, facet, hit.b, hit.c, level + (gloss > 0.6 ? 2 : 0)); // mặt soi gương mà gờ li ti thì hình phản chiếu vỡ thành hạt
           if ((dot(way, rough) > 0) == inside)
             normal = rough;
         }
