@@ -8,7 +8,7 @@ Dự án mang tính học thuật: dựng lại pipeline đồ họa từ con s�
 
 > **Ghi chú của tác giả:** Engine này đi lên từ hai dự án code chay lớn nhất mà tôi từng làm, ngốn của tôi hơn 18 tháng. Hơn 3 tháng chỉ để đọc sách và viết toán, rồi gần 2000 dòng code tay mới hiện được khối vuông đầu tiên. Sau đó là cuốn *Physically Based Rendering* gần 2000 trang, có lúc cả ngày 12 tiếng chỉ đọc được một trang.
 
-## Demo
+## 🎬 Demo
 
 | Showcase | Leo Mây |
 |---|---|
@@ -20,7 +20,98 @@ Vẽ hoàn toàn bằng ký tự trong terminal:
 
 **[Tải game demo](https://github.com/KinhLupNe/EngineGame3D/releases/tag/demo-v1.0)**
 
-## Hai dự án gốc, tôi code tay
+## 🚀 Tính năng và tiến độ
+
+✅ là đã chạy được, ⬜ là chưa làm.
+
+### Đồ họa
+
+- ✅ **Pipeline rasterization viết tay trên CPU**
+  - Đổi đỉnh, cắt xén, tô tam giác, depth buffer, dán ảnh đúng phối cảnh, mipmap.
+- ✅ **Ánh sáng và bóng đổ**
+  - Mặt trời, đèn tròn, đèn rọi, bóng đổ, ánh sáng hắt, góc khuất, sương mù, ngày đêm.
+- ✅ **Vật liệu**
+  - Bề mặt nhám, kim loại, kính, nước, gương phẳng và gương cầu lồi lõm.
+- ✅ **Hạt và vết dán**
+  - Khói, lửa, tia lửa, bụi, vết đạn.
+- ⬜ **Normal map**
+  - Mặt phẳng nhìn vẫn thấy gồ ghề mà không phải thêm tam giác.
+- ⬜ **Bloom và tự chỉnh độ sáng**
+  - Đèn tỏa quầng, mắt quen dần khi đi từ chỗ tối ra chỗ sáng.
+- ⬜ **LOD và loại vật bị che**
+  - Vật ở xa dùng lưới thưa hơn, vật khuất sau tường thì khỏi vẽ, để làm được màn chơi lớn.
+
+### Path tracing
+
+- ✅ **Dò tia bằng card màn hình, ngay lúc đang chơi**
+  - Viết bằng Direct3D 11 nên không bắt buộc card NVIDIA.
+- ✅ **Khử nhiễu**
+  - Dồn kết quả các khung trước, chỉ làm mịn bóng mềm và ánh sáng hắt, nên gương và kính vẫn nét.
+- ✅ **Chế độ chụp ảnh**
+  - Đứng hình rồi dồn tia cho tới khi sạch nhiễu, có xóa phông theo ống kính.
+- ⬜ **Bóng cho mọi ngọn đèn (ReSTIR)**
+  - Hiện mỗi điểm chỉ dò bóng cho mặt trời và ngọn đèn mạnh nhất.
+- ⬜ **Lưới điểm đo ánh sáng hắt (DDGI)**
+  - Ánh sáng dội nhiều lần mà không tốn thêm nhiều tia.
+- ⬜ **BVH nén, nhiều nhánh**
+  - Tia tìm vật nhanh hơn, để dành cho cảnh nhiều tam giác.
+- ⬜ **Khói và mây dò tia thật**
+  - Ánh sáng xuyên qua và tán ra trong khói.
+
+### Terminal
+
+- ✅ **Vẽ hoàn toàn bằng ký tự**
+  - Mỗi chất liệu một bộ chữ riêng, độ sáng quyết định chữ nhiều hay ít mực.
+- ✅ **Tô kín màu và bốn mức độ phân giải**
+  - Từ 160x90 tới 464x260, đổi ngay lúc chơi.
+- ⬜ **Chữ bám theo đường viền**
+  - Cạnh nghiêng thì chọn chữ nghiêng như `/` và `\`, để hình rõ nét hơn ở độ phân giải thấp.
+- ⬜ **Ảnh thật trong terminal (Sixel)**
+  - Dùng cho terminal nào có hỗ trợ.
+- ⬜ **Chạy trên Linux và macOS**
+  - Hiện chỉ có Windows.
+
+### Vật lý, nhân vật, âm thanh
+
+- ✅ **Vật lý bằng Jolt**
+  - Vật cứng, khớp nối, vùng cảm ứng, nhóm va chạm, nước nổi chìm, nhân vật đi và nhảy.
+- ✅ **Nhân vật có xương**
+  - Đọc file glTF, trộn động tác, vừa chạy vừa chém, gắn đồ vào tay.
+- ✅ **Âm thanh**
+  - Tiếng theo vị trí trong không gian, nhạc nền, chỉnh âm lượng theo nhóm.
+- ⬜ **Vải và vật mềm**
+  - Cờ bay, áo choàng, quả bóng bẹp khi rơi.
+- ⬜ **Chân bám mặt đất (IK)**
+  - Đứng trên bậc thang hay dốc thì bàn chân đặt đúng chỗ.
+- ⬜ **Hạt va chạm với cảnh**
+  - Tia lửa nảy trên sàn thay vì xuyên qua.
+- ⬜ **Tiếng vang và tiếng bị tường che**
+  - Trong hang nghe khác ngoài trời.
+
+### Công cụ làm game
+
+- ✅ **Cửa sổ biên tập**
+  - Đặt vật, chỉnh vật liệu, chỉnh đèn khi game đang chạy, có hoàn tác.
+- ✅ **Tự nạp lại file**
+  - Sửa ảnh, mô hình, âm thanh, vật liệu là game đổi theo ngay.
+- ✅ **Ghi và phát lại lượt chơi**
+  - Phát lại y hệt từng bước, để quay cùng một cảnh ở nhiều kiểu hình.
+- ✅ **Lưu ván, nhật ký, báo lỗi và đóng gói**
+  - Một lệnh ra file zip, giải nén là chơi.
+- ⬜ **Dựng đoạn phim cắt cảnh**
+  - Đặt đường bay của camera và động tác nhân vật theo thời gian.
+- ⬜ **Nạp màn ngầm**
+  - Chuyển màn không phải dừng lại chờ.
+- ⬜ **Tự build và chạy bài thử trên GitHub**
+  - Mỗi lần đẩy code lên là biết ngay có hỏng gì không.
+
+### Game
+
+- ✅ **Showcase**: sân chơi khoe vật lý và vật liệu.
+- ✅ **Leo Mây**: game vượt chướng ngại vật.
+- ⬜ **Game hoàn chỉnh đầu tiên của tôi trên engine này**
+
+## 📖 Hai dự án gốc, tôi code tay
 
 **1. Engine 3D trên terminal (2025).** Tự chứng minh công thức rồi tự viết pipeline rasterization từ đầu. [Code gốc](https://github.com/KinhLupNe/EngineGame3D/tree/c6f976a)
 
@@ -32,7 +123,7 @@ https://github.com/user-attachments/assets/3aa335b5-0aa1-4bc7-b1d4-7adcd95303ec
 
 Từ 12/2026, tôi ghép hai dự án này lại và phát triển tiếp thành engine cùng với AI (Claude).
 
-## Kiến trúc và pipeline
+## 🧩 Kiến trúc và pipeline
 
 ![Kiến trúc](https://github.com/user-attachments/assets/edbf6529-2360-49b4-bc6d-6f5ba19ba53c)
 
@@ -40,7 +131,7 @@ Từ 12/2026, tôi ghép hai dự án này lại và phát triển tiếp thành
 - **Path tracing (GPU):** dò tia bằng Direct3D 11, kèm khử nhiễu.
 - **Vật lý:** [Jolt Physics](https://github.com/jrouwe/JoltPhysics).
 
-## Cài đặt
+## ⚙️ Cài đặt
 
 Cần Windows 10 trở lên, Visual Studio có bộ C++ (kèm CMake và Ninja), và mạng cho lần build đầu.
 
@@ -52,14 +143,23 @@ cd EngineGame3D
 
 File chạy nằm ở `out\build\x64-release\games`.
 
-## Dùng engine
+## 🎮 Phím tắt
 
-Mỗi game là một file `main.cpp` với hai hàm: `start` dựng cảnh, `update` chạy 60 lần mỗi giây. Cửa sổ, terminal, phím chuột và nhịp thời gian đã có engine lo. Code mẫu, phím tắt, vật lý, nhân vật, âm thanh, đóng gói: xem [HUONG-DAN.md](./HUONG-DAN.md).
+| Phím | Việc |
+|---|---|
+| `W A S D`, chuột, `dấu cách` | đi, nhìn quanh, nhảy |
+| `F1` | đổi giữa ký tự và tô kín màu |
+| `F2` | tăng độ phân giải |
+| `F6` | bật tắt path tracing |
+| `F4` | chế độ chụp ảnh |
+| `F12` | cửa sổ biên tập |
 
-## Làm game trên engine này
+## 🛠 Làm game trên engine này
 
-Đây là phần quan trọng nhất: engine làm ra là để làm game. Hai demo ở trên là hai bản đầu tiên, và từ đây tôi sẽ phát triển các game của mình trên chính engine này.
+Engine làm ra là để làm game, và từ đây tôi sẽ phát triển các game của mình trên chính nó.
 
-## Giấy phép
+Mỗi game là một file `main.cpp` với hai hàm: `start` dựng cảnh, `update` chạy 60 lần mỗi giây. Cửa sổ, terminal, phím chuột và nhịp thời gian đã có engine lo. Code mẫu và cách dùng từng phần: xem [HUONG-DAN.md](./HUONG-DAN.md).
 
-MIT License. Phần mềm của bên khác: xem [THIRD_PARTY.md](./THIRD_PARTY.md).
+## 📚 Tham khảo và giấy phép
+
+MIT License. Phần mềm của bên khác, các bài báo đã đọc và mình học được gì từ đó: xem [THIRD_PARTY.md](./THIRD_PARTY.md).
