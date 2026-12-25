@@ -3,9 +3,18 @@
 ![C++20](https://img.shields.io/badge/C%2B%2B-20-blue.svg) ![Platform](https://img.shields.io/badge/Platform-Windows-lightgrey)
 ![Physics](https://img.shields.io/badge/Physics-Jolt-orange)
 
-EngineGame3D là một engine 3D tự vẽ từng điểm ảnh bằng CPU, chạy ngay trong terminal. Dự án mang tính học thuật: tái hiện pipeline đồ hoạ từ đầu mà không sử dụng OpenGL hay SDL. Bật thêm path tracing thì hình được dò tia bằng card màn hình. Phần vật lý dùng [Jolt Physics](https://github.com/jrouwe/JoltPhysics).
+**EngineGame3D là một engine game 3D chạy trên terminal, dùng để phát triển game.**
 
-Lời nhắn : Dự án code chay lớn nhất mà tôi từng code, từ lượng kiến thức toán học, kiến thức về lập trình, thời gian code, nó ngốn của tôi hơn 18 tháng.
+Dự án mang tính học thuật: dựng lại pipeline đồ họa từ con số không, không dùng OpenGL hay SDL. Từng điểm ảnh được tính bằng CPU rồi in ra thành ký tự. Bật path tracing thì hình được dò tia bằng card màn hình. Phần vật lý dùng [Jolt Physics](https://github.com/jrouwe/JoltPhysics).
+
+> **Ghi chú của tác giả**
+>
+> Engine này đi lên từ hai dự án code chay lớn nhất mà tôi từng làm. Từ kiến thức toán học, lập trình tới thời gian code, nó ngốn của tôi hơn 18 tháng.
+>
+> - Hơn 3 tháng chỉ đọc sách và viết toán, tự chứng minh từng công thức.
+> - Gần 2000 dòng code tay mới hiện được khối vuông lên màn hình. Có lần chọn sai hệ quy chiếu, phải code lại từ đầu.
+> - Đọc cuốn *Physically Based Rendering* gần 2000 trang khi tiếng Anh còn rất kém, có lúc cả ngày 12 tiếng chỉ được một trang.
+> - Rồi mới tự code được path tracing bằng CUDA.
 
 ## Demo
 
@@ -21,7 +30,7 @@ Vẽ hoàn toàn bằng ký tự trong terminal:
 
 EngineGame3D là kết hợp của hai dự án tôi tự code tay trước đó:
 
-**1. Engine 3D trên terminal (7/2025 đến 9/2025).** Tự chứng minh công thức rồi tự viết pipeline rasterization từ đầu: chiếu, cắt xén, tô tam giác, depth buffer, ánh sáng, in ra bằng ký tự. Code gốc: [bản tháng 9/2025](https://github.com/KinhLupNe/EngineGame3D/tree/c6f976a).
+**1. Engine 3D trên terminal (2025).** Tự chứng minh công thức rồi tự viết pipeline rasterization từ đầu: chiếu, cắt xén, tô tam giác, depth buffer, ánh sáng, in ra bằng ký tự. Code gốc: [bản tháng 9/2025](https://github.com/KinhLupNe/EngineGame3D/tree/c6f976a).
 
 ![Phiên bản đầu tiên](./assets/demo.jpg)
 
@@ -31,7 +40,7 @@ https://github.com/user-attachments/assets/3aa335b5-0aa1-4bc7-b1d4-7adcd95303ec
 
 ![Path tracing bằng CUDA](https://raw.githubusercontent.com/KinhLupNe/Path-tracing-Render-CUDA/main/docs/images/best_render.png)
 
-Từ 12/2026, tôi ghép hai dự án này lại và phát triển tiếp thành engine cùng với AI (Claude). Commit nào có Claude tham gia đều ghi rõ trong lịch sử.
+Từ 12/2026, tôi ghép hai dự án này lại và phát triển tiếp thành engine cùng với AI (Claude).
 
 ## Kiến trúc
 
