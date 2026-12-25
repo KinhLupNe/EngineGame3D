@@ -575,6 +575,8 @@ static void testTerminal() {
     last = at == std::string::npos ? last : (std::max)(at, last);
   }
   check("ký tự: hình sáng dần thì chữ đậm dần", rising && last + 1 == order.size());
+  const auto front = letterOf({255, 255, 255}, Matter::CLASSIC), above = letterOf({188, 188, 188}, Matter::CLASSIC), side = letterOf({80, 80, 80}, Matter::CLASSIC);
+  check("ký tự: chữ đời đầu, sáng tối chỉ do chữ, màu như nhau", front.glyph == '@' && above.glyph == '*' && side.glyph == '.' && front.r == side.r && front.g == side.g && front.b == side.b);
   check("ký tự: tối thui thì để trống", letterOf({8, 10, 14}, Matter::SKY).glyph == ' ');
   check("ký tự: đoán đúng chất liệu", guessMatter({110, 170, 80}, 0, 0, 0) == Matter::PLANT && guessMatter({150, 100, 60}, 0, 0, 0) == Matter::WOOD &&
                                           guessMatter({160, 158, 150}, 0, 0, 0) == Matter::STONE && guessMatter({250, 250, 250}, 0, 0, 0) == Matter::CLOUD &&

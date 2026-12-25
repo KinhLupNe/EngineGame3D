@@ -37,7 +37,7 @@ if /i "%~1"=="test" (
   out\build\%PRESET%\world_tests.exe || exit /b 1
   rem chạy thật từng game một giây, không mở cửa sổ, không đụng vào ván lưu của mình
   set "ENGINE_SAVE_FOLDER=%TEMP%\enginegame3d_smoke"
-  for %%G in (hust physics_demo studio showcase leo_may) do (
+  for %%G in (hust hust_goc physics_demo studio showcase leo_may) do (
     out\build\%PRESET%\games\%%G\%%G_terminal.exe --headless --mute --play --frames=60 || (
       echo [HỎNG]  chạy thử game %%G, xem %TEMP%\enginegame3d_smoke
       exit /b 1
@@ -54,7 +54,7 @@ if /i "%~1"=="test" (
 )
 echo.
 echo Đã build xong. Chạy:
-for %%G in (hust physics_demo leo_may showcase) do (
+for %%G in (hust hust_goc physics_demo leo_may showcase) do (
   echo   out\build\%PRESET%\games\%%G\%%G_terminal.exe   trong terminal
   echo   out\build\%PRESET%\games\%%G\%%G_do_hoa.exe     trong cửa sổ đồ họa
 )

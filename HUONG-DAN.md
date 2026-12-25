@@ -26,6 +26,7 @@ Bản terminal tự mở một terminal riêng, cỡ chữ tự chỉnh theo đ�
 | cỏ cây | `',;^*vyYwVWMg@` | vải, sơn màu | `.:;crtnuakhbdpG&@` |
 | kim loại | `.-=/xzXZ%$&@` | vật sáng | `'*+xX#%W@` |
 | kính | `` `':/()[]CUDO0Q@ `` | trời | `` `.-:~=+*xo `` |
+| chữ đời đầu | `.,:;+*omM@` | | |
 
 Engine tự đoán chất từ màu, độ bóng, độ trong, độ tự sáng (`engine/render/Matter.h`). Đoán sai thì đặt lại bằng `model.matter = Matter::WOOD;` hay ô `chất` trong cửa sổ biên tập. Lượng mực của từng chữ là số đo thật trên màn hình, nằm trong `TerminalDisplay.cpp`.
 

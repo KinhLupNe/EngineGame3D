@@ -19,6 +19,7 @@ enum class Matter : uint8_t {
   CLOUD, // mây, tuyết, bông: trắng và mềm
   CLOTH, // vải, da, đồ sơn màu
   LIGHT, // tự phát sáng: đèn, lửa, pha lê
+  CLASSIC, // không theo chất nào: bộ chữ của phiên bản đầu tiên, sáng tối chỉ do chữ, màu thì giữ nguyên
   // hai loại dưới do engine tự đặt
   SMOKE,
   TEXT,
@@ -35,7 +36,7 @@ inline constexpr MatterName MATTERS[] = {
     {Matter::AUTO, "", "tự đoán"},       {Matter::STONE, "stone", "đá"},      {Matter::WOOD, "wood", "gỗ"},
     {Matter::PLANT, "plant", "cỏ cây"},  {Matter::METAL, "metal", "kim loại"}, {Matter::GLASS, "glass", "kính"},
     {Matter::WATER, "water", "nước"},    {Matter::CLOUD, "cloud", "mây, tuyết"}, {Matter::CLOTH, "cloth", "vải, sơn màu"},
-    {Matter::LIGHT, "light", "vật sáng"}};
+    {Matter::LIGHT, "light", "vật sáng"}, {Matter::CLASSIC, "classic", "chữ đời đầu"}};
 
 // Đoán chất. color là màu của chính bề mặt, chưa tính ánh sáng chiếu vào.
 inline Matter guessMatter(const Color &color, float gloss, float glow, float refraction) {

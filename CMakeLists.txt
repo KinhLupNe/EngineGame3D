@@ -189,6 +189,9 @@ add_game(hust
 )
 
 # cảnh thử vật lý, không dùng khối
+# cảnh đầu tiên của engine, dựng lại từ mã tháng 8/2025
+add_game(hust_goc games/hust_goc/main.cpp)
+
 add_game(physics_demo games/physics_demo/main.cpp)
 
 # phòng dựng màn chơi, mở sẵn cửa sổ biên tập

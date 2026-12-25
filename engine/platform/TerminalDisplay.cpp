@@ -48,6 +48,7 @@ static std::string lettersOf(Matter matter) {
   case Matter::CLOUD: return ".,:~coe6O80Q@";
   case Matter::CLOTH: return ".:;crtnuakhbdpG&@";
   case Matter::LIGHT: return "'*+xX#%W@";
+  case Matter::CLASSIC: return ".,:;+*omM@";
   case Matter::SMOKE: return "`.,:;~cso";
   case Matter::TEXT: return ".:+oXHNM@";
   default: return "`.-:~=+*xo"; // trời: thưa và đều, không giành mắt với vật
@@ -123,6 +124,16 @@ TerminalEncoder::Cell TerminalEncoder::inkCell(const Color &topColor, const Colo
   const float up = top.largest(), down = bottom.largest();
   Shine seen = (top + bottom) * 0.5f;
   Matter matter = up >= down ? topMatter : bottomMatter;
+  if (matter == Matter::CLASSIC) { // như phiên bản đầu tiên: chia đều độ sáng ra mười chữ, mọi chữ cùng một độ tươi
+    static const std::string LETTERS = lettersOf(Matter::CLASSIC);
+    const Shine &lit = up >= down ? top : bottom; // không trộn hai nửa, để mép các mặt rõ ràng
+    Cell cell;
+    if (lit.largest() <= 0)
+      return cell;
+    cell.glyph = LETTERS[std::min(LETTERS.size() - 1, static_cast<size_t>(lit.largest() * LETTERS.size()))];
+    cell.front = colorOf(lit * (1 / lit.largest()));
+    return cell;
+  }
   const char *half = nullptr;
   // nửa này sáng, nửa kia gần như tối: dùng chữ chỉ có mực ở nửa sáng
   if (std::max(up, down) > 0.05f && std::min(up, down) < std::max(up, down) * 0.22f) {
