@@ -1,7 +1,7 @@
 # Đóng gói một game thành thư mục và file .zip gửi cho người khác chạy được.
 # build.cmd pack <tên> gọi file này với -DNAME, -DROOT (thư mục mã nguồn), -DBUILD (thư mục build).
 set(GAME ${ROOT}/games/${NAME})
-set(PROGRAMS ${NAME}_terminal ${NAME}_do_hoa) # một bản chạy trong terminal, một bản trong cửa sổ đồ họa
+set(PROGRAMS ${NAME}_terminal) # chỉ gửi bản chạy trong terminal
 if (NOT NAME MATCHES "^[A-Za-z0-9_-]+$" OR NOT EXISTS ${GAME} OR NOT EXISTS ${BUILD}/games/${NAME}/${NAME}_terminal.exe)
     message(FATAL_ERROR "Không có game tên '${NAME}'")
 endif ()

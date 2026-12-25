@@ -311,6 +311,6 @@ int main(int argc, char **argv) {
 .\build.cmd pack physics_demo
 ```
 
-Ra `out\pack\physics_demo.zip`, bên trong có `physics_demo_terminal.exe` và `physics_demo_do_hoa.exe`. Giải nén ở máy nào cũng chạy được, không phải cài thêm gì (Windows 10 bản 1903 trở lên). Trong bản này tiêu đề cửa sổ chỉ ghi `F1`, `F2`, `F6`, còn `F3` và `F12` tắt sẵn, mở lại bằng `--tools` hoặc `config.playerTools = true`.
+Ra `out\pack\physics_demo.zip`, bên trong có `physics_demo_terminal.exe` (chỉ gửi bản terminal, muốn kèm bản đồ họa thì sửa dòng `PROGRAMS` trong `cmake/pack.cmake`). Giải nén ở máy nào cũng chạy được, không phải cài thêm gì (Windows 10 bản 1903 trở lên). Trong bản này tiêu đề cửa sổ chỉ ghi `F1`, `F2`, `F6`, còn `F3` và `F12` tắt sẵn, mở lại bằng `--tools` hoặc `config.playerTools = true`.
 
 File `.pdb` trong `out\pack` đừng gửi đi mà giữ lại: người chơi gửi `sap.dmp` về thì cần nó để biết sập ở dòng nào.
