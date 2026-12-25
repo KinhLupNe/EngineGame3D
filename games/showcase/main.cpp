@@ -976,6 +976,16 @@ private:
     music = track ? engine->audio.play(track, {.volume = volume, .loop = true, .priority = 1, .group = "nhạc"}) : NO_VOICE;
   }
 
+  // Nhạc soạn ở luồng riêng, thường xong từ mấy giây đầu. Cần tới mà chưa xong thì đứng chờ nốt.
+  void startMusic() {
+    if (started)
+      return;
+    started = true;
+    tracks = extras.get();
+    playTrack(tracks[0], 0.5f);
+    engine->audio.play(soundOfSea(), {.volume = 0.22f, .loop = true, .priority = 1});
+  }
+
   void goHome() {
     player->teleport(Vec3(0, FLOOR + 0.1f, 22.5f));
     walk = Vec3();
@@ -1023,6 +1033,7 @@ private:
       engine->timers.after(0.45f, [this, toy] { explode(*toy); });
     if (nearHeart() && !awake) { // đánh thức cả ngôi đền
       awake = hit = true;
+      startMusic();
       time = 39.55f;
       flash = 0.35f;
       rig.shake(0.5f);
@@ -1154,12 +1165,8 @@ public:
 
   void update(Engine &engine) override {
     const float real = 1 / 60.0f;
-    if (!started && extras.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
-      started = true;
-      tracks = extras.get();
-      playTrack(tracks[0], 0.5f);
-      engine.audio.play(soundOfSea(), {.volume = 0.22f, .loop = true, .priority = 1});
-    }
+    if (!started && extras.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
+      startMusic();
     const Input &input = engine.input;
     if (input.wasPressed(Key::R)) {
       engine.change(std::make_unique<Showcase>());
