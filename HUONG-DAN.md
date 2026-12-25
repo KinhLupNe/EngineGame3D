@@ -314,3 +314,27 @@ int main(int argc, char **argv) {
 Ra `out\pack\physics_demo.zip`, bên trong có `physics_demo_terminal.exe` (chỉ gửi bản terminal, muốn kèm bản đồ họa thì sửa dòng `PROGRAMS` trong `cmake/pack.cmake`). Giải nén ở máy nào cũng chạy được, không phải cài thêm gì (Windows 10 bản 1903 trở lên). Trong bản này tiêu đề cửa sổ chỉ ghi `F1`, `F2`, `F6`, còn `F3` và `F12` tắt sẵn, mở lại bằng `--tools` hoặc `config.playerTools = true`.
 
 File `.pdb` trong `out\pack` đừng gửi đi mà giữ lại: người chơi gửi `sap.dmp` về thì cần nó để biết sập ở dòng nào.
+
+## Bên trong engine
+
+```
+engine/       Phần dùng chung: render, scene, physics, anim, audio, editor, platform...
+modules/      Phần phụ, game nào cần thì bật (khối vuông, dựng hình và tiếng bằng công thức)
+games/        Mỗi game một thư mục
+tests/        Bài thử, chạy bằng build.cmd test
+```
+
+Các bước vẽ một khung hình:
+
+1. **Vertex shader**: đổi đỉnh bằng ma trận `Model * View * Projection`.
+2. **Cắt xén**: Sutherland–Hodgman với sáu mặt phẳng frustum.
+3. **Loại mặt sau**: bỏ tam giác quay lưng với camera.
+4. **Lắp ráp**: ghép bộ chỉ số thành tam giác, đổi từ NDC ra màn hình.
+5. **Rasterization**: tô tam giác, so depth buffer.
+6. **Texture mapping**: dán ảnh đúng phối cảnh, có mipmap.
+7. **Bóng đổ**: vẽ thêm một lượt từ phía nguồn sáng.
+8. **Chiếu sáng**: nắng, đèn, ánh sáng hắt, góc khuất, phản chiếu, sương mù.
+9. **Kính, nước, khói, lửa**: vẽ sau cùng, từ xa tới gần.
+10. **Hiện hình**: đổi từng điểm ảnh ra ký tự hoặc ô màu trong terminal.
+
+Thế giới khối vuông thì bỏ sẵn các mặt bị khối bên cạnh che lúc dựng lưới (`modules/voxel/WorldMesh.h`). Bật path tracing thì phần tô tam giác và chiếu sáng được thay bằng dò tia trên card màn hình.
