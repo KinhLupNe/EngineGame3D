@@ -22,6 +22,7 @@
 #include "engine/render/SkyLight.h"
 #include "engine/scene/Scene.h"
 #include <algorithm>
+#include <array>
 #include <functional>
 #include <optional>
 #include <unordered_map>
@@ -96,6 +97,7 @@ private:
     bool seen;  // có thể nằm trong khung hình
     bool casts; // có thể đổ bóng vào chỗ đang xét, nên cần tọa độ thế giới
     uint64_t stamp = 0, shape = 0; // xem stampModels
+    bool still = false;            // đứng yên đã mấy khung, xem watchModels
   };
 
   // Một phần tam giác của một model. Chia nhỏ để các nhân CPU làm đều nhau.
@@ -155,23 +157,33 @@ private:
   FragmentShader shader;
   std::optional<ShadowMap> shadow = ShadowMap(1024, 24.0f);
 
-  // Bóng của những thứ đứng yên, giữ từ khung này sang khung khác, xem drawSunShadow
-  struct Still {
-    uint64_t shape = 0;
-    int calm = 0;        // đã đứng yên mấy khung liền
-    bool inside = false; // đã nằm trong lớp bóng đứng yên
-    Vec3 center;         // lúc được vẽ vào
-    float radius = 0;
-    uint32_t base = 0;   // tam giác của nó trong lớp đứng yên bắt đầu từ số mấy
-    uint32_t posed = 0;  // số thứ tự trong posed ở khung này
-    uint64_t frame = 0;  // khung gần nhất còn thấy nó
+  // Bóng của những thứ đứng yên, giữ từ khung này sang khung khác, xem drawKeptShadow. Nắng một lớp, mỗi hướng
+  // của bầu trời một lớp.
+  struct StillShadow {
+    struct Item {
+      uint64_t shape = 0;
+      Vec3 center; // lúc được vẽ vào
+      float radius = 0;
+      uint32_t base = 0;  // tam giác của nó trong lớp này bắt đầu từ số mấy
+      uint32_t posed = 0; // số thứ tự trong posed ở lần vẽ gần nhất
+      uint64_t turn = 0;  // lần vẽ gần nhất còn thấy nó
+    };
+    std::optional<ShadowMap> map; // trống là hướng đang đổi, chưa giữ gì
+    Vec3 toSun;
+    std::unordered_map<const Model *, Item> items;
+    std::vector<std::pair<uint32_t, const Model *>> owners; // (base, vật), base tăng dần
+    uint32_t triangles = 0;
+    uint64_t turn = 0;
   };
-  std::optional<ShadowMap> stillShadow; // trống là nắng đang đổi hướng, chưa giữ gì
-  Vec3 stillSun;
-  uint64_t stillFrame = 0;
-  uint32_t stillTriangles = 0;
-  std::unordered_map<const Model *, Still> stills;
-  std::vector<std::pair<uint32_t, const Model *>> stillOwners; // (base, vật), base tăng dần
+  StillShadow stillSun;
+  std::array<StillShadow, SkyLight::WAYS> stillSky;
+  struct Watched {
+    uint64_t shape = 0;
+    int calm = 0; // đã đứng yên mấy khung liền
+    uint64_t frame = 0;
+  };
+  std::unordered_map<const Model *, Watched> watched;
+  uint64_t watchFrame = 0;
   static constexpr uint32_t STILL = 0x80000000u; // đánh dấu số tam giác thuộc lớp đứng yên
   Sky sky;
   float fogStart = 0, fogEnd = 0; // bằng nhau là không có sương
@@ -245,6 +257,14 @@ private:
   void adaptEye();
 
   float mist = 0;
+  float letterContrast = 0, letterOutline = 0;
+  std::vector<float> levels, wideLevels; // độ sáng từng điểm, và trung bình cả vùng quanh nó
+
+  // kiểu ký tự: viền tối quanh vật đứng trước, rồi tăng chênh lệch sáng tối trong từng vùng
+  void outlineShapes(const View &view);
+
+  void clarify();
+
   bool matters = false;
   std::vector<MistCell> mistCells, mistSoft;
   std::vector<float> glassDepth; // độ sâu tới mặt kính gần nhất, trống là không cần tới
@@ -261,8 +281,11 @@ private:
   template <typename Number>
   void drawBlockers(ShadowMap &map, const std::vector<uint32_t> &items, const std::vector<Tile> &areas, Number numberOf);
 
-  // Bóng nắng: thứ gì đứng yên thì chỉ vẽ một lần rồi giữ lại, camera đi thì trượt theo
-  void drawSunShadow();
+  // Như drawShadow, nhưng thứ gì đứng yên thì chỉ vẽ một lần rồi giữ lại, camera đi thì trượt theo
+  void drawKeptShadow(ShadowMap &map, StillShadow &kept);
+
+  // vật nào đứng yên, vật nào đang động đậy
+  void watchModels();
 
   // mỗi chỗ trên màn hình thấy bao nhiêu phần trời
   void measureSky(const View &view);
@@ -389,6 +412,9 @@ public:
   // Ghi thêm chất của từng điểm ảnh vào khung hình, cho terminal vẽ bằng ký tự. Không ai cần thì đừng bật.
   void setMatters(bool on) { matters = on; }
 
+  // đang có terminal vẽ bằng ký tự: game nên bớt sương, bớt những thứ mờ mờ
+  bool drawsLetters() const { return matters; }
+
   // Dò tia ngay trong lúc chơi: gương, thủy tinh, bóng mềm, sáng hắt thật. Cần card màn hình, không
   // có thì trả về false và vẫn vẽ kiểu thường.
   bool setLive(bool on);
@@ -415,7 +441,7 @@ public:
   // size: độ mịn của bóng, radius: bóng có trong bán kính bao nhiêu quanh camera
   void setShadows(int size, float radius) {
     shadow.emplace(size, radius);
-    stillShadow.reset();
+    stillSun.map.reset();
   }
 
   void disableShadows() { shadow.reset(); }
@@ -465,6 +491,14 @@ public:
   void setMist(float amount) { mist = (std::max)(0.0f, amount); }
 
   float getMist() const { return mist; }
+
+  // Chỉ có tác dụng khi terminal đang vẽ bằng ký tự. Chữ chỉ có chừng mười mức mực nên cảnh nhiều sương hay
+  // cùng một tông màu thì bệt lại. contrast: chỗ sáng chỗ tối gần nhau tách ra rõ cỡ nào. outline: viền tối quanh
+  // vật đứng trước đậm cỡ nào. Cả hai từ 0 (tắt) tới 1.
+  void setLetterClarity(float contrast, float outline) {
+    letterContrast = contrast;
+    letterOutline = outline;
+  }
 
   // Quầng sáng quanh đèn, lửa, đốm loáng, mặt trời. strength 0 là tắt, 0,5 là rõ, 1 là mơ màng.
   // threshold: sáng cỡ nào mới tỏa, 1 là trắng hết cỡ.

@@ -37,7 +37,7 @@ if /i "%~1"=="test" (
   out\build\%PRESET%\world_tests.exe || exit /b 1
   rem chạy thật từng game một giây, không mở cửa sổ, không đụng vào ván lưu của mình
   set "ENGINE_SAVE_FOLDER=%TEMP%\enginegame3d_smoke"
-  for %%G in (hust hust_goc physics_demo studio showcase leo_may) do (
+  for %%G in (hust hust_goc physics_demo studio showcase leo_may mat_troi_vo) do (
     out\build\%PRESET%\games\%%G\%%G_terminal.exe --headless --mute --play --frames=60 || (
       echo [HỎNG]  chạy thử game %%G, xem %TEMP%\enginegame3d_smoke
       exit /b 1
@@ -50,6 +50,12 @@ if /i "%~1"=="test" (
     exit /b 1
   )
   echo [ok]    máy tự chơi Leo Mây tới đích
+  rem Mặt Trời Vỡ cũng vậy: đánh hết quái, mở cổng, hạ trùm, nhặt mảnh
+  out\build\%PRESET%\games\mat_troi_vo\mat_troi_vo_terminal.exe --headless --mute --size=160x90 --may=30 --frames=2500 || (
+    echo [HỎNG]  máy tự chơi Mặt Trời Vỡ không qua được vùng 1, xem %TEMP%\enginegame3d_smoke
+    exit /b 1
+  )
+  echo [ok]    máy tự chơi Mặt Trời Vỡ qua được vùng 1
   rem Ghi một lượt rồi phát lại ở cỡ hình và nhịp vẽ khác: từng vật, từng quả cầu phải nằm đúng chỗ cũ ở mọi nhịp
   rem viết thẳng thư mục tạm ra: biến vừa đặt trong khối lệnh này thì tới đây vẫn còn rỗng
   del /q "%TEMP%\enginegame3d_smoke\ghi\luot*.txt" 2>nul

@@ -153,7 +153,7 @@ add_library(voxel STATIC
 target_link_libraries(voxel PUBLIC engine)
 
 # dựng hình, vẽ ảnh, tạo tiếng và nhạc bằng công thức
-add_library(craft STATIC modules/craft/Shapes.cpp modules/craft/Synth.cpp)
+add_library(craft STATIC modules/craft/Plants.cpp modules/craft/Shapes.cpp modules/craft/Synth.cpp)
 target_link_libraries(craft PUBLIC engine)
 
 # ---------------- games: mỗi game một thư mục, hai file chạy ----------------
@@ -204,6 +204,15 @@ add_game(showcase games/showcase/main.cpp MODULES craft)
 
 # game vượt chướng ngại vật trên các đảo bay
 add_game(leo_may games/leo_may/main.cpp MODULES craft)
+
+# phiêu lưu hành động: hiệp sĩ đi tìm năm mảnh mặt trời
+add_game(mat_troi_vo
+        games/mat_troi_vo/main.cpp
+        games/mat_troi_vo/Foe.cpp
+        games/mat_troi_vo/Forest.cpp
+        games/mat_troi_vo/Hero.cpp
+        MODULES craft
+)
 
 # ---------------- bài thử cho engine: build.cmd test ----------------
 add_executable(engine_tests tests/engine_tests.cpp engine/platform/utf8.manifest)

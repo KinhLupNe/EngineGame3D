@@ -32,12 +32,13 @@ void Render::drawFrame(bool plain) {
   shadowReady = shadow && (!traced || mist > 0); // lúc dò tia chỉ khói cần tới bóng này, bỏ đi cho nhẹ
   if (shadowReady) {
     ProfileScope scope("bóng nắng");
-    drawSunShadow();
+    watchModels();
+    drawKeptShadow(*shadow, stillSun);
   }
   if (shadowReady && occlusion && !photo) {
     ProfileScope scope("trời che khuất");
     for (const int way : skyWays)
-      drawShadow(skyLight->getMap(way));
+      drawKeptShadow(skyLight->getMap(way), stillSky[way]);
   }
   {
     ProfileScope scope("bề mặt");
@@ -102,6 +103,7 @@ void Render::drawFrame(bool plain) {
   lightMist(view);
   drawMist(view);
   markMatters(view);
+  outlineShapes(view);
   ProfileScope scope("kính, hạt, nét");
   if (!translucents.empty())
     remember(view);
@@ -268,6 +270,81 @@ void Render::adaptEye() {
   untilSeen = 0;
 }
 
+void Render::outlineShapes(const View &view) {
+  if (!matters || letterOutline <= 0)
+    return;
+  const auto reach = [&](int x, int y) {
+    const Surface &surface = surfaces[static_cast<size_t>(y) * view.width + x];
+    return surface.face == NO_FACE ? view.zFar : distanceAt(surface.depth, view);
+  };
+  parallelFor(view.height, [&](int first, int last) {
+    for (int y = first; y < last; y++)
+      for (int x = 0; x < view.width; x++) {
+        const float own = reach(x, y);
+        float nearest = own;
+        if (x > 0) nearest = (std::min)(nearest, reach(x - 1, y));
+        if (x + 1 < view.width) nearest = (std::min)(nearest, reach(x + 1, y));
+        if (y > 0) nearest = (std::min)(nearest, reach(x, y - 1));
+        if (y + 1 < view.height) nearest = (std::min)(nearest, reach(x, y + 1));
+        // vật càng gần thì viền càng đậm, rừng cây phía xa mà cũng kẻ viền thì rối mắt
+        const float gap = std::clamp((own - nearest) / (own * 0.2f + 0.2f) - 0.35f, 0.0f, 1.0f);
+        const float close = std::clamp((26 - nearest) / 18, 0.0f, 1.0f);
+        if (gap > 0 && close > 0) {
+          Glow &glow = glows[static_cast<size_t>(y) * view.width + x];
+          glow.light = glow.light * (1 - 0.92f * letterOutline * gap * close);
+        }
+      }
+  });
+}
+
+void Render::clarify() {
+  if (!matters || letterContrast <= 0)
+    return;
+  const int width = frameBuffer.getWidth(), height = frameBuffer.getHeight();
+  const int block = (std::max)(4, height / 9), columns = (width + block - 1) / block, rows = (height + block - 1) / block;
+  levels.resize(glows.size());
+  wideLevels.assign(static_cast<size_t>(columns) * rows, 0);
+  std::vector<int> counts(wideLevels.size());
+  double sum = 0;
+  for (int y = 0; y < height; y++)
+    for (int x = 0; x < width; x++) {
+      const size_t i = static_cast<size_t>(y) * width + x;
+      const Vec3 &light = glows[i].light;
+      levels[i] = LightMath::toDisplay((std::min)(1.0f, LightMath::soften((std::max)({light.x, light.y, light.z}))));
+      const size_t cell = static_cast<size_t>(y / block) * columns + x / block;
+      wideLevels[cell] += levels[i];
+      counts[cell]++;
+      sum += levels[i];
+    }
+  for (size_t i = 0; i < wideLevels.size(); i++)
+    wideLevels[i] /= counts[i];
+  const float middle = static_cast<float>(sum / levels.size()); // của cả hình
+  const float usual = middle + (std::clamp(middle, 0.38f, 0.55f) - middle) * letterContrast; // tối quá thì chữ nào cũng chỉ là dấu chấm
+  const auto wideAt = [&](int x, int y) {
+    const float u = std::clamp((x + 0.5f) / block - 0.5f, 0.0f, static_cast<float>(columns - 1));
+    const float v = std::clamp((y + 0.5f) / block - 0.5f, 0.0f, static_cast<float>(rows - 1));
+    const int left = static_cast<int>(u), low = static_cast<int>(v), right = (std::min)(left + 1, columns - 1), high = (std::min)(low + 1, rows - 1);
+    const auto at = [&](int c, int r) { return wideLevels[static_cast<size_t>(r) * columns + c]; };
+    return (at(left, low) * (1 - (u - left)) + at(right, low) * (u - left)) * (1 - (v - low)) + (at(left, high) * (1 - (u - left)) + at(right, high) * (u - left)) * (v - low);
+  };
+  parallelFor(height, [&](int first, int last) {
+    for (int y = first; y < last; y++)
+      for (int x = 0; x < width; x++) {
+        const size_t i = static_cast<size_t>(y) * width + x;
+        const float own = levels[i], wide = wideAt(x, y);
+        if (own <= 0.004f)
+          continue;
+        // chênh lệch giữa các vùng lớn thì ép bớt lại, để dành chỗ cho chênh lệch bên trong từng vùng
+        const float wanted = std::clamp(usual + (wide - middle) * (1 - 0.35f * letterContrast) + (own - wide) * (1 + 1.5f * letterContrast), 0.02f, 1.0f);
+        Vec3 &light = glows[i].light;
+        light = light * (LightMath::toLinear(wanted) / LightMath::toLinear(own));
+        const float grey = light.x * 0.3f + light.y * 0.59f + light.z * 0.11f, vivid = 1 + 0.4f * letterContrast; // màu cũng phải tươi hơn mới dễ phân biệt
+        const auto push = [&](float c) { return (std::max)(0.0f, grey + (c - grey) * vivid); };
+        light = Vec3(push(light.x), push(light.y), push(light.z));
+      }
+  });
+}
+
 void Render::finish() {
   adaptEye();
   const int width = frameBuffer.getWidth();
@@ -287,6 +364,7 @@ void Render::finish() {
         }
     });
   }
+  clarify();
   parallelFor(frameBuffer.getHeight(), [&](int first, int last) {
     for (int y = first; y < last; y++)
       for (int x = 0; x < frameBuffer.getWidth(); x++) {
@@ -350,6 +428,7 @@ void Render::drawLive(const View &view) {
   takeTraced(*live->tracer, view);
   drawMist(view);
   markMatters(view);
+  outlineShapes(view);
   ProfileScope scope("kính, hạt, nét");
   drawLayers(view, false);
   finish();
@@ -372,6 +451,7 @@ void Render::drawPhoto(const View &view) {
   takeTraced(*photo, view);
   drawMist(view);
   markMatters(view);
+  outlineShapes(view);
   // lửa khói không phải tam giác nên vẽ đè lên như lúc chơi
   drawLayers(view, false);
   finish();
@@ -869,32 +949,45 @@ void Render::drawBlockers(ShadowMap &map, const std::vector<uint32_t> &items, co
   });
 }
 
+void Render::watchModels() {
+  stampModels();
+  watchFrame++;
+  for (Posed &item : posed) {
+    if (!item.casts)
+      continue;
+    Watched &own = watched[item.model];
+    own.calm = own.shape == item.shape ? own.calm + 1 : 0;
+    own.shape = item.shape;
+    own.frame = watchFrame;
+    item.still = own.calm >= 3;
+  }
+  if (watched.size() > posed.size() * 2 + 64) // lâu lâu bỏ những vật không còn nữa
+    std::erase_if(watched, [&](const auto &entry) { return entry.second.frame != watchFrame; });
+}
+
 // Cây cối, nhà cửa đứng yên thì bóng của chúng cũng đứng yên, vẽ lại mỗi khung là phí. Nên giữ riêng một lớp cho
 // chúng: camera đi thì cả lớp trượt theo, chỉ vẽ thêm dải vừa lộ ra ở mép. Mỗi khung chép lớp đó ra rồi vẽ thêm
 // những vật đang động đậy. Cách của Insomniac (Acton, CSM Scrolling, SIGGRAPH 2012).
-void Render::drawSunShadow() {
-  ShadowMap &map = *shadow;
-  if (!stillShadow || !(stillSun == map.getToSun())) { // nắng đang đổi hướng thì bóng nào cũng đổi
-    if (!(stillSun == map.getToSun())) {
-      stillSun = map.getToSun();
-      stillShadow.reset();
-      stills.clear();
-      map.clear();
-      drawShadow(map);
-      return;
-    }
-    stillShadow.emplace(map.getSize(), map.getRadius());
-    stills.clear();
-    stillOwners.clear();
-    stillTriangles = 0;
+void Render::drawKeptShadow(ShadowMap &map, StillShadow &kept) {
+  if (!(kept.toSun == map.getToSun())) { // hướng đang đổi thì bóng nào cũng đổi, giữ lại cũng vô ích
+    kept.toSun = map.getToSun();
+    kept.map.reset();
+    map.clear();
+    drawShadow(map);
+    return;
   }
-  stampModels();
-  stillFrame++;
-  ShadowMap &still = *stillShadow;
+  if (!kept.map) {
+    kept.map.emplace(map.getSize(), map.getRadius());
+    kept.items.clear();
+    kept.owners.clear();
+    kept.triangles = 0;
+  }
+  kept.turn++;
+  ShadowMap &still = *kept.map;
   const Tile whole{0, 0, map.getSize(), map.getSize()};
   std::vector<Tile> areas = still.follow(map);
   const size_t strips = areas.size();
-  const auto wipe = [&](const Still &gone) {
+  const auto wipe = [&](const StillShadow::Item &gone) {
     const Tile area = still.tileOf(gone.center, gone.radius);
     if (area.left < area.right && area.bottom < area.top)
       areas.push_back(area);
@@ -905,35 +998,34 @@ void Render::drawSunShadow() {
     const Posed &item = posed[i];
     if (!item.model->castsShadow)
       continue; // nếu trước đó có bóng thì bên dưới sẽ xóa
+    const auto found = kept.items.find(item.model);
     if (!item.casts) {
-      if (const auto found = stills.find(item.model); found != stills.end())
-        found->second.frame = stillFrame; // chỉ là ở xa, khi nào tới gần sẽ xét
+      if (found != kept.items.end())
+        found->second.turn = kept.turn; // chỉ là ở xa, khi nào tới gần sẽ xét
       continue;
     }
-    Still &own = stills[item.model];
-    own.frame = stillFrame;
-    own.posed = i;
-    if (own.shape != item.shape) {
-      if (own.inside)
-        wipe(own);
-      own.inside = false;
-      own.calm = 0;
-      own.shape = item.shape;
-    } else if (!own.inside && ++own.calm >= 3) {
-      own.inside = true;
-      own.center = item.center;
-      own.radius = item.radius;
-      own.base = stillTriangles;
-      stillOwners.emplace_back(stillTriangles, item.model);
-      stillTriangles += static_cast<uint32_t>(item.model->mesh->indices.size() / 3);
-      fresh.push_back(i);
+    if (found != kept.items.end() && found->second.shape == item.shape) {
+      found->second.turn = kept.turn;
+      found->second.posed = i;
+      settled.push_back(i);
       continue;
     }
-    (own.inside ? settled : moving).push_back(i);
+    if (found != kept.items.end()) {
+      wipe(found->second);
+      kept.items.erase(found);
+    }
+    if (!item.still) {
+      moving.push_back(i);
+      continue;
+    }
+    kept.items[item.model] = {item.shape, item.center, item.radius, kept.triangles, i, kept.turn};
+    kept.owners.emplace_back(kept.triangles, item.model);
+    kept.triangles += static_cast<uint32_t>(item.model->mesh->indices.size() / 3);
+    fresh.push_back(i);
   }
-  std::erase_if(stills, [&](const auto &entry) {
-    const bool gone = entry.second.frame != stillFrame;
-    if (gone && entry.second.inside)
+  std::erase_if(kept.items, [&](const auto &entry) {
+    const bool gone = entry.second.turn != kept.turn;
+    if (gone)
       wipe(entry.second);
     return gone;
   });
@@ -941,19 +1033,20 @@ void Render::drawSunShadow() {
   int64_t wiped = 0;
   for (size_t i = strips; i < areas.size(); i++)
     wiped += static_cast<int64_t>(areas[i].right - areas[i].left) * (areas[i].top - areas[i].bottom);
-  if (wiped > static_cast<int64_t>(whole.right) * whole.top / 2 || areas.size() > 40)
+  const bool redo = wiped > static_cast<int64_t>(whole.right) * whole.top / 2 || areas.size() > 40;
+  if (redo)
     areas = {whole};
-  for (size_t i = areas.size() == 1 ? 0 : strips; i < areas.size(); i++)
+  for (size_t i = redo ? 0 : strips; i < areas.size(); i++)
     still.clear(areas[i]);
-  const auto numberOf = [&](uint32_t i) { return STILL | stills.at(posed[i].model).base; };
+  const auto numberOf = [&](uint32_t i) { return STILL | kept.items.at(posed[i].model).base; };
   if (!areas.empty())
     drawBlockers(still, settled, areas, numberOf);
   if (!fresh.empty())
     drawBlockers(still, fresh, {whole}, numberOf);
   map.copyFrom(still);
   drawBlockers(map, moving, {whole}, [&](uint32_t i) { return posed[i].firstTriangle; });
-  if (stillTriangles > STILL / 2)
-    stillShadow.reset(); // số tam giác sắp hết chỗ, lần sau đếm lại từ đầu
+  if (kept.triangles > STILL / 2)
+    kept.map.reset(); // số tam giác sắp hết chỗ, lần sau đếm lại từ đầu
 }
 
 // Gom mọi chỗ đang được chiếu sáng làm nguồn hắt
@@ -974,9 +1067,9 @@ void Render::updateBounce(const View &view) {
     size_t triangle = 0;
     if (patch.triangle & STILL) {
       const uint32_t number = patch.triangle & ~STILL;
-      const auto after = std::upper_bound(stillOwners.begin(), stillOwners.end(), number, [](uint32_t n, const auto &entry) { return n < entry.first; });
-      const auto found = stills.find(after[-1].second);
-      if (found == stills.end() || !found->second.inside || found->second.base != after[-1].first || !posed[found->second.posed].casts)
+      const auto after = std::upper_bound(stillSun.owners.begin(), stillSun.owners.end(), number, [](uint32_t n, const auto &entry) { return n < entry.first; });
+      const auto found = stillSun.items.find(after[-1].second);
+      if (found == stillSun.items.end() || found->second.base != after[-1].first || !posed[found->second.posed].casts)
         continue;
       owner = &posed[found->second.posed];
       triangle = number - after[-1].first;
