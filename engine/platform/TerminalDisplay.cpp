@@ -404,6 +404,7 @@ private:
   HWND window;
   std::vector<Face> faces; // từ to tới nhỏ
   RECT place{};            // cửa sổ nằm ở đâu, tính cả viền
+  bool full;               // phủ kín màn hình, không viền
 
   static int rowsOf(int height) { return (height + 1) / 2; } // mỗi ô chứa hai điểm chồng nhau
 
@@ -479,13 +480,40 @@ private:
   }
 
 public:
-  ConsoleFit(HANDLE output, HWND window) : output(output), window(window) {
+  ConsoleFit(HANDLE output, HWND window, bool full) : output(output), window(window), full(full) {
+    COORD grid;
+    if (full && SetConsoleDisplayMode(output, CONSOLE_FULLSCREEN_MODE, &grid))
+      return; // cửa sổ do console tự lo, xem fitFullscreen
+    this->full = false;
     measure();
     choosePlace();
   }
 
+  // Ở chế độ phủ kín màn hình, đổi cỡ chữ thì cửa sổ đứng yên còn lưới không tự xếp lại. Nên với mỗi cỡ chữ, hỏi
+  // console xem màn hình chứa được bao nhiêu ô, cỡ nào vừa đủ chỗ thì xếp lưới kín màn hình bằng cỡ đó.
+  float fitFullscreen(int width, int height) {
+    for (SHORT size = 24; size >= 3; size--) {
+      SetConsoleScreenBufferSize(output, {1000, 400}); // vùng đệm hẹp thì con số hỏi được cũng bị cắt theo
+      setFont(size);
+      Sleep(60);
+      CONSOLE_SCREEN_BUFFER_INFO info;
+      RECT client;
+      if (!GetConsoleScreenBufferInfo(output, &info) || !GetClientRect(window, &client))
+        break;
+      const COORD most = info.dwMaximumWindowSize;
+      if (most.X < width || most.Y < rowsOf(height))
+        continue;
+      setGrid(most);
+      Sleep(60);
+      return 2.0f * static_cast<float>(client.right / most.X) / static_cast<float>(client.bottom / most.Y);
+    }
+    return 1;
+  }
+
   // Trả về điểm ảnh rộng gấp mấy lần cao, vì ô chữ không cao đúng gấp đôi rộng
   float fit(int width, int height) {
+    if (full)
+      return fitFullscreen(width, height);
     if (faces.empty())
       return 1;
     const bool wide = IsZoomed(window); // người chơi phóng to hết cỡ thì để yên cửa sổ, chỉ đổi cỡ chữ
@@ -517,7 +545,7 @@ public:
   // Vừa đổi cỡ chữ xong console còn tự chỉnh lại cửa sổ một hai lần nữa, nên ngay sau đó phải canh thêm một lúc
   void hold() const {
     RECT now;
-    if (IsZoomed(window) || IsIconic(window) || !GetWindowRect(window, &now))
+    if (full || IsZoomed(window) || IsIconic(window) || !GetWindowRect(window, &now))
       return;
     if (now.right - now.left != place.right - place.left || now.bottom - now.top != place.bottom - place.top) {
       ShowScrollBar(window, SB_BOTH, FALSE);
@@ -528,13 +556,13 @@ public:
   // người chơi kéo cửa sổ đi chỗ khác thì lần sau vẫn ở chỗ đó
   void rememberPlace() {
     RECT now;
-    if (IsZoomed(window) || IsIconic(window) || !GetWindowRect(window, &now))
+    if (full || IsZoomed(window) || IsIconic(window) || !GetWindowRect(window, &now))
       return;
     OffsetRect(&place, now.left - place.left, now.top - place.top);
   }
 };
 
-TerminalDisplay::TerminalDisplay(TerminalMode mode, bool dots) : mode(mode), dots(dots) {
+TerminalDisplay::TerminalDisplay(TerminalMode mode, bool dots, bool fullscreen) : mode(mode), dots(dots), fullscreen(fullscreen) {
   HANDLE output = GetStdHandle(STD_OUTPUT_HANDLE);
   if (GetConsoleMode(output, &originalMode))
     SetConsoleMode(output, originalMode | ENABLE_PROCESSED_OUTPUT |
@@ -571,8 +599,19 @@ void TerminalDisplay::show(const FrameBuffer &frame) {
     const std::lock_guard lock(mutex);
     pending = frame;
     hasPending = true;
+    idle = false;
   }
   arrived.notify_one();
+}
+
+void TerminalDisplay::showAndWait(const FrameBuffer &frame, int number) {
+  {
+    const std::lock_guard lock(mutex);
+    marker = number;
+  }
+  show(frame);
+  std::unique_lock lock(mutex);
+  sent.wait(lock, [&] { return idle; });
 }
 
 void TerminalDisplay::sendFrames() {
@@ -582,7 +621,7 @@ void TerminalDisplay::sendFrames() {
   FrameBuffer frame;
   std::optional<ConsoleFit> console;
   std::chrono::steady_clock::time_point holdUntil;
-  int fittedWidth = 0, fittedHeight = 0;
+  int fittedWidth = 0, fittedHeight = 0, number = -1;
   while (true) {
     {
       std::unique_lock lock(mutex);
@@ -591,6 +630,7 @@ void TerminalDisplay::sendFrames() {
         return;
       std::swap(frame, pending);
       hasPending = false;
+      number = marker;
     }
     if (frame.getWidth() != fittedWidth || frame.getHeight() != fittedHeight) {
       fittedWidth = frame.getWidth();
@@ -601,7 +641,7 @@ void TerminalDisplay::sendFrames() {
         if (console)
           console->rememberPlace();
         else
-          console.emplace(GetStdHandle(STD_OUTPUT_HANDLE), classicConsole());
+          console.emplace(GetStdHandle(STD_OUTPUT_HANDLE), classicConsole(), fullscreen);
         pixelShape = console->fit(fittedWidth, fittedHeight);
         holdUntil = std::chrono::steady_clock::now() + std::chrono::seconds(1);
         send("\x1b[?1049h\x1b[?25l");
@@ -616,10 +656,20 @@ void TerminalDisplay::sendFrames() {
       columns = info.srWindow.Right - info.srWindow.Left + 1;
       rows = info.srWindow.Bottom - info.srWindow.Top + 1;
     }
-    const std::string text = encoder.encode(frame, columns, rows, mode);
+    std::string text = encoder.encode(frame, columns, rows, mode);
+    if (number >= 0) { // gửi sau cùng, nên thấy nó là cả khung đã tới nơi
+      text += "\x1b[" + std::to_string(rows) + ';' + std::to_string(columns) + 'H';
+      appendColor(text, "\x1b[48;2;", markerColor(number));
+      text += " \x1b[0m\x1b[H";
+    }
     if (!closing)
       send(text);
     shownFrames++;
+    {
+      const std::lock_guard lock(mutex);
+      idle = !hasPending;
+    }
+    sent.notify_all();
   }
 }
 

@@ -50,6 +50,15 @@ if /i "%~1"=="test" (
     exit /b 1
   )
   echo [ok]    máy tự chơi Leo Mây tới đích
+  rem Ghi một lượt rồi phát lại ở cỡ hình và nhịp vẽ khác: từng vật, từng quả cầu phải nằm đúng chỗ cũ ở mọi nhịp
+  rem viết thẳng thư mục tạm ra: biến vừa đặt trong khối lệnh này thì tới đây vẫn còn rỗng
+  del /q "%TEMP%\enginegame3d_smoke\ghi\luot*.txt" 2>nul
+  out\build\%PRESET%\games\leo_may\leo_may_terminal.exe --headless --mute --size=160x90 --may=1 --frames=400 "--record=%TEMP%\enginegame3d_smoke\ghi\luot.txt" || exit /b 1
+  out\build\%PRESET%\games\leo_may\leo_may_terminal.exe --headless --mute --size=240x134 --every-step "--replay=%TEMP%\enginegame3d_smoke\ghi\luot.txt" || (
+    echo [HỎNG]  phát lại lượt chơi Leo Mây không khớp lúc ghi
+    exit /b 1
+  )
+  echo [ok]    phát lại lượt chơi khớp lúc ghi
   exit /b 0
 )
 echo.

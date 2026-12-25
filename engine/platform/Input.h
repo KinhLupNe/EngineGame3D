@@ -36,6 +36,9 @@ public:
   // vừa bấm xuống, giữ lâu cũng chỉ tính một lần
   bool wasPressed(Key key) const { return pressed[static_cast<uint8_t>(key)]; }
 
+  // đúng lúc này phím có đang bị đè không, chạm rồi nhả ngay thì không tính. Để ghi lại lượt chơi.
+  bool isHeld(Key key) const { return down[static_cast<uint8_t>(key)]; }
+
   // như wasPressed nhưng lấy luôn lần bấm đó, chỗ khác hỏi lại sẽ không thấy nữa
   bool takePress(Key key) {
     const bool result = wasPressed(key);

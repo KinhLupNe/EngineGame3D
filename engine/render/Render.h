@@ -195,6 +195,7 @@ private:
   };
   std::unique_ptr<Live> live;
   bool liveSmooth = true;
+  int liveSamples = 0;
   bool shadowReady = false; // khung này có vẽ bóng nắng không
 
   // sương mỏng để thấy luồng sáng, tính ở nửa độ phân giải rồi phóng lên
@@ -357,6 +358,9 @@ public:
   bool isLive() const { return live != nullptr; }
 
   void setLiveSmooth(bool smooth) { liveSmooth = smooth; }
+
+  // Mỗi điểm đúng chừng này tia mỗi khung, mặc kệ card chạy bao lâu, để xuất phim. 0 là tự chỉnh cho mượt.
+  void setLiveSamples(int samples) { liveSamples = samples; }
 
   // đang dò tia thì mỗi điểm bao nhiêu tia mỗi khung, và card mất mấy ms
   const GpuTracer *getLiveTracer() const { return live ? live->tracer.get() : nullptr; }

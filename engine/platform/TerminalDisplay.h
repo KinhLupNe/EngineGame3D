@@ -65,6 +65,10 @@ private:
   FrameBuffer pending;
   bool hasPending = false;
   bool stopping = false;
+  bool idle = true;      // khung mới nhất đã gửi xong
+  int marker = -1;       // xem showAndWait
+  const bool fullscreen; // bỏ viền, phủ kín màn hình
+  std::condition_variable sent;
   std::thread sender;
 
   void sendFrames();
@@ -80,7 +84,7 @@ public:
   // Trong terminal do openOwnTerminal mở thì cửa sổ giữ nguyên một cỡ, còn cỡ chữ tự chỉnh theo
   // khung hình để mỗi điểm có đúng một chỗ.
   // dots: terminal này in được ký tự chấm nổi, nhờ đó chữ nhỏ vẫn đọc được khi ô chữ bé.
-  explicit TerminalDisplay(TerminalMode mode, bool dots);
+  explicit TerminalDisplay(TerminalMode mode, bool dots, bool fullscreen = false);
 
   ~TerminalDisplay() override;
 
@@ -88,6 +92,14 @@ public:
   TerminalDisplay &operator=(const TerminalDisplay &) = delete;
 
   void show(const FrameBuffer &frame) override;
+
+  // Như show nhưng chờ tới khi console nhận hết khung này. Ô cuối cùng ở góc dưới phải mang màu markerColor(number),
+  // để chương trình quay phim nhìn vào là biết console đã vẽ tới khung nào.
+  void showAndWait(const FrameBuffer &frame, int number);
+
+  static Color markerColor(int number) {
+    return {static_cast<uint8_t>(64 + number % 64), static_cast<uint8_t>(64 + number / 64 % 64), 201};
+  }
 
   void poll(Input &input) override;
 

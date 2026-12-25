@@ -34,6 +34,8 @@ Góc trên bên trái luôn ghi số hình/giây, `F1`, `F2`, `F6` đang ở ch�
 
 Bấm `F2` trong game để tăng dần 160x90, 240x134, 320x180, 464x260 rồi quay về đầu, càng nét càng chậm, hoặc mở bằng `--size=320x180`. Thêm `--hour=21` để bắt đầu lúc 21 giờ trong game. Thêm `--mute` để tắt tiếng. Thêm `--here` nếu muốn chơi ngay trong terminal đang gõ lệnh, khi đó hình tự co cho vừa nên sẽ thô hơn.
 
+**Ghi một lượt chơi rồi phát lại y hệt**, để quay cùng một cảnh ở nhiều kiểu hình: `--record=luot.txt` ghi phím và chuột theo từng nhịp của game, `--replay=luot.txt` phát lại rồi tự thoát. Mỗi nhịp ghi kèm vị trí camera và số tóm tắt vị trí mọi vật; phát lại xong, `luot.txt.ket-qua.txt` ghi `KHỚP` hoặc `LỆCH` từ nhịp nào. Thêm `--every-step` để mỗi khung hình đúng một nhịp, không theo đồng hồ. Sửa code của game thì lượt ghi cũ có thể không còn khớp. Xem `engine/app/Replay.h`.
+
 | Phím | Việc |
 |---|---|
 | `W A S D` | đi, giữ nhiều phím cùng lúc được |

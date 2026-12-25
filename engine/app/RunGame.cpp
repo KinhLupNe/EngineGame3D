@@ -1,5 +1,6 @@
 #include "engine/app/Game.h"
 #include "engine/app/PhotoMode.h"
+#include "engine/app/Replay.h"
 #include "engine/editor/Editor.h"
 #include "engine/editor/LogWindow.h"
 #include "engine/platform/AssetPath.h"
@@ -133,7 +134,7 @@ static bool wantsWindow(const std::vector<std::string> &options) {
   return !findOption(options, "--headless") && (findOption(options, "--window") || !wantsTerminal(options));
 }
 
-static void play(const GameConfig &config, Engine &engine, std::unique_ptr<Game> game) {
+static void play(const GameConfig &config, Engine &engine, std::unique_ptr<Game> game, ReplayPlayer *player) {
   const bool hasWindow = wantsWindow(engine.options), hasTerminal = wantsTerminal(engine.options);
   const bool tools = isDeveloping() || config.playerTools || engine.option("--tools");
   if (DWORD other; !hasTerminal && GetConsoleProcessList(&other, 1) == 1)
@@ -165,6 +166,21 @@ static void play(const GameConfig &config, Engine &engine, std::unique_ptr<Game>
     Log::error(std::string("Không đọc được bảng chỉnh số: ") + error.what());
   }
   engine.assets.watch(tuningFile, "chỉnh số", readTuning, true);
+  std::optional<ReplayRecorder> recorder;
+  if (const auto path = engine.option("--record"))
+    recorder.emplace(std::filesystem::path(std::u8string(path->begin(), path->end())), config.saveName, config.stepsPerSecond, engine.options);
+  const bool everyStep = engine.option("--every-step").has_value();
+  int skipped = std::atoi(engine.option("--from").value_or("0").c_str()); // còn mấy nhịp phải chạy cho qua, không vẽ
+  if (const auto path = engine.option("--capture-sound"))
+    engine.audio.capture(std::filesystem::path(std::u8string(path->begin(), path->end())));
+  engine.render.setLiveSamples(std::atoi(engine.option("--samples").value_or("0").c_str()));
+  // Quay phim từng khung: vẽ xong thì báo cho chương trình quay, nó chụp xong mới đi tiếp. Máy chậm cũng không rớt khung.
+  HANDLE frameReady = nullptr, frameTaken = nullptr;
+  if (const auto name = engine.option("--lockstep")) {
+    frameReady = CreateEventA(nullptr, FALSE, FALSE, (*name + "-ready").c_str());
+    frameTaken = CreateEventA(nullptr, FALSE, FALSE, (*name + "-taken").c_str());
+  }
+  int frameNumber = 0;
   game->start(engine);
   int framesLeft = std::atoi(engine.option("--frames").value_or("0").c_str());
   std::shared_ptr<const Font> debugFont;
@@ -205,7 +221,7 @@ static void play(const GameConfig &config, Engine &engine, std::unique_ptr<Game>
     window = std::make_unique<WindowDisplay>(config.title, frame.getWidth(), frame.getHeight());
   if (hasTerminal)
     terminal = std::make_unique<TerminalDisplay>(
-        engine.option("--color") ? TerminalMode::COLOR : TerminalMode::ASCII, engine.option("--gpu-console").has_value());
+        engine.option("--color") ? TerminalMode::COLOR : TerminalMode::ASCII, engine.option("--gpu-console").has_value(), engine.option("--fullscreen").has_value());
   std::vector<Display *> displays;
   if (window)
     displays.push_back(window.get());
@@ -358,8 +374,13 @@ static void play(const GameConfig &config, Engine &engine, std::unique_ptr<Game>
   // Game loop / Vòng lặp game
   while (engine.running) {
     const auto currentTime = Clock::now();
-    const int steps =
-        clock.advance(std::chrono::duration<double>(currentTime - previousTime).count());
+    int steps = clock.advance(std::chrono::duration<double>(currentTime - previousTime).count());
+    if (everyStep)
+      steps = 1; // mỗi khung đúng một nhịp, không theo đồng hồ, để xuất phim
+    if (skipped > 0) {
+      steps = (std::min)(skipped, 100); // vẫn quay lại nhận phím, cửa sổ không bị coi là treo
+      skipped -= steps;
+    }
     previousTime = currentTime;
     if (steps == 0) { // chưa tới nhịp kế tiếp
       std::this_thread::sleep_for(std::chrono::milliseconds(1)); // nhường CPU cho máy
@@ -444,7 +465,15 @@ static void play(const GameConfig &config, Engine &engine, std::unique_ptr<Game>
 
     {
       ProfileScope scope("game");
+      const Input typed = engine.input; // đang phát lại thì game nhận phím trong file, phím thật chỉ còn điều khiển engine
       for (int i = 0; i < steps; i++) {
+        const bool playing = !photo.isActive() && !(editor ? editor->holdsGame() : hold.held); // game có chạy nhịp này không
+        if (playing && player && !player->before(engine.input)) {
+          engine.running = false;
+          break;
+        }
+        if (playing && recorder)
+          recorder->before(engine.input);
         engine.step = engine.speed / config.stepsPerSecond;
         if (photo.isActive()) {
           photo.update(engine);
@@ -467,6 +496,10 @@ static void play(const GameConfig &config, Engine &engine, std::unique_ptr<Game>
             engine.stage.update(engine.step);
           });
         }
+        if (playing && recorder)
+          recorder->after(engine.render.getScene());
+        if (playing && player)
+          player->after(engine.render.getScene());
         engine.input.endStep();
         if (engine.next) {
           changeGame();
@@ -479,10 +512,16 @@ static void play(const GameConfig &config, Engine &engine, std::unique_ptr<Game>
           break;
         }
       }
+      if (player) {
+        engine.input = typed;
+        engine.input.endStep();
+      }
       if (const Camera *camera = engine.render.getScene().get_camera())
         engine.audio.setListener(camera->pos, camera->getForward(), camera->getUp());
       engine.audio.update(static_cast<float>(steps) / config.stepsPerSecond);
     }
+    if (skipped > 0 && engine.running)
+      continue;
     engine.render.setMatters(terminal && terminal->showsLetters());
     engine.render.drawFrame();
     {
@@ -534,8 +573,15 @@ static void play(const GameConfig &config, Engine &engine, std::unique_ptr<Game>
     }
     {
       ProfileScope scope("đưa ra màn hình");
-      for (Display *display : displays)
-        display->show(frame);
+      if (frameReady && terminal) {
+        terminal->showAndWait(frame, frameNumber++);
+        SetEvent(frameReady);
+        if (WaitForSingleObject(frameTaken, 20000) != WAIT_OBJECT_0)
+          throw std::runtime_error("Không thấy chương trình quay phim trả lời");
+      } else {
+        for (Display *display : displays)
+          display->show(frame);
+      }
     }
     if (editor) {
       ProfileScope scope("cửa sổ biên tập");
@@ -567,7 +613,7 @@ static void play(const GameConfig &config, Engine &engine, std::unique_ptr<Game>
         const int fps = display->takeShownFrames();
         // người chơi chỉ cần biết ba phím, còn cỡ hình với tốc độ là chuyện của người làm game
         const std::wstring size = L" " + std::to_wstring(frame.getWidth()) + L"x" + std::to_wstring(frame.getHeight()) + L" - " + std::to_wstring(fps) + L" hình/giây";
-        display->setTitle(config.title + (tools ? size : L"") + L" - " + keys);
+        display->setTitle(config.title + (tools ? size : L"") + (recorder ? L" - ĐANG GHI PHÍM" : player ? L" - đang phát lại" : L"") + L" - " + keys);
       }
       titleTime = currentTime;
     }
@@ -599,7 +645,7 @@ static std::wstring quoted(const std::string &text) {
 
 int runGame(int argc, char **argv, const GameConfig &config, std::unique_ptr<Game> game) {
   setSaveName(config.saveName);
-  const std::vector<std::string> options(argv + 1, argv + argc);
+  std::vector<std::string> options(argv + 1, argv + argc);
   if (wantsTerminal(options) && !findOption(options, "--here")) {
     std::wstring arguments = L"--here";
     for (const std::string &text : options)
@@ -628,7 +674,18 @@ int runGame(int argc, char **argv, const GameConfig &config, std::unique_ptr<Gam
   }
   // Mặc định Windows ngủ mỗi lần cả 15 ms, khung hình sẽ cái nhanh cái chậm
   timeBeginPeriod(1);
+  bool matched = true;
   try {
+    std::optional<ReplayPlayer> player;
+    if (const auto path = findOption(options, "--replay")) {
+      player.emplace(std::filesystem::path(std::u8string(path->begin(), path->end())));
+      if (player->getGame() != config.saveName)
+        throw std::runtime_error("File ghi phím này của game " + player->getGame() + ", không phải " + config.saveName);
+      if (player->getStepsPerSecond() != config.stepsPerSecond)
+        throw std::runtime_error("File ghi phím này ghi ở nhịp khác với game");
+      std::erase_if(options, [](const std::string &option) { return !isReplayNeutral(option); });
+      options.insert(options.end(), player->getOptions().begin(), player->getOptions().end()); // mở ra đúng như lúc ghi
+    }
     Engine engine(options);
     try {
       if (const auto saved = loadData(savePath("settings.json")))
@@ -639,7 +696,15 @@ int runGame(int argc, char **argv, const GameConfig &config, std::unique_ptr<Gam
       Log::warn(std::string("Không đọc được cài đặt, dùng mặc định: ") + error.what());
     }
     Log::info("Mở game" + (engine.audio.isSilent() ? std::string(", không ra tiếng") : std::string()));
-    play(config, engine, std::move(game));
+    play(config, engine, std::move(game), player ? &*player : nullptr);
+    if (player) {
+      const std::string report = player->report();
+      matched = player->matches();
+      Log::info("Phát lại: " + report);
+      std::ofstream(std::filesystem::path(player->getPath()) += ".ket-qua.txt") << report << '\n';
+      if (findOption(options, "--headless"))
+        std::printf("%s\n", report.c_str());
+    }
     Log::info("Đóng game bình thường");
   } catch (const std::exception &error) {
     Log::error(std::string("Game phải dừng: ") + error.what());
@@ -649,5 +714,5 @@ int runGame(int argc, char **argv, const GameConfig &config, std::unique_ptr<Gam
   }
   std::error_code ignored;
   std::filesystem::remove(marker, ignored);
-  return 0;
+  return matched ? 0 : 3;
 }

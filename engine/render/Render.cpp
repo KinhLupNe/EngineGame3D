@@ -285,7 +285,7 @@ bool Render::startLive() {
   view.bounces = 4; // nảy thêm nữa thì khó nhận ra mà tốn tia
   view.smooth = liveSmooth;
   view.live = true;
-  if (live->tracer->submit(view, 8.5f)) // cả khung hình có 16,7 ms, chừa phần cho CPU và đưa ra màn hình
+  if (live->tracer->submit(view, 8.5f, liveSamples)) // cả khung hình có 16,7 ms, chừa phần cho CPU và đưa ra màn hình
     return true;
   Log::warn("Card màn hình gặp sự cố, quay về cách vẽ thường");
   live.reset();

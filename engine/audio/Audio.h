@@ -112,6 +112,10 @@ public:
   // engine tự gọi mỗi khung: dọn những tiếng đã phát xong
   void update(float seconds);
 
+  // Chỉ cho Output::NONE: mọi tiếng từ giờ ghi ra file thô, số thực 32 bit, hai kênh, 48000 mẫu một giây.
+  // Dùng khi xuất phim từ một lượt đã ghi: tiếng đi đúng theo nhịp của game chứ không theo đồng hồ.
+  void capture(const std::filesystem::path &path);
+
   // chỉ cho Output::NONE: lấy đoạn tiếng kế tiếp, hai kênh xen kẽ, 48000 mẫu một giây
   std::vector<float> mix(int frames);
 };

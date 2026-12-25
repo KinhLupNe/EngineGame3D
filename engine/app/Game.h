@@ -121,6 +121,12 @@ public:
 //   --mute      không ra tiếng
 //   --tools     bản đóng gói cũng mở được F3, F12
 //   --frames=60 chạy đủ chừng đó khung hình rồi tự thoát, để thử game mà không cần người
+//   --record=luot.txt  ghi phím và chuột của cả lượt chơi, xem Replay.h
+//   --replay=luot.txt  phát lại đúng lượt đó, hết thì tự thoát, kết quả so khớp nằm ở luot.txt.ket-qua.txt
+//   --every-step  mỗi khung hình đúng một nhịp của game, không theo đồng hồ, để xuất phim
+//   --from=600  chạy cho qua chừng đó nhịp rồi mới bắt đầu vẽ, để phát lại từ giữa chừng
+//   --fullscreen  terminal bỏ viền, phủ kín màn hình
+//   --lockstep=tên, --samples=8, --capture-sound=tiếng.f32  cho tools/xuat-phim.ps1: chờ chụp từng khung, số tia cố định, ghi tiếng ra file
 //   --headless  không mở cửa sổ nào, dùng kèm --frames
 //   --cpu       chế độ chụp ảnh tính bằng CPU thay vì card màn hình
 //   --here      dùng luôn terminal đang gõ lệnh, không mở cái mới chữ nhỏ

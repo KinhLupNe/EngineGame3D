@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <fstream>
 #include <map>
 #include <stdexcept>
 #include <string>
@@ -83,6 +84,7 @@ struct Audio::Impl {
   };
 
   ma_engine engine{};
+  std::ofstream captured; // xem capture
   std::map<std::string, std::unique_ptr<Group>> groups;
   Vec3 ear;
   std::vector<std::unique_ptr<Voice>> dying; // vừa bị cắt, đang nhỏ dần trong tích tắc cho khỏi lụp bụp
@@ -351,14 +353,25 @@ void Audio::stopAll() {
 
 void Audio::update(float seconds) {
   // không có loa thì không ai kéo thời gian đi, phải tự kéo
-  if (impl->silent)
-    mix((std::min)(static_cast<int>(RATE), static_cast<int>(seconds * RATE)));
+  if (impl->silent) {
+    const std::vector<float> heard = mix((std::min)(static_cast<int>(RATE), static_cast<int>(seconds * RATE + 0.5f)));
+    if (impl->captured.is_open())
+      impl->captured.write(reinterpret_cast<const char *>(heard.data()), static_cast<std::streamsize>(heard.size() * sizeof(float)));
+  }
   const auto over = [](const auto &voice) {
     return !voice->held && (!ma_sound_is_playing(&voice->sound) || ma_sound_at_end(&voice->sound));
   };
   std::erase_if(impl->voices, over);
   std::erase_if(impl->dying, over);
   std::erase_if(impl->leaving, [](const auto &music) { return !ma_sound_is_playing(&music->sound); });
+}
+
+void Audio::capture(const std::filesystem::path &path) {
+  if (!impl->silent)
+    throw std::logic_error("Audio::capture only works without speakers");
+  impl->captured.open(path, std::ios::binary);
+  if (!impl->captured)
+    throw std::runtime_error("Không tạo được file tiếng " + path.string());
 }
 
 std::vector<float> Audio::mix(int frames) {
