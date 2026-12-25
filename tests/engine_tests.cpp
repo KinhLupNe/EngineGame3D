@@ -2167,6 +2167,100 @@ static void testRelief() {
   }
 }
 
+// Bóng của thứ đứng yên được giữ lại giữa các khung: phải y như vẽ mới hoàn toàn, dù camera đi hay vật bị dời
+static void testStillShadow() {
+  std::deque<Model> things;
+  things.emplace_back(Vec3(0, -0.5f, 0), std::make_shared<Mesh>(Mesh::createBox(Vec3(120, 1, 120)))).color = {200, 200, 200};
+  const auto box = std::make_shared<Mesh>(Mesh::createBox(Vec3(1, 3, 1)));
+  for (int i = 0; i < 40; i++)
+    things.emplace_back(Vec3((i % 8) * 5.0f - 18, 1.5f, (i / 8) * -6.0f + 6), box).color = {static_cast<uint8_t>(120 + i * 3), 160, 90};
+  Model extra(Vec3(3, 1.5f, -8), box);
+  const Vec3 home(-4, 11, 4); // nhìn chúc xuống quanh vật thứ 12, 13, 14, bóng nằm trọn trong hình
+  Camera view(home, 0, -1.1f, 0.1f, 100, 1, 1);
+  const auto prepare = [&](Render &render) {
+    setTimeOfDay(render, 9);
+    render.setShadows(512, 20);
+    render.setSkyOcclusion(false);
+    render.setBounce(0.5f);
+    render.getScene().set_camera(&view);
+  };
+  Render kept(SIZE * 2, SIZE * 2);
+  prepare(kept);
+  for (Model &one : things)
+    kept.getScene().addModel(&one);
+  bool extraShown = false;
+  // số điểm ảnh lệch thấy được. Mép bóng làm tròn khác nhau thì được phép lệch vài điểm.
+  const auto wrong = [&] {
+    kept.setBounce(0); // sáng hắt tích dần qua các khung, bản mới vẽ thì chưa có
+    kept.drawFrame();
+    const FrameBuffer &mine = kept.getFrameBuffer();
+    Render fresh(SIZE * 2, SIZE * 2);
+    prepare(fresh);
+    fresh.setBounce(0);
+    for (Model *one : kept.getScene().get_models())
+      fresh.getScene().addModel(one);
+    fresh.drawFrame();
+    int count = 0;
+    for (size_t i = 0; i < mine.getPixels().size(); i++)
+      count += std::abs(mine.getPixels()[i].g - fresh.getFrameBuffer().getPixels()[i].g) > 24;
+    for (Model *one : std::vector<Model *>(fresh.getScene().get_models()))
+      fresh.getScene().removeModel(one);
+    kept.setBounce(0.5f);
+    return count;
+  };
+  const auto run = [&](int frames) {
+    for (int i = 0; i < frames; i++)
+      kept.drawFrame();
+  };
+  const int limit = 60; // trên 14400 điểm
+  run(8);
+  check("bóng giữ lại: đứng yên thì y như vẽ mới", wrong() <= limit);
+  int worst = 0;
+  for (int i = 0; i < 30; i++) {
+    view.pos = view.pos + Vec3(0.37f, 0, -0.61f);
+    view.yaw += 0.02f;
+    kept.drawFrame();
+    if (i % 6 == 5)
+      worst = (std::max)(worst, wrong());
+  }
+  check("bóng giữ lại: camera đi xa vẫn đúng", worst <= limit);
+  view.pos = home;
+  view.yaw = 0;
+  run(8);
+  // bài này chỉ có nghĩa khi một cái bóng to hơn hẳn mức cho phép
+  const auto before = kept.getFrameBuffer().getPixels();
+  things[12].castsShadow = false;
+  kept.drawFrame();
+  int shadowSize = 0;
+  for (size_t i = 0; i < before.size(); i++)
+    shadowSize += std::abs(before[i].g - kept.getFrameBuffer().getPixels()[i].g) > 24;
+  check("bóng giữ lại: một cái bóng đủ to để bài thử nhìn thấy", shadowSize > limit * 3);
+  things[12].castsShadow = true;
+  run(8);
+  things[12].position.x += 2.5f;
+  kept.drawFrame();
+  const int moved = wrong();
+  kept.getScene().removeModel(&things[13]);
+  kept.drawFrame();
+  const int removed = wrong();
+  kept.getScene().addModel(&extra);
+  extraShown = true;
+  kept.drawFrame();
+  const int added = wrong();
+  run(6);
+  const int settled = wrong();
+  things[14].castsShadow = false;
+  kept.drawFrame();
+  const int silent = wrong();
+  std::printf("        bóng giữ lại: một bóng %d điểm, lệch %d %d %d %d %d\n", shadowSize, moved, removed, added, settled, silent);
+  check("bóng giữ lại: vật dời đi, bị gỡ, mới thêm, thôi đổ bóng đều thấy ngay", (std::max)({moved, removed, added, settled, silent}) <= limit);
+  view.pos = Vec3(12, 11, -14);
+  kept.drawFrame();
+  check("bóng giữ lại: nhảy cóc sang chỗ khác", wrong() <= limit);
+  if (extraShown)
+    kept.getScene().removeModel(&extra);
+}
+
 static void testBloom() {
   Render render(120, 120);
   render.setBackground({0, 0, 0});
@@ -2712,6 +2806,7 @@ static void runAll() {
   testStats();
   testColor();
   testRelief();
+  testStillShadow();
   testBloom();
   testNoHoles();
   testSharedEdge();

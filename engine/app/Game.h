@@ -128,6 +128,7 @@ public:
 //   --fullscreen  terminal bỏ viền, phủ kín màn hình
 //   --lockstep=tên, --samples=8, --capture-sound=tiếng.f32  cho tools/xuat-phim.ps1: chờ chụp từng khung, số tia cố định, ghi tiếng ra file
 //   --headless  không mở cửa sổ nào, dùng kèm --frames
+//   --times     lúc thoát thì in ra mỗi phần tốn bao nhiêu mili giây mỗi khung
 //   --cpu       chế độ chụp ảnh tính bằng CPU thay vì card màn hình
 //   --here      dùng luôn terminal đang gõ lệnh, không mở cái mới chữ nhỏ
 // F1 đổi giữa ký tự và ô màu trong terminal. F2 tăng độ phân giải, hết mức thì về thấp nhất. F3 mở cửa sổ Log: tốc độ, thông số, lỗi.

@@ -50,6 +50,12 @@ Nhân vật hiệp sĩ và các động tác, `games/physics_demo/assets/knight.
 
 Lấy từ https://github.com/KayKit-Game-Assets/KayKit-Character-Pack-Adventures-1.0
 
+## KayKit: Skeletons 1.0 và Dungeon Remastered 1.0
+
+Quái xương, vũ khí của chúng, và các mảnh tàn tích trong `games/mat_troi_vo/assets`. Tác giả Kay Lousberg, www.kaylousberg.com. Giấy phép CC0 1.0: http://creativecommons.org/publicdomain/zero/1.0/
+
+Lấy từ https://github.com/KayKit-Game-Assets/KayKit-Character-Pack-Skeletons-1.0 và https://github.com/KayKit-Game-Assets/KayKit-Dungeon-Remastered-1.0. Các file nhân vật đã bỏ bớt động tác không dùng cho nhẹ, hình giữ nguyên.
+
 ## Windows Terminal (OpenConsole)
 
 Console vẽ chữ bằng GPU, `OpenConsole.exe` trong thư mục `gpu-console` của bản đóng gói. Không nằm trong mã nguồn, `build.cmd pack` chép từ Windows Terminal trên máy. Tác giả Microsoft, giấy phép MIT, xem `third_party/windows-terminal/LICENSE`. Mã nguồn: https://github.com/microsoft/terminal. Microsoft cũng phát hành nó để đóng kèm phần mềm khác: https://www.nuget.org/packages/Microsoft.Windows.Console.ConPTY
@@ -134,6 +140,17 @@ Bộ ba Heitz – Hill – McGuire toàn mấy ông chuyên săn những mánh t
 
 - **Ý của họ:** nén gọn cấu trúc tìm vật để tia đi nhanh hơn. Họ đạt gần gấp đôi tốc độ.
 - **Mình:** để dành khi cần nhanh hơn nữa.
+
+### 7. Bóng nắng của cả khu rừng
+
+[CSM Scrolling](https://advances.realtimerendering.com/s2012/insomniac/Acton-CSM_Scrolling(Siggraph2012).pdf), Mike Acton, Insomniac Games, SIGGRAPH 2012
+
+- **Mình vướng:** rừng có cả trăm cây, mỗi khung hình lại vẽ bóng của từng chiếc lá, nên game giật.
+- **Ý của họ:** cây đứng yên thì bóng cũng đứng yên. Vẽ một lần rồi giữ lại, camera đi thì cho nó trượt theo, chỉ vẽ thêm dải vừa lộ ra ở mép. Vật đang động đậy thì vẽ riêng, đè lên sau.
+- **Mình được:** cảnh rừng chạy mượt, bóng vẫn y như vẽ lại từ đầu.
+- **Khác bài gốc:** mình không bắt game khai vật nào đứng yên, engine tự để ý. Vật bị dời hay gỡ đi thì chỉ xóa và vẽ lại đúng chỗ đó.
+
+Quầng sáng quanh chỗ chói dùng cách thu nhỏ rồi phóng dần lên của Jorge Jimenez, Call of Duty: Advanced Warfare, SIGGRAPH 2014.
 
 ### Phần tự tìm ra, không nhờ bài báo nào
 

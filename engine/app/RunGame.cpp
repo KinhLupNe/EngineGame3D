@@ -99,6 +99,25 @@ static std::string takePicture(const FrameBuffer &frame) {
 }
 
 // Khung hình nào khựng hẳn thì ghi vào nhật ký, kèm phần việc tốn nhất, để sau này còn lần ra
+// --times: mấy giây cuối mỗi phần tốn bao nhiêu mili giây mỗi khung, để so trước và sau khi sửa
+static void printTimes() {
+  const auto &history = Profiler::get().getHistory();
+  const auto &entries = Profiler::get().getEntries();
+  if (history.empty())
+    return;
+  std::vector<float> sums(entries.size()), whole;
+  for (const Profiler::Frame &frame : history) {
+    whole.push_back(frame.interval);
+    for (size_t i = 0; i < frame.parts.size(); i++)
+      sums[i] += frame.parts[i];
+  }
+  std::sort(whole.begin(), whole.end());
+  std::printf("%zu khung, giữa %.1f ms, 5%% chậm nhất từ %.1f ms\n", whole.size(), whole[whole.size() / 2], whole[whole.size() * 95 / 100]);
+  for (size_t i = 0; i < entries.size(); i++)
+    if (sums[i] / whole.size() >= 0.05f)
+      std::printf("  %6.2f  %s\n", sums[i] / whole.size(), entries[i].name.c_str());
+}
+
 static void reportSlowFrame() {
   using Clock = std::chrono::steady_clock;
   static auto quietUntil = Clock::now();
@@ -620,6 +639,8 @@ static void play(const GameConfig &config, Engine &engine, std::unique_ptr<Game>
     }
   }
   keepSettings();
+  if (engine.option("--times"))
+    printTimes();
 }
 
 // viết theo đúng luật tách dòng lệnh của Windows, để chỗ có dấu cách và dấu nháy không bị cắt đôi

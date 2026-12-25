@@ -24,6 +24,7 @@
 #include <algorithm>
 #include <functional>
 #include <optional>
+#include <unordered_map>
 #include <vector>
 
 class Render {
@@ -94,7 +95,7 @@ private:
     float radius;
     bool seen;  // có thể nằm trong khung hình
     bool casts; // có thể đổ bóng vào chỗ đang xét, nên cần tọa độ thế giới
-    uint64_t stamp = 0; // xem stampModels
+    uint64_t stamp = 0, shape = 0; // xem stampModels
   };
 
   // Một phần tam giác của một model. Chia nhỏ để các nhân CPU làm đều nhau.
@@ -153,6 +154,25 @@ private:
   FrameBuffer frameBuffer;
   FragmentShader shader;
   std::optional<ShadowMap> shadow = ShadowMap(1024, 24.0f);
+
+  // Bóng của những thứ đứng yên, giữ từ khung này sang khung khác, xem drawSunShadow
+  struct Still {
+    uint64_t shape = 0;
+    int calm = 0;        // đã đứng yên mấy khung liền
+    bool inside = false; // đã nằm trong lớp bóng đứng yên
+    Vec3 center;         // lúc được vẽ vào
+    float radius = 0;
+    uint32_t base = 0;   // tam giác của nó trong lớp đứng yên bắt đầu từ số mấy
+    uint32_t posed = 0;  // số thứ tự trong posed ở khung này
+    uint64_t frame = 0;  // khung gần nhất còn thấy nó
+  };
+  std::optional<ShadowMap> stillShadow; // trống là nắng đang đổi hướng, chưa giữ gì
+  Vec3 stillSun;
+  uint64_t stillFrame = 0;
+  uint32_t stillTriangles = 0;
+  std::unordered_map<const Model *, Still> stills;
+  std::vector<std::pair<uint32_t, const Model *>> stillOwners; // (base, vật), base tăng dần
+  static constexpr uint32_t STILL = 0x80000000u; // đánh dấu số tam giác thuộc lớp đứng yên
   Sky sky;
   float fogStart = 0, fogEnd = 0; // bằng nhau là không có sương
   std::function<bool(const Vec3 &from, const Vec3 &to)> lightBlocker;
@@ -236,6 +256,13 @@ private:
 
   // vẽ mọi vật chắn sáng vào một bản đồ bóng
   void drawShadow(ShadowMap &map);
+
+  // Vẽ những vật này vào các vùng này của bản đồ. numberOf(vật thứ mấy) là số của tam giác đầu tiên của nó.
+  template <typename Number>
+  void drawBlockers(ShadowMap &map, const std::vector<uint32_t> &items, const std::vector<Tile> &areas, Number numberOf);
+
+  // Bóng nắng: thứ gì đứng yên thì chỉ vẽ một lần rồi giữ lại, camera đi thì trượt theo
+  void drawSunShadow();
 
   // mỗi chỗ trên màn hình thấy bao nhiêu phần trời
   void measureSky(const View &view);
@@ -386,7 +413,10 @@ public:
   PathTracer *getPhoto() { return photo ? &*photo : nullptr; }
 
   // size: độ mịn của bóng, radius: bóng có trong bán kính bao nhiêu quanh camera
-  void setShadows(int size, float radius) { shadow.emplace(size, radius); }
+  void setShadows(int size, float radius) {
+    shadow.emplace(size, radius);
+    stillShadow.reset();
+  }
 
   void disableShadows() { shadow.reset(); }
 

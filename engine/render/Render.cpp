@@ -32,7 +32,7 @@ void Render::drawFrame(bool plain) {
   shadowReady = shadow && (!traced || mist > 0); // lúc dò tia chỉ khói cần tới bóng này, bỏ đi cho nhẹ
   if (shadowReady) {
     ProfileScope scope("bóng nắng");
-    drawShadow(*shadow);
+    drawSunShadow();
   }
   if (shadowReady && occlusion && !photo) {
     ProfileScope scope("trời che khuất");
@@ -562,10 +562,12 @@ void Render::stampModels() {
       const Mesh &mesh = *item.model->mesh;
       const Material *const material = item.model->material.get();
       const void *const parts[] = {item.model, &mesh, mesh.textures.get(), material ? material->texture.get() : nullptr};
-      const uint64_t counts[] = {mesh.indices.size(), item.firstTriangle, item.model->getLook().refraction > 0};
-      item.stamp = stampOf(parts, sizeof(parts), 7);
-      item.stamp = stampOf(counts, sizeof(counts), item.stamp);
-      item.stamp = stampOf(&worldVertices[item.firstVertex], mesh.vertices.size() * sizeof(Vec3), item.stamp);
+      const Texture *const picture = item.model->getTexture(0); // file ảnh nạp lại thì số của nó đổi
+      const uint64_t counts[] = {mesh.indices.size(), picture ? picture->getId() : 0, item.model->getLook().refraction > 0};
+      item.shape = stampOf(parts, sizeof(parts), 7);
+      item.shape = stampOf(counts, sizeof(counts), item.shape);
+      item.shape = stampOf(&worldVertices[item.firstVertex], mesh.vertices.size() * sizeof(Vec3), item.shape);
+      item.stamp = stampOf(&item.firstTriangle, sizeof(item.firstTriangle), item.shape);
     }
   });
 }
@@ -684,7 +686,7 @@ void Render::poseModels(const View &view) {
   skyWays.clear();
   if (shadow) {
     const Vec3 center = view.position + view.forward * (shadow->getRadius() * 0.7f);
-    shadow->begin(shader.getDistantLight().getDir().normalize(), center, bounceStrength > 0);
+    shadow->aim(shader.getDistantLight().getDir().normalize(), center, bounceStrength > 0);
     if (occlusion && !photo) {
       if (!skyLight)
         skyLight.emplace();
@@ -790,8 +792,29 @@ void Render::eachBlocker(const Posed &item, size_t firstIndex, size_t lastIndex,
 
 // Lượt 1: vẽ từ phía mặt trời để biết chỗ nào bị che nắng, và từ các hướng của bầu trời
 void Render::drawShadow(ShadowMap &map) {
-  makeBatches(&Posed::casts);
+  std::vector<uint32_t> all;
+  for (uint32_t i = 0; i < posed.size(); i++)
+    if (posed[i].casts)
+      all.push_back(i);
+  drawBlockers(map, all, {{0, 0, map.getSize(), map.getSize()}}, [&](uint32_t i) { return posed[i].firstTriangle; });
+}
+
+template <typename Number>
+void Render::drawBlockers(ShadowMap &map, const std::vector<uint32_t> &items, const std::vector<Tile> &areas, Number numberOf) {
+  static const uint32_t SIZE = 3 * 1024;
+  const auto wanted = [&](const Tile &tile) { return std::any_of(areas.begin(), areas.end(), [&](const Tile &area) { return area.touches(tile); }); };
   const int size = map.getSize();
+  batches.clear();
+  for (const uint32_t i : items) {
+    const Posed &item = posed[i];
+    if (!map.reaches(item.center, item.radius) || !wanted(map.tileOf(item.center, item.radius)))
+      continue;
+    const uint32_t count = static_cast<uint32_t>(item.model->mesh->indices.size() / 3 * 3);
+    for (uint32_t first = 0; first < count; first += SIZE)
+      batches.push_back({i, first, (std::min)(first + SIZE, count)});
+  }
+  if (batches.empty())
+    return;
   if (sunResults.size() < batches.size())
     sunResults.resize(batches.size());
   parallelFor(static_cast<int>(batches.size()), [&](int first, int last) {
@@ -800,19 +823,18 @@ void Render::drawShadow(ShadowMap &map) {
       SunResult &out = sunResults[i];
       out.triangles.clear();
       out.area = Tile::nothing();
-      if (!map.reaches(posed[batch.item].center, posed[batch.item].radius))
-        continue;
+      const uint32_t number = numberOf(batch.item) - posed[batch.item].firstTriangle;
       eachBlocker(posed[batch.item], batch.firstIndex, batch.lastIndex,
                   [&](const Vec3 &a, const Vec3 &b, const Vec3 &c, uint32_t triangle,
                       const Texture *texture, const Vec2 *uv) {
                     SunTriangle t{{map.project(a), map.project(b), map.project(c)},
-                                  triangle, Tile(), texture, uv};
+                                  triangle + number, Tile(), texture, uv};
                     const ScreenPoint *p = t.points;
                     // quay lưng với mặt trời thì khỏi giữ lại. Nới một chút vì lúc tô mới làm tròn.
                     if ((p[1].x - p[0].x) * (p[2].y - p[0].y) - (p[1].y - p[0].y) * (p[2].x - p[0].x) < -1)
                       return;
                     t.area = Tile::around(p, size, size);
-                    if (t.area.left >= t.area.right || t.area.bottom >= t.area.top)
+                    if (t.area.left >= t.area.right || t.area.bottom >= t.area.top || !wanted(t.area))
                       return;
                     // lọt giữa các tâm ô thì không ghi được gì
                     static const float ROUNDING = 0.5f / SUBPIXELS;
@@ -826,20 +848,112 @@ void Render::drawShadow(ShadowMap &map) {
     }
   });
 
+  // Mỗi luồng giữ riêng một ô của lưới, nên hai vùng có đè lên nhau cũng không ai tranh chỗ của ai
   static const int COLUMNS = 8, ROWS = 8;
   parallelFor(COLUMNS * ROWS, [&](int first, int last) {
     for (int number = first; number < last; number++) {
-      const Tile tile = Tile::part(number, COLUMNS, ROWS, size, size);
-      for (size_t i = 0; i < batches.size(); i++) {
-        if (!sunResults[i].area.touches(tile))
+      const Tile cell = Tile::part(number, COLUMNS, ROWS, size, size);
+      for (const Tile &area : areas) {
+        if (!area.touches(cell))
           continue;
-        for (const SunTriangle &t : sunResults[i].triangles)
-          if (t.area.touches(tile))
-            map.addTriangle(t.points[0], t.points[1], t.points[2], t.triangle, t.texture, t.uv,
-                                tile);
+        const Tile tile{(std::max)(area.left, cell.left), (std::max)(area.bottom, cell.bottom), (std::min)(area.right, cell.right), (std::min)(area.top, cell.top)};
+        for (size_t i = 0; i < batches.size(); i++) {
+          if (!sunResults[i].area.touches(tile))
+            continue;
+          for (const SunTriangle &t : sunResults[i].triangles)
+            if (t.area.touches(tile))
+              map.addTriangle(t.points[0], t.points[1], t.points[2], t.triangle, t.texture, t.uv, tile);
+        }
       }
     }
   });
+}
+
+// Cây cối, nhà cửa đứng yên thì bóng của chúng cũng đứng yên, vẽ lại mỗi khung là phí. Nên giữ riêng một lớp cho
+// chúng: camera đi thì cả lớp trượt theo, chỉ vẽ thêm dải vừa lộ ra ở mép. Mỗi khung chép lớp đó ra rồi vẽ thêm
+// những vật đang động đậy. Cách của Insomniac (Acton, CSM Scrolling, SIGGRAPH 2012).
+void Render::drawSunShadow() {
+  ShadowMap &map = *shadow;
+  if (!stillShadow || !(stillSun == map.getToSun())) { // nắng đang đổi hướng thì bóng nào cũng đổi
+    if (!(stillSun == map.getToSun())) {
+      stillSun = map.getToSun();
+      stillShadow.reset();
+      stills.clear();
+      map.clear();
+      drawShadow(map);
+      return;
+    }
+    stillShadow.emplace(map.getSize(), map.getRadius());
+    stills.clear();
+    stillOwners.clear();
+    stillTriangles = 0;
+  }
+  stampModels();
+  stillFrame++;
+  ShadowMap &still = *stillShadow;
+  const Tile whole{0, 0, map.getSize(), map.getSize()};
+  std::vector<Tile> areas = still.follow(map);
+  const size_t strips = areas.size();
+  const auto wipe = [&](const Still &gone) {
+    const Tile area = still.tileOf(gone.center, gone.radius);
+    if (area.left < area.right && area.bottom < area.top)
+      areas.push_back(area);
+  };
+
+  std::vector<uint32_t> settled, fresh, moving;
+  for (uint32_t i = 0; i < posed.size(); i++) {
+    const Posed &item = posed[i];
+    if (!item.model->castsShadow)
+      continue; // nếu trước đó có bóng thì bên dưới sẽ xóa
+    if (!item.casts) {
+      if (const auto found = stills.find(item.model); found != stills.end())
+        found->second.frame = stillFrame; // chỉ là ở xa, khi nào tới gần sẽ xét
+      continue;
+    }
+    Still &own = stills[item.model];
+    own.frame = stillFrame;
+    own.posed = i;
+    if (own.shape != item.shape) {
+      if (own.inside)
+        wipe(own);
+      own.inside = false;
+      own.calm = 0;
+      own.shape = item.shape;
+    } else if (!own.inside && ++own.calm >= 3) {
+      own.inside = true;
+      own.center = item.center;
+      own.radius = item.radius;
+      own.base = stillTriangles;
+      stillOwners.emplace_back(stillTriangles, item.model);
+      stillTriangles += static_cast<uint32_t>(item.model->mesh->indices.size() / 3);
+      fresh.push_back(i);
+      continue;
+    }
+    (own.inside ? settled : moving).push_back(i);
+  }
+  std::erase_if(stills, [&](const auto &entry) {
+    const bool gone = entry.second.frame != stillFrame;
+    if (gone && entry.second.inside)
+      wipe(entry.second);
+    return gone;
+  });
+
+  int64_t wiped = 0;
+  for (size_t i = strips; i < areas.size(); i++)
+    wiped += static_cast<int64_t>(areas[i].right - areas[i].left) * (areas[i].top - areas[i].bottom);
+  if (wiped > static_cast<int64_t>(whole.right) * whole.top / 2 || areas.size() > 40)
+    areas = {whole};
+  for (size_t i = areas.size() == 1 ? 0 : strips; i < areas.size(); i++)
+    still.clear(areas[i]);
+  const auto numberOf = [&](uint32_t i) { return STILL | stills.at(posed[i].model).base; };
+  if (!areas.empty())
+    drawBlockers(still, settled, areas, numberOf);
+  if (!fresh.empty())
+    drawBlockers(still, fresh, {whole}, numberOf);
+  map.copyFrom(still);
+  drawBlockers(map, moving, {whole}, [&](uint32_t i) { return posed[i].firstTriangle; });
+  if (stillTriangles > STILL / 2)
+    stillShadow.reset(); // số tam giác sắp hết chỗ, lần sau đếm lại từ đầu
 }
 
 // Gom mọi chỗ đang được chiếu sáng làm nguồn hắt
@@ -856,12 +970,25 @@ void Render::updateBounce(const View &view) {
   bounceSources.clear();
   for (const LitPatch &patch : patches) {
     // tam giác này của model nào
-    const auto after = std::upper_bound(
-        posed.begin(), posed.end(), patch.triangle,
-        [](uint32_t number, const Posed &item) { return number < item.firstTriangle; });
-    const Posed &item = after[-1];
+    const Posed *owner = nullptr;
+    size_t triangle = 0;
+    if (patch.triangle & STILL) {
+      const uint32_t number = patch.triangle & ~STILL;
+      const auto after = std::upper_bound(stillOwners.begin(), stillOwners.end(), number, [](uint32_t n, const auto &entry) { return n < entry.first; });
+      const auto found = stills.find(after[-1].second);
+      if (found == stills.end() || !found->second.inside || found->second.base != after[-1].first || !posed[found->second.posed].casts)
+        continue;
+      owner = &posed[found->second.posed];
+      triangle = number - after[-1].first;
+    } else {
+      const auto after = std::upper_bound(
+          posed.begin(), posed.end(), patch.triangle,
+          [](uint32_t number, const Posed &item) { return number < item.firstTriangle; });
+      owner = &after[-1];
+      triangle = patch.triangle - owner->firstTriangle;
+    }
+    const Posed &item = *owner;
     const Mesh &mesh = *item.model->mesh;
-    const size_t triangle = patch.triangle - item.firstTriangle;
     const Vec3 *vertices = &worldVertices[item.firstVertex];
     const Vec3 &a = vertices[mesh.indices[triangle * 3]], &b = vertices[mesh.indices[triangle * 3 + 1]],
                &c = vertices[mesh.indices[triangle * 3 + 2]];

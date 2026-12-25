@@ -33,6 +33,24 @@ public:
   // keepTriangles: nhớ cả tam giác, để gọi collectPatches
   void begin(const Vec3 &toSun, const Vec3 &center, bool keepTriangles = false);
 
+  // như begin nhưng chỉ đặt lại khung nhìn, hình cũ để nguyên. Sau đó phải clear hoặc copyFrom.
+  void aim(const Vec3 &toSun, const Vec3 &center, bool keepTriangles = false);
+
+  void clear();
+
+  void clear(const Tile &area);
+
+  // Dời khung nhìn cho trùng với other, hình bên trong trượt theo. Trả về những dải vừa lộ ra, đã xóa trống.
+  // Hướng nắng hay cỡ khác nhau thì xóa hết.
+  std::vector<Tile> follow(const ShadowMap &other);
+
+  void copyFrom(const ShadowMap &other);
+
+  // quả cầu này nằm trong khoảng nào của bản đồ
+  Tile tileOf(const Vec3 &center, float radius) const;
+
+  const Vec3 &getToSun() const { return toSun; }
+
   ScreenPoint project(const Vec3 &world) const;
 
   // Thêm một tam giác chắn nắng, các đỉnh đã qua project(). texture khác nullptr thì nắng lọt

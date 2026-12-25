@@ -9,8 +9,73 @@ ShadowMap::ShadowMap(int size, float radius)
 }
 
 void ShadowMap::begin(const Vec3 &toSun, const Vec3 &center, bool keepTriangles) {
+  aim(toSun, center, keepTriangles);
+  clear();
+}
+
+void ShadowMap::clear() { std::fill(depths.begin(), depths.end(), NOTHING); }
+
+void ShadowMap::clear(const Tile &area) {
+  for (int y = area.bottom; y < area.top; y++)
+    std::fill(depths.begin() + static_cast<size_t>(y) * size + area.left, depths.begin() + static_cast<size_t>(y) * size + area.right, NOTHING);
+}
+
+Tile ShadowMap::tileOf(const Vec3 &center, float radius) const {
+  const ScreenPoint p = project(center);
+  const float reach = radius / texel + 2; // nới ra vì lúc tô còn làm tròn
+  const auto cut = [&](float v) { return static_cast<int>(std::clamp(v, 0.0f, static_cast<float>(size))); };
+  return {cut(p.x - reach), cut(p.y - reach), cut(p.x + reach + 1), cut(p.y + reach + 1)};
+}
+
+std::vector<Tile> ShadowMap::follow(const ShadowMap &other) {
+  const bool same = size == other.size && radius == other.radius && toSun == other.toSun && triangles.size() == other.triangles.size();
+  const float moveX = same ? (other.left - left) / texel : 0, moveY = same ? (other.bottom - bottom) / texel : 0;
+  size = other.size;
+  radius = other.radius;
+  toSun = other.toSun, right = other.right, up = other.up;
+  texel = other.texel, left = other.left, bottom = other.bottom;
+  depths.resize(other.depths.size());
+  triangles.resize(other.triangles.size());
+  const int dx = static_cast<int>(std::lround(std::clamp(moveX, -1e6f, 1e6f))), dy = static_cast<int>(std::lround(std::clamp(moveY, -1e6f, 1e6f)));
+  if (!same || std::abs(dx) >= size || std::abs(dy) >= size) {
+    clear();
+    return {{0, 0, size, size}};
+  }
+  if (dx == 0 && dy == 0)
+    return {};
+  // chép từng dòng, đi theo chiều mà dòng nguồn chưa bị đè lên
+  const auto slide = [&](auto &cells) {
+    for (int i = 0; i < size; i++) {
+      const int y = dy >= 0 ? i : size - 1 - i, from = y + dy;
+      if (from < 0 || from >= size)
+        continue;
+      const auto source = cells.begin() + static_cast<size_t>(from) * size, target = cells.begin() + static_cast<size_t>(y) * size;
+      if (dx >= 0)
+        std::copy(source + dx, source + size, target);
+      else
+        std::copy_backward(source, source + size + dx, target + size);
+    }
+  };
+  slide(depths);
+  if (!triangles.empty())
+    slide(triangles);
+  std::vector<Tile> strips;
+  if (dy != 0)
+    strips.push_back(dy > 0 ? Tile{0, size - dy, size, size} : Tile{0, 0, size, -dy});
+  if (dx != 0)
+    strips.push_back(dx > 0 ? Tile{size - dx, 0, size, size} : Tile{0, 0, -dx, size});
+  for (const Tile &strip : strips)
+    clear(strip);
+  return strips;
+}
+
+void ShadowMap::copyFrom(const ShadowMap &other) {
+  std::copy(other.depths.begin(), other.depths.end(), depths.begin());
+  std::copy(other.triangles.begin(), other.triangles.end(), triangles.begin());
+}
+
+void ShadowMap::aim(const Vec3 &toSun, const Vec3 &center, bool keepTriangles) {
   triangles.resize(keepTriangles ? depths.size() : 0);
-  std::fill(depths.begin(), depths.end(), NOTHING);
   this->toSun = toSun;
   // mặt trời đứng bóng thì chọn trục khác, không thì hai hướng trùng nhau
   const Vec3 helper = std::abs(toSun.y) > 0.99f ? Vec3(1, 0, 0) : Vec3(0, 1, 0);
