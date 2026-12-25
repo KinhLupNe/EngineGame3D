@@ -5,7 +5,7 @@
 
 EngineGame3D là một engine 3D tự vẽ từng điểm ảnh bằng CPU. Dự án mang tính học thuật: tái hiện pipeline đồ hoạ từ đầu mà không sử dụng OpenGL hay SDL. Phần vẽ hoàn toàn tự viết, phần vật lý dùng [Jolt Physics](https://github.com/jrouwe/JoltPhysics). Cùng một khung hình hiện được trong cửa sổ, trong terminal bằng ô màu, hoặc bằng ký tự ASCII.
 
-Lời nhắn : Dự án code chay lớn nhất mà tôi từng code, từ lượng kiến thức toán học, kiến thức về lập trình, thời gian code, nó ngốn của tôi hơn 3 tháng.
+Lời nhắn : Dự án code chay lớn nhất mà tôi từng code, từ lượng kiến thức toán học, kiến thức về lập trình, thời gian code, nó ngốn của tôi hơn 18 tháng.
 
 
 ## Demo
