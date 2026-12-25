@@ -249,6 +249,23 @@ picture.setReliefFromImage(4);
 engine.render.setBloom(0.5f);
 engine.render.setEyeAdaptation(0.8f, 1.5f);
 
+// trời có mây và núi xa, sương đọng dưới thung lũng, nắng nhuộm vào sương, chỉnh màu cả hình
+Sky sky = engine.render.getSky();
+sky.smooth = true;
+sky.clouds = std::make_shared<CloudMap>(7, 0.5f, 0.0f);          // giữ lại, đừng tạo mỗi khung
+sky.ridges = std::make_shared<RidgeMap>(3, 0.3f, 1.0f, 0.0f);
+engine.render.setSky(sky);
+engine.render.setLowFog(0, 12, 0.004f);
+engine.render.setSunHaze(0.6f);
+engine.render.setGrade(1.15f, 1.1f);
+
+// cảm giác tốc độ: mép hình nhòe, đèn chói kéo thành vệt ngang
+engine.render.setRush(0.5f);
+engine.render.setStreaks(0.5f);
+
+leaves.translucency = 0.8f;                                      // lá cho nắng lọt qua
+picture.setSoft(true);                                           // đất đá nhìn gần không vỡ ô vuông
+
 // vẽ bằng ký tự mà cảnh bệt màu: tăng tương phản, kẻ viền tối quanh vật đứng trước
 engine.render.setLetterClarity(0.7f, 0.8f);
 if (engine.render.drawsLetters()) engine.render.setMist(0);
@@ -283,6 +300,8 @@ Data save;
 save["player"]["position"] = position;
 saveData(savePath("save.json"), save);
 ```
+
+Đất, đá, cây, cỏ dựng bằng code nằm trong `modules/craft`: `Terrain.h` (đồi núi, khe đá nhiều lớp, đá tảng), `Plants.h` (cây, thông, đồng cỏ có gió).
 
 ### Làm game mới
 

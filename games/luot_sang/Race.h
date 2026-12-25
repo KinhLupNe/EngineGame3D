@@ -107,6 +107,16 @@ private:
   GhostLap recording;
   float sinceRecord = 0;
   std::shared_ptr<Mesh> rocketMesh, mineMesh, ringMesh;
+  Model gusts;                // tia gió lao ngược lại
+  struct Shock {              // vòng xung kích nở ra lúc bật tăng tốc, lúc nổ
+    Model ring;
+    Vec3 center;
+    float left = 0, size = 6;
+  };
+  std::deque<Shock> shocks;
+  float lastTurbo = 0, rush = 0;
+  void shock(const Vec3 &place, const Vec3 &way, const Color &color, float size);
+  void updateRush(float seconds);
   uint32_t dice;
   VoiceId hum = NO_VOICE, windVoice = NO_VOICE, scrapeVoice = NO_VOICE;
   Vec3 cameraUp{0, 1, 0};

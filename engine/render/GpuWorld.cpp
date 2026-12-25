@@ -37,8 +37,8 @@ int GpuWorld::numberOf(const std::shared_ptr<const std::vector<Texture>> &owner,
     keptTextures.push_back(owner);
     const uint32_t kind = texture.getKind() == Texture::Kind::CUTOUT        ? 1
                           : texture.getKind() == Texture::Kind::TRANSLUCENT ? 2 : 0;
-    const uint32_t relief = texture.hasRelief() ? 4 : 0;
-    images.items.push_back({static_cast<uint32_t>(texels.items.size()), static_cast<uint32_t>(texture.getSize()), kind | relief,
+    const uint32_t relief = texture.hasRelief() ? 4 : 0, soft = texture.isSoft() ? 8 : 0;
+    images.items.push_back({static_cast<uint32_t>(texels.items.size()), static_cast<uint32_t>(texture.getSize()), kind | relief | soft,
                             static_cast<uint32_t>(texture.getLevelCount())});
     for (int level = 0; level < texture.getLevelCount(); level++)
       for (const Texel &texel : texture.getLevel(level))
@@ -425,6 +425,7 @@ void GpuWorld::update(const Scene &scene, const FragmentShader &shader, const Sk
     entry.color = {float(surface.color.r), float(surface.color.g), float(surface.color.b)};
     entry.gloss = std::clamp(surface.gloss, 0.0f, 1.0f);
     entry.glow = surface.glow;
+    entry.translucency = surface.translucency;
     entry.refraction = surface.refraction;
     entry.repeat = model->getRepeat();
     entry.flags = (watch->mesh->smooth ? 1 : 0) | (model->visible && !(hideVeils && isVeil(*model)) ? 0 : 2) | (ownColors ? 4 : 0) |

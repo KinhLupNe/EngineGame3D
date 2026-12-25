@@ -5,6 +5,7 @@
 #ifndef LUOT_SANG_WORLD_H
 #define LUOT_SANG_WORLD_H
 #include "games/luot_sang/Ship.h"
+#include "modules/craft/Terrain.h"
 #include <deque>
 
 struct WorldInfo {
@@ -51,6 +52,39 @@ private:
   std::vector<Model *> chevrons;
   float clock = 0;
   Vec3 low, high; // hộp bao quanh đường
+
+  class Field {
+  public:
+    struct Spot {
+      float away, road, floor; // cách đường bao xa, đường quanh đây cao bao nhiêu, khúc thấp nhất ngay trên đầu
+    };
+
+  private:
+    static constexpr float CELL = 9;
+    float left, near;
+    int columns, rows;
+    std::vector<Spot> spots;
+
+  public:
+    Field(const Track &track, const Vec3 &low, const Vec3 &high, float margin);
+
+    Spot at(float x, float z) const;
+  };
+  std::unique_ptr<Field> field;
+  struct Cascade {
+    Model *model;
+    std::vector<Vec2> home; // toạ độ ảnh lúc đầu
+    Vec3 place;
+  };
+  std::vector<Cascade> cascades;
+  std::deque<Particles> sprays;
+  std::shared_ptr<const CloudMap> clouds;
+  std::shared_ptr<const RidgeMap> ridges;
+  Sky skyNow;
+  Model rain;
+
+  float landAt(float x, float z) const;
+  Color paintLand(const LandPoint &p) const;
 
   Model &put(std::shared_ptr<Mesh> mesh, const Vec3 &place = Vec3(), const Quat &turn = {}, const char *name = "");
   void lamp(const Vec3 &place, const Color &color, float radius, float power);

@@ -6,6 +6,7 @@
 #define FOREST_H
 #include "games/mat_troi_vo/Hero.h"
 #include "modules/craft/Plants.h"
+#include "modules/craft/Terrain.h"
 #include <deque>
 #include <map>
 
@@ -39,8 +40,12 @@ private:
     Model *model;
     Vec3 center;
     float reach;
+    std::shared_ptr<Mesh> still; // lúc lặng gió
   };
   std::vector<Patch> patches;
+  float windClock = 0, lastWind = 0;
+  std::shared_ptr<const CloudMap> clouds;
+  std::shared_ptr<const RidgeMap> ridges;
   struct Firefly {
     Model body;
     PointLight light{Vec3(), 3.2f, Vec3(0.75f, 1, 0.35f), 0};
@@ -51,7 +56,6 @@ private:
   Particles leaves, motes, mistOverWater;
   std::vector<std::pair<Model *, float>> waters;
   std::shared_ptr<Mesh> ballMesh, gemMesh;
-  Mesh ground; // cả mặt đất, cho vật lý
 
   // câu đố: đẩy khối hổ phách vào vệt nắng, nó hắt tia sáng mở cổng
   Model cube, core, plate, beam, eyeGem;
@@ -69,6 +73,8 @@ private:
   PointLight shardLight{Vec3(), 14, Vec3(1, 0.66f, 0.25f), 0};
 
   float pathGap(float x, float z) const;
+
+  Color soilAt(const LandPoint &p) const;
 
   Model &put(std::shared_ptr<Mesh> mesh, const Vec3 &place, const Quat &turn = {}, const char *name = "");
 

@@ -2261,6 +2261,69 @@ static void testStillShadow() {
     kept.getScene().removeModel(&extra);
 }
 
+static void testAir() {
+  // ảnh mềm: giữa hai điểm thì ra màu ở giữa, đúng tâm điểm thì ra đúng màu điểm đó
+  Texture picture(2, {Texel{{0, 0, 0}}, Texel{{200, 200, 200}}, Texel{{0, 0, 0}}, Texel{{200, 200, 200}}});
+  picture.setSoft(true);
+  float right, up;
+  check("ảnh mềm: chuyển dần giữa hai điểm", picture.sampleSoft(0.25f, 0.25f, 0, right, up).color.r == 0 && picture.sampleSoft(0.75f, 0.25f, 0, right, up).color.r == 200 &&
+                                                std::abs(picture.sampleSoft(0.5f, 0.25f, 0, right, up).color.r - 100) <= 1);
+  // mây lặp lại không lộ mối nối
+  const CloudMap clouds(3, 0.5f, 1);
+  float jump = 0, most = 0, least = 1;
+  for (int i = 0; i < 200; i++) {
+    const float v = i / 200.0f;
+    jump = (std::max)(jump, std::abs(clouds.at(0.9999f, v).dense - clouds.at(0.0001f, v).dense));
+    most = (std::max)(most, clouds.at(v * 0.7f, v).dense);
+    least = (std::min)(least, clouds.at(v * 0.7f, v).dense);
+  }
+  check("mây: hai mép khớp nhau, có chỗ dày chỗ quang", jump < 0.12f && most > 0.6f && least < 0.1f);
+
+  Render render(SIZE, SIZE);
+  render.setSkyOcclusion(false);
+  render.disableShadows();
+  render.setBackground({200, 210, 230});
+  render.getShader().getDistantLight().setDir(Vec3(0, 0.3f, -1)); // nắng ở phía sau tấm lá
+  Model leaf(Vec3(), std::make_shared<Mesh>(Mesh::createQuad(3, 3)));
+  leaf.color = {90, 160, 60};
+  Camera view(Vec3(0, 0, 3), 0, 0, 0.1f, 500, 1, 1);
+  render.getScene().set_camera(&view);
+  render.getScene().addModel(&leaf);
+  render.drawFrame();
+  const int solid = brightnessOf(render, 25, 25, 35, 35);
+  leaf.translucency = 0.9f;
+  render.drawFrame();
+  check("lá mỏng: ngược nắng thì rực lên", brightnessOf(render, 25, 25, 35, 35) > solid * 1.3f);
+
+  // sương đọng dưới thấp: vật ở xa dưới thung lũng chìm trong sương, vật cùng khoảng cách trên cao thì không
+  leaf.translucency = 0;
+  leaf.color = {20, 20, 20};
+  leaf.scale = Vec3(20, 20, 20);
+  const auto lost = [&](float height) { // sương làm tấm đen sáng lên bao nhiêu
+    view.pos = Vec3(0, height, 60);
+    leaf.position = Vec3(0, height, 0);
+    render.setLowFog(0, 5, 0);
+    render.drawFrame();
+    const int clear = brightnessOf(render, 25, 25, 35, 35);
+    render.setLowFog(0, 5, 0.03f);
+    render.drawFrame();
+    return brightnessOf(render, 25, 25, 35, 35) - clear;
+  };
+  const int low = lost(0), high = lost(60);
+  check("sương thấp: dày dưới thung lũng, trên cao thì trong", low > 100 * 60 && high < low / 10);
+  render.setLowFog(0, 5, 0);
+
+  // nhòe lúc lao nhanh: giữa hình giữ nguyên, tắt thì y như cũ
+  render.drawFrame();
+  const auto before = render.getFrameBuffer().getPixels();
+  render.setRush(1);
+  render.drawFrame();
+  const bool centre = render.getFrameBuffer().at(SIZE / 2, SIZE / 2 + 3) == before[static_cast<size_t>(SIZE / 2 + 3) * SIZE + SIZE / 2];
+  render.setRush(0);
+  render.drawFrame();
+  check("lao nhanh: giữa hình vẫn nét, tắt thì y như cũ", centre && before == render.getFrameBuffer().getPixels());
+}
+
 static void testBloom() {
   Render render(120, 120);
   render.setBackground({0, 0, 0});
@@ -2807,6 +2870,7 @@ static void runAll() {
   testColor();
   testRelief();
   testStillShadow();
+  testAir();
   testBloom();
   testNoHoles();
   testSharedEdge();

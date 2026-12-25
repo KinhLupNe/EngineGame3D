@@ -318,6 +318,9 @@ private:
     race.reset();
     room.reset();
     engine->render.setBounce(0);
+    engine->render.setRush(0);
+    engine->render.setLowFog(0, 1, 0);
+    engine->render.setSunHaze(0);
   }
 
   void startRace(Mode next, int plan, int laps, float pace, int rivals, float hardness) {
@@ -732,7 +735,9 @@ public:
 
     Render &render = engine.render;
     render.setShadows(1024, 34);
-    render.setBloom(0.6f, 0.9f);
+    render.setBloom(0.7f, 0.85f);
+    render.setStreaks(0.55f);
+    render.setGrade(1.18f, 1.08f);
     render.setLetterClarity(0.6f, 0.8f);
     render.setSkyOcclusion(false); // đường bay giữa trời, chỗ nào cũng thoáng
     camera.aspect = engine.getAspect();

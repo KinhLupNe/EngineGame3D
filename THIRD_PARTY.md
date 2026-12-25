@@ -150,6 +150,13 @@ Bộ ba Heitz – Hill – McGuire toàn mấy ông chuyên săn những mánh t
 - **Mình được:** cảnh rừng chạy mượt, bóng vẫn y như vẽ lại từ đầu.
 - **Khác bài gốc:** mình không bắt game khai vật nào đứng yên, engine tự để ý. Vật bị dời hay gỡ đi thì chỉ xóa và vẽ lại đúng chỗ đó.
 
+### 8. Cỏ, cây, núi, mây
+
+- **Cỏ:** mọc theo cụm, mỗi cụm chung một dáng, gốc sẫm ngọn sáng, theo [Procedural Grass in Ghost of Tsushima](https://gdcvault.com/play/1027214), Eric Wohllaib, GDC 2021 (mình đọc bài tóm tắt, chưa xem bài nói gốc).
+- **Tán lá:** nhiều tấm nhỏ mà ăn sáng như một khối tròn, theo cách của game Airborn kể ở [simonschreibt.de](https://simonschreibt.de/?p=45).
+- **Núi:** bẻ cong nhiễu và bào mòn theo độ dốc, theo Inigo Quilez, [Domain Warping](https://iquilezles.org/articles/warp) và [More Noise](https://iquilezles.org/articles/morenoise).
+- **Mây:** nhìn ngược về mặt trời xem phải xuyên bao nhiêu mây, viền sáng quanh cụm mây, ý từ [mây của Horizon Zero Dawn](https://www.advances.realtimerendering.com/s2015/The%20Real-time%20Volumetric%20Cloudscapes%20of%20Horizon%20-%20Zero%20Dawn%20-%20ARTR.pdf). Mình chỉ làm một lớp phẳng tính sẵn, nhẹ hơn nhiều.
+
 Đường đua của Lướt Sáng: đối thủ được cân theo tay nghề và chỗ nên đứng, như Black Rock kể về game Pure trong [The Pure Advantage](https://gamedeveloper.com/design/the-pure-advantage-advanced-racing-game-ai).
 
 Quầng sáng quanh chỗ chói dùng cách thu nhỏ rồi phóng dần lên của Jorge Jimenez, Call of Duty: Advanced Warfare, SIGGRAPH 2014.

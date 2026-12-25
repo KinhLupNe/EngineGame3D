@@ -32,6 +32,7 @@ private:
   std::vector<std::vector<Slope>> relief; // trống là phẳng lì, không thì khớp từng mức với levels
   int size = 0;
   Kind kind = Kind::SOLID;
+  bool soft = false;
   uint64_t id; // mỗi ảnh một số, bản sao thì cùng số
 
 public:
@@ -55,6 +56,15 @@ public:
   bool hasRelief() const { return !relief.empty(); }
 
   const std::vector<Slope> &getReliefLevel(int level) const { return relief[level]; }
+
+  // Bình thường mỗi điểm trên ảnh là một ô vuông sắc cạnh, đúng chất pixel. Bật cái này thì màu và độ gồ ghề
+  // chuyển mượt từ điểm này sang điểm kia, hợp với đất đá, núi non nhìn gần.
+  Texture &setSoft(bool on);
+
+  bool isSoft() const { return soft; }
+
+  // như sample và slopeAt nhưng pha giữa bốn điểm
+  Texel sampleSoft(float u, float v, int level, float &tiltRight, float &tiltUp) const;
 
   // cùng cách tính chỗ với sample
   Slope slopeAt(float u, float v, int level = 0) const;

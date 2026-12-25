@@ -1,4 +1,5 @@
 #include "games/luot_sang/World.h"
+#include "engine/platform/Parallel.h"
 #include "modules/craft/Plants.h"
 
 const WorldInfo &getWorld(int world) {
@@ -38,6 +39,10 @@ World::World(Engine &engine, const Track &track, int world, bool twilight)
     buildLand(true);
     buildSnowDress();
   }
+  const float sunAngle = world == 0 ? 0.5f + PI : world == 1 ? 0.6f + PI : world == 2 ? -0.7f + PI : 2.6f;
+  clouds = std::make_shared<CloudMap>(20 + world * 2 + twilight, world == 0 ? 0.55f : world == 1 ? 0.70f : world == 2 ? 0.6f : 0.48f, sunAngle);
+  if (world == 1 || world == 3)
+    ridges = std::make_shared<RidgeMap>(30 + world + twilight * 5, world == 3 ? 0.42f : 0.22f, world == 3 ? 1.0f : 0.35f, sunAngle);
   air.settings.spread = 3.15f;
   air.settings.speed = {0.1f, 0.8f};
   air.settings.area = 34;
@@ -51,6 +56,16 @@ World::World(Engine &engine, const Track &track, int world, bool twilight)
   air.settings.gravity = Vec3(0.5f, world == 3 ? -1.2f : 0.1f, 0);
   air.settings.colorStart = air.settings.colorEnd = world == 3 ? Color{240, 246, 255} : world == 1 ? Color{255, 190, 110} : getWorld(world).accent;
   scene.addParticles(&air);
+  if (world == 0) {
+    rain.mesh = std::make_shared<Mesh>();
+    rain.mesh->textures = onePicture(Texture(1, {Texel{{255, 255, 255}, 70}}));
+    rain.color = {190, 215, 255};
+    rain.glow = 0.55f;
+    rain.castsShadow = false;
+    rain.takesDecals = false;
+    rain.name = "mưa";
+    scene.addModel(&rain);
+  }
   setSky();
 }
 
@@ -449,92 +464,137 @@ void World::buildCity() {
 
 // ---------------------------- đất: khe núi và núi tuyết ----------------------------
 
-void World::buildLand(bool snow) {
-  const float cell = 11, margin = 230;
-  const int columns = static_cast<int>((high.x - low.x + 2 * margin) / cell) + 1, rows = static_cast<int>((high.z - low.z + 2 * margin) / cell) + 1;
-  const auto noise = [](float x, float z) {
-    return std::sin(x * 0.021f + 1.7f) * std::cos(z * 0.026f) + 0.55f * std::sin(x * 0.053f - z * 0.047f) + 0.3f * std::sin(z * 0.11f + x * 0.083f) + 0.16f * std::sin(x * 0.23f) * std::sin(z * 0.19f);
-  };
-  std::vector<Vec3> points(static_cast<size_t>(columns) * rows);
-  std::vector<float> aways(points.size());
-  for (int j = 0; j < rows; j++)
-    for (int i = 0; i < columns; i++) {
-      const float x = low.x - margin + i * cell, z = low.z - margin + j * cell;
-      // mặt đường gần nhất, và chỗ thấp nhất của đường quanh đây: đất không được trồi lên khỏi nó
-      float best = 1e18f, floor = 1e9f, near = 0;
-      for (size_t k = 0; k < track.getSampleCount(); k += 6) {
-        const Vec3 &p = track.getSample(k).place;
-        const float d = (p.x - x) * (p.x - x) + (p.z - z) * (p.z - z);
-        if (d < best) {
-          best = d;
-          near = p.y;
+// Mỗi điểm trên mặt đất cách đường bao xa, đường ở đó cao bao nhiêu. Tính sẵn trên lưới vì phải hỏi hàng triệu lần.
+World::Field::Field(const Track &track, const Vec3 &low, const Vec3 &high, float margin) : left(low.x - margin), near(low.z - margin) {
+  columns = static_cast<int>((high.x - low.x + 2 * margin) / CELL) + 2;
+  rows = static_cast<int>((high.z - low.z + 2 * margin) / CELL) + 2;
+  spots.resize(static_cast<size_t>(columns) * rows);
+  parallelFor(rows, [&](int first, int last) {
+    for (int j = first; j < last; j++)
+      for (int i = 0; i < columns; i++) {
+        const float x = left + i * CELL, z = near + j * CELL;
+        // độ cao lấy trung bình các khúc đường quanh đây, gần thì nặng hơn, để đất đổi cao thấp từ từ
+        float best = 1e18f, floor = 1e9f, sum = 0, weights = 0;
+        for (size_t k = 0; k < track.getSampleCount(); k += 5) {
+          const Track::Lane &lane = track.getSample(k);
+          const float d = (lane.place.x - x) * (lane.place.x - x) + (lane.place.z - z) * (lane.place.z - z);
+          best = (std::min)(best, d);
+          if (track.isInLoop(k * track.getLength() / track.getSampleCount()) && lane.up.y < 0.9f)
+            continue;
+          const float w = 1 / ((d + 900) * (d + 900));
+          sum += lane.place.y * w;
+          weights += w;
+          if (d < 40 * 40)
+            floor = (std::min)(floor, lane.place.y);
         }
-        if (d < 34 * 34)
-          floor = (std::min)(floor, p.y);
+        spots[static_cast<size_t>(j) * columns + i] = {std::sqrt(best), sum / weights, floor};
       }
-      const float away = std::sqrt(best), rough = noise(x, z);
-      float y;
-      if (snow)
-        y = near - 9 + 3 * rough + smoothStep((away - 22) / 60) * (12 + 14 * rough) + smoothStep((away - 80) / 130) * (56 + 38 * rough);
-      else
-        y = near - 17 + 3 * rough + smoothStep((away - 21) / 20) * (46 + 17 * rough) + smoothStep((away - 60) / 90) * (24 + 20 * rough);
-      if (floor < 1e8f)
-        y = (std::min)(y, floor - 6);
-      points[static_cast<size_t>(j) * columns + i] = Vec3(x, y, z);
-      aways[static_cast<size_t>(j) * columns + i] = away;
-    }
-  Texture skin = paintTexture(64, [&](int x, int y) {
-    Dice speck(x * 7919 + y * 104729 + 3);
-    speck.next();
-    const float layer = snow ? 0.0f : 0.1f * std::sin(y * 2 * PI / 16 + 0.8f * std::sin(x * 2 * PI / 64));
-    return shade({255, 255, 255}, 0.82f + layer + 0.14f * speck.next());
   });
-  skin.setReliefFromImage(snow ? 2.0f : 4.0f);
-  const Pictures picture = onePicture(std::move(skin));
-  Dice dice(5 + world);
-  const int CHUNK = 14;
-  for (int cj = 0; cj + 1 < rows; cj += CHUNK)
-    for (int ci = 0; ci + 1 < columns; ci += CHUNK) {
-      auto mesh = std::make_shared<Mesh>();
-      mesh->textures = picture;
-      mesh->smooth = snow;
-      float nearest = 1e9f;
-      for (int j = cj; j < (std::min)(cj + CHUNK, rows - 1); j++)
-        for (int i = ci; i < (std::min)(ci + CHUNK, columns - 1); i++) {
-          const auto at = [&](int a, int b) -> const Vec3 & { return points[static_cast<size_t>(b) * columns + a]; };
-          nearest = (std::min)(nearest, aways[static_cast<size_t>(j) * columns + i]);
-          const bool flip = (i + j) % 2;
-          const Vec3 a = at(i, j + 1), b = at(i + 1, j + 1), c = at(i + 1, j), d = at(i, j);
-          const Vec3 two[2][3] = {{a, b, flip ? d : c}, {flip ? b : a, c, d}};
-          for (const auto &t : two) {
-            const Vec3 normal = ((t[1] - t[0]) * (t[2] - t[0])).normalize();
-            const Vec3 middle = (t[0] + t[1] + t[2]) * (1 / 3.0f);
-            const bool steep = normal.y < 0.72f;
-            for (const Vec3 &p : t) {
-              mesh->indices.push_back(static_cast<uint32_t>(mesh->vertices.size()));
-              // tuyết thì mượt: pháp tuyến lấy theo mặt cong chung quanh
-              const int gi = static_cast<int>(std::lround((p.x - points[0].x) / cell)), gj = static_cast<int>(std::lround((p.z - points[0].z) / cell));
-              const Vec3 soft = Vec3(at((std::max)(0, gi - 1), gj).y - at((std::min)(columns - 1, gi + 1), gj).y, 2 * cell, at(gi, (std::max)(0, gj - 1)).y - at(gi, (std::min)(rows - 1, gj + 1)).y).normalize();
-              mesh->vertices.emplace_back(p, snow ? soft : normal);
-              steep ? mesh->cornerUVs.emplace_back((p.x + p.z) / 16, p.y / 16) : mesh->cornerUVs.emplace_back(p.x / 16, -p.z / 16);
-            }
-            Color color;
-            if (snow) {
-              color = steep ? Color{116, 124, 150} : Color{226, 236, 250};
-            } else { // vân đá từng lớp theo độ cao
-              static const Color LAYERS[] = {{196, 104, 66}, {222, 138, 82}, {168, 80, 60}, {236, 168, 108}, {184, 92, 72}, {150, 72, 66}};
-              const int layer = static_cast<int>(std::floor((middle.y + 3 * std::sin(middle.x * 0.02f)) / 7));
-              color = steep ? LAYERS[((layer % 6) + 6) % 6] : Color{214, 150, 100};
-            }
-            mesh->triangleColors.push_back(shade(color, dice.between(0.92f, 1.05f)));
-          }
-        }
-      if (nearest > 210)
-        continue;
-      Model &one = put(mesh, Vec3(), {}, snow ? "núi tuyết" : "vách đá");
+}
+
+World::Field::Spot World::Field::at(float x, float z) const {
+  const float u = std::clamp((x - left) / CELL, 0.0f, columns - 1.001f), v = std::clamp((z - near) / CELL, 0.0f, rows - 1.001f);
+  const int i = static_cast<int>(u), j = static_cast<int>(v);
+  const float fx = u - i, fz = v - j;
+  const Spot &a = spots[static_cast<size_t>(j) * columns + i], &b = spots[static_cast<size_t>(j) * columns + i + 1], &c = spots[static_cast<size_t>(j + 1) * columns + i],
+             &d = spots[static_cast<size_t>(j + 1) * columns + i + 1];
+  const auto mix = [&](float p, float q, float r, float t) { return (p * (1 - fx) + q * fx) * (1 - fz) + (r * (1 - fx) + t * fx) * fz; };
+  return {mix(a.away, b.away, c.away, d.away), mix(a.road, b.road, c.road, d.road), (std::min)({a.floor, b.floor, c.floor, d.floor})};
+}
+
+float World::landAt(float x, float z) const {
+  const Field::Spot spot = field->at(x, z);
+  const float bendX = x + 38 * (Land::layered(x / 95, z / 95, 3, 301) - 0.5f), bendZ = z + 38 * (Land::layered(x / 95 + 9, z / 95, 3, 302) - 0.5f);
+  float y;
+  if (world == 3) { // núi tuyết: chân núi thoải, càng xa đường càng vươn cao và sắc cạnh
+    const float rise = smoothStep((spot.away - 20) / 190), peak = Land::ridged(bendX / 260, bendZ / 260, 7, 311);
+    y = spot.road - 13 + 7 * Land::layered(x / 40, z / 40, 4, 312) + smoothStep((spot.away - 16) / 40) * 13 * Land::eroded(x / 46, z / 46, 5, 313);
+    y += rise * (22 + 250 * std::pow(peak, 1.55f) + 42 * Land::eroded(bendX / 90, bendZ / 90, 6, 314));
+  } else { // khe núi: vách dựng từng bậc, trên là cao nguyên, xa xa có những khối đá đứng một mình
+    const float edge = spot.away + 13 * (Land::layered(x / 34, z / 34, 3, 321) - 0.5f);
+    const float wall = smoothStep((edge - 23) / 17), upper = smoothStep((edge - 62) / 34);
+    y = spot.road - 21 + 6 * Land::layered(x / 30, z / 30, 4, 322);
+    y += wall * (38 + 26 * Land::layered(bendX / 120, bendZ / 120, 3, 323)) + upper * (18 + 44 * Land::layered(bendX / 170, bendZ / 170, 4, 324));
+    uint32_t number;
+    const float far = Land::cells(bendX / 210, bendZ / 210, 325, number);
+    if (Land::chance(number) < 0.6f)
+      y += smoothStep((spot.away - 95) / 40) * smoothStep((0.33f - far) / 0.07f) * (46 + 70 * Land::chance(number + 1));
+    const float gully = Land::ridged(x / 25, z / 25, 4, 326); // nước mưa khoét rãnh dọc vách
+    y -= (wall * (1 - wall) * 4 + upper * (1 - upper) * 4) * 13 * gully;
+    y += (Land::terraced(y, 8.5f, 0.9f) - y) * 0.85f * wall;
+  }
+  if (spot.floor < 1e8f)
+    y = (std::min)(y, spot.floor - 7);
+  return y;
+}
+
+Color World::paintLand(const LandPoint &p) const {
+  const float patch = Land::layered(p.x / 22, p.z / 22, 4, 331), fine = Land::layered(p.x / 2.6f, p.z / 2.6f, 3, 332);
+  Color color;
+  if (world == 3) {
+    const float strata = Land::layered(p.x * 0.05f + p.y * 0.03f, p.y * 0.22f + p.z * 0.04f, 4, 333);
+    const Color rock = mixColor({58, 66, 92}, {142, 148, 172}, strata);
+    const Color snow = mixColor({214, 228, 250}, {255, 255, 255}, std::clamp(patch * 0.8f + fine * 0.4f, 0.0f, 1.0f));
+    const float hold = smoothStep((p.normal.y - 0.60f + 0.26f * (fine - 0.5f) + 0.14f * p.hollow) / 0.16f); // chỗ dốc quá thì tuyết trôi, trơ đá
+    color = mixColor(rock, snow, hold);
+  } else {
+    static const Color LAYERS[] = {{150, 66, 48}, {204, 104, 62}, {232, 150, 94}, {176, 78, 56}, {246, 190, 134}, {196, 94, 64}, {128, 56, 50}, {222, 128, 78}};
+    const float level = (p.y + 5 * (Land::layered(p.x / 46, p.z / 46, 3, 334) - 0.5f) + 1.6f * (fine - 0.5f)) / 4.3f;
+    const int layer = static_cast<int>(std::floor(level));
+    const float t = smoothStep((level - layer - 0.78f) / 0.22f);
+    const Color strata = mixColor(LAYERS[((layer % 8) + 8) % 8], LAYERS[(((layer + 1) % 8) + 8) % 8], t);
+    const Color dust = mixColor({214, 140, 88}, {246, 196, 140}, std::clamp(patch * 1.2f - 0.1f, 0.0f, 1.0f));
+    color = mixColor(strata, dust, smoothStep((p.normal.y - 0.74f + 0.18f * (fine - 0.5f)) / 0.14f));
+    uint32_t number;
+    if (p.normal.y > 0.8f && Land::cells(p.x / 3.1f, p.z / 3.1f, 335, number) < 0.26f && Land::chance(number) < 0.5f * smoothStep((patch - 0.42f) * 6))
+      color = shade({126, 128, 74}, 0.75f + 0.4f * Land::chance(number + 1)); // bụi cỏ sa mạc
+  }
+  return shade(color, (0.90f + 0.2f * fine) * (1 - 0.5f * (std::max)(0.0f, p.hollow)) * (1 + 0.14f * (std::max)(0.0f, -p.hollow)));
+}
+
+void World::buildLand(bool snow) {
+  const float margin = 430, block = 176;
+  field = std::make_unique<Field>(track, low, high, margin + 20);
+  LandSpec land;
+  land.height = [this](float x, float z) { return landAt(x, z); };
+  land.detail = [snow](float x, float z) { return snow ? 0.8f * Land::layered(x / 7, z / 7, 4, 341) : 1.5f * Land::ridged(x / 6, z / 6, 4, 342); };
+  land.paint = [this](const LandPoint &p) { return paintLand(p); };
+  land.left = low.x - margin;
+  land.near = low.z - margin;
+  land.width = high.x - low.x + 2 * margin;
+  land.deep = high.z - low.z + 2 * margin;
+  land.pixels = 128;
+  land.bump = 1.1f;
+  land.skirt = 9;
+  if (snow) {
+    land.cliff = onePicture(paintCliff(61, {{74, 84, 112}, {110, 118, 146}, {62, 72, 100}, {128, 134, 160}, {88, 96, 126}}, {236, 243, 255}, 0.55f));
+    land.cliffSlope = 0.48f;
+    land.cliffWide = land.cliffTall = 38;
+  } else {
+    land.cliff = onePicture(paintCliff(62, {{150, 66, 48}, {204, 104, 62}, {232, 150, 94}, {176, 78, 56}, {246, 190, 134}, {196, 94, 64}, {128, 56, 50}, {222, 128, 78}}, {244, 186, 128}, 0.35f));
+    land.cliffSlope = 0.72f;
+    land.cliffWide = 36;
+    land.cliffTall = 34.4f; // tám lớp, mỗi lớp 4,3 mét, khớp với paintLand
+  }
+  // Quanh đường thì lưới dày, ảnh nét. Xa thì mỗi ô to gấp đôi, lưới thưa.
+  const auto isNear = [&](float x, float z) {
+    const float cx = land.left + (std::floor((x - land.left) / block) + 0.5f) * block, cz = land.near + (std::floor((z - land.near) / block) + 0.5f) * block;
+    return field->at(cx, cz).away < 95 + block * 0.71f;
+  };
+  const auto lay = [&](bool close) {
+    land.chunk = close ? block / 2 : block;
+    land.cell = close ? 5.5f : 14.7f;
+    if (snow && !close)
+      land.cliff = nullptr; // núi xa mà thấy từng lớp đá thì thành kẻ sọc
+    land.keep = [&, close](const Vec3 &center, float) { return isNear(center.x, center.z) == close; };
+    for (LandChunk &chunk : ::buildLand(land)) {
+      Model &one = put(chunk.mesh, Vec3(), {}, snow ? "núi tuyết" : "vách đá");
       one.matter = snow ? Matter::CLOUD : Matter::STONE;
-      one.castsShadow = nearest < 90;
+      one.castsShadow = close && field->at(chunk.center.x, chunk.center.z).away < 85;
     }
+  };
+  lay(true);
+  lay(false);
 }
 
 void World::buildCanyonDress() {
@@ -542,71 +602,165 @@ void World::buildCanyonDress() {
   const auto gem = makeCrystal(0.5f, 2, 6);
   const Color hues[] = {{190, 110, 255}, {255, 120, 170}, {110, 190, 255}, {255, 190, 90}};
   const float length = track.getLength();
+  const Pictures stone = onePicture(paintRock(3));
   // chùm pha lê mọc từ vách và từ đáy khe
   for (float s = 40; s < length; s += 46) {
     const Track::Lane lane = track.at(s);
     if (track.isInLoop(s))
       continue;
     const float side = dice.next() < 0.5f ? -1.0f : 1.0f, out = lane.width / 2 + dice.between(8, 13);
-    const Vec3 foot = lane.place + Vec3(lane.right.x, 0, lane.right.z).normalize() * (side * out) - Vec3(0, dice.between(7, 12), 0);
+    Vec3 foot = lane.place + Vec3(lane.right.x, 0, lane.right.z).normalize() * (side * out);
+    foot.y = landAt(foot.x, foot.z);
     const Color hue = hues[static_cast<int>(dice.between(0, 3.99f))];
-    const bool clear = dice.next() < 0.25f;
-    for (int k = 0; k < 4; k++) {
-      const float size = (k == 0 ? 1.0f : dice.between(0.4f, 0.75f)) * dice.between(7, 12);
-      const Quat turn = Quat::around(Vec3(dice.between(-1, 1), 0, dice.between(-1, 1)).normalize(), k == 0 ? 0.15f : dice.between(0.3f, 0.7f));
-      Model &one = put(gem, foot + Vec3((k - 1.5f) * 1.8f, size * 0.55f, dice.between(-2, 2)), turn, "pha lê");
-      one.scale = Vec3(size * 0.42f, size, size * 0.42f);
+    const bool clear = dice.next() < 0.3f;
+    for (int k = 0; k < 6; k++) {
+      const float size = (k == 0 ? 1.25f : dice.between(0.35f, 0.8f)) * dice.between(8, 13);
+      const Quat turn = Quat::around(Vec3(dice.between(-1, 1), 0, dice.between(-1, 1)).normalize(), k == 0 ? 0.15f : dice.between(0.3f, 0.75f));
+      Model &one = put(gem, foot + Vec3((k - 2.5f) * 1.5f, size * 0.5f, dice.between(-2.5f, 2.5f)), turn, "pha lê");
+      one.scale = Vec3(size * 0.38f, size, size * 0.38f);
       one.color = hue;
       one.castsShadow = false;
       if (clear) {
         one.refraction = 1.5f;
         one.glow = 0.25f;
       } else {
-        one.glow = 0.62f;
+        one.glow = 0.7f;
         one.gloss = 0.5f;
       }
     }
     if (static_cast<int>(s / 46) % 2 == 0)
-      lamp(foot + Vec3(0, 11, 0), hue, 26, 0.9f);
+      lamp(foot + Vec3(0, 14, 0), hue, 32, 1.1f);
   }
-  // cổng đá thiên nhiên bắc qua khe
-  Texture rough = paintGround({230, 222, 214}, 9);
-  rough.setReliefFromImage(5);
-  Builder stone;
-  stone.tile = 9;
+  // vòm đá thiên nhiên bắc qua khe
   for (const float at : {0.12f, 0.27f, 0.5f, 0.77f, 0.9f}) {
     const float s = at * length;
     const Track::Lane lane = track.at(s);
     if (track.isInLoop(s))
       continue;
-    const Vec3 across = Vec3(lane.right.x, 0, lane.right.z).normalize();
-    stone.color = {206, 120, 78};
-    stone.arch(lane.place - across * 21 - Vec3(0, 5, 0), lane.place + across * 21 - Vec3(0, 5, 0), 7, 10, 12);
-    for (int k = 0; k < 6; k++)
-      stone.rock(lane.place + across * ((k % 2 ? 1 : -1) * dice.between(21, 27)) + Vec3(dice.between(-4, 4), dice.between(-12, 6), dice.between(-4, 4)), Vec3(12, 14, 12), 40 + k + static_cast<uint32_t>(s));
+    const Vec3 across = Vec3(lane.right.x, 0, lane.right.z).normalize(), ahead = Vec3(lane.forward.x, 0, lane.forward.z).normalize();
+    Mesh arch;
+    arch.smooth = true;
+    arch.textures = stone;
+    std::vector<Vec3> points;
+    std::vector<float> radii;
+    const float reach = dice.between(27, 33), top = dice.between(21, 27), slant = dice.between(-9, 9);
+    for (int k = 0; k <= 14; k++) {
+      const float angle = PI * k / 14;
+      points.push_back(lane.place + across * (-std::cos(angle) * reach) + Vec3(0, std::sin(angle) * top - 9, 0) + ahead * (slant * std::cos(angle)) +
+                       Vec3(dice.between(-1, 1), dice.between(-1, 1), dice.between(-1, 1)));
+      radii.push_back((3.4f + 5.5f * std::pow(std::abs(std::cos(angle)), 1.5f)) * dice.between(0.85f, 1.18f));
+    }
+    addLimb(arch, points, radii, 11, 7, {224, 136, 92});
+    put(std::make_shared<Mesh>(std::move(arch)), Vec3(), {}, "vòm đá").matter = Matter::STONE;
   }
-  put(stone.build(onePicture(std::move(rough))), Vec3(), {}, "cổng đá").matter = Matter::STONE;
+  // đá tảng lăn dưới đáy khe và nằm trên các bậc
+  std::vector<std::shared_ptr<Mesh>> boulders;
+  for (int i = 0; i < 6; i++)
+    boulders.push_back(makeBoulder(810 + i, Vec3(1, 0.85f, 0.9f), stone, i % 2 ? Color{216, 126, 84} : Color{186, 98, 72}));
+  for (int i = 0; i < 150; i++) {
+    const Track::Lane lane = track.at(dice.between(0, length));
+    const Vec3 place = lane.place + Vec3(lane.right.x, 0, lane.right.z).normalize() * ((i % 2 ? 1 : -1) * dice.between(14, 75));
+    if (field->at(place.x, place.z).away < 15)
+      continue;
+    const float size = dice.between(1.6f, 6.5f);
+    Model &one = put(boulders[i % 6], Vec3(place.x, landAt(place.x, place.z) + size * 0.2f, place.z), Quat::around(Vec3(dice.between(-1, 1), 1, dice.between(-1, 1)).normalize(), dice.between(0, 6)), "đá");
+    one.scale = Vec3(size, size, size);
+    one.matter = Matter::STONE;
+  }
+  // thác nước đổ từ vách
+  std::vector<Texel> falling;
+  for (int y = 0; y < 64; y++)
+    for (int x = 0; x < 64; x++) {
+      // sợi nước kéo dài theo chiều rơi, hai mép tơi ra
+      const float thread = 0.6f * Land::noise(x * 0.42f, 3 + std::sin(y * 2 * PI / 64) * 0.4f, 351) + 0.4f * Land::noise(x * 1.0f, 9 + std::sin(y * 4 * PI / 64) * 0.7f, 352);
+      const float clump = 0.5f + 0.5f * std::sin(y * 6 * PI / 64 + 5 * Land::noise(x * 0.2f, 1, 353)), edge = smoothStep((std::min)(x, 63 - x) / 15.0f);
+      const float body = std::clamp(thread * 1.1f + 0.35f * clump - 0.1f, 0.0f, 1.0f);
+      falling.push_back({mixColor({150, 196, 226}, {255, 255, 255}, body), static_cast<uint8_t>(235 * edge * smoothStep((body - 0.12f) / 0.4f))});
+    }
+  const Pictures curtain = onePicture(Texture(64, std::move(falling)));
+  int falls = 0;
+  for (float s = 120; s < length && falls < 7; s += 36) {
+    const Track::Lane lane = track.at(s);
+    const Vec3 across = Vec3(lane.right.x, 0, lane.right.z).normalize() * (falls % 2 ? 1.0f : -1.0f), along = Vec3(0, 1, 0) * across;
+    if (track.isInLoop(s) || dice.next() < 0.55f)
+      continue;
+    // Dò theo vách: ở mỗi độ cao, vách nằm cách đường bao xa. Nước bám theo đó mà rơi.
+    std::vector<Vec3> path;
+    float out = 14;
+    for (float up = -20; up < 60; up += 2) {
+      const float y = lane.place.y + up;
+      while (out < 64 && landAt(lane.place.x + across.x * out, lane.place.z + across.z * out) < y)
+        out += 0.8f;
+      if (out >= 64)
+        break; // hết vách, đây là mép trên
+      path.push_back(Vec3(lane.place.x, y, lane.place.z) + across * (out - 1.4f));
+    }
+    if (path.size() < 16)
+      continue;
+    for (int round = 0; round < 2; round++) // nước không gấp khúc theo từng gờ đá
+      for (size_t k = 1; k + 1 < path.size(); k++)
+        path[k] = path[k] * 0.5f + (path[k - 1] + path[k + 1]) * 0.25f;
+    Mesh sheet;
+    sheet.textures = curtain;
+    const float half = dice.between(2.2f, 4.2f);
+    for (size_t k = 0; k + 1 < path.size(); k++) {
+      const Vec3 a = path[k] - along * half, b = path[k] + along * half, c = path[k + 1] + along * half, d = path[k + 1] - along * half;
+      strip(sheet, a, b, c, d, 0, 1, k * 0.2f, (k + 1) * 0.2f, {255, 255, 255});
+      strip(sheet, b, a, d, c, 1, 0, k * 0.2f, (k + 1) * 0.2f, {255, 255, 255});
+    }
+    const Vec3 lip = path.front();
+    const float bottom = lip.y;
+    Model &water = put(std::make_shared<Mesh>(std::move(sheet)), Vec3(), {}, "thác nước");
+    water.glow = 0.22f;
+    water.castsShadow = false;
+    water.matter = Matter::WATER;
+    cascades.push_back({&water, water.mesh->cornerUVs, path[path.size() / 2]});
+    Particles &mistCloud = sprays.emplace_back(Particles::smoke(), static_cast<uint32_t>(falls + 1));
+    mistCloud.settings.rate = 16;
+    mistCloud.settings.area = 4;
+    mistCloud.settings.sizeStart = 1.2f;
+    mistCloud.settings.sizeEnd = 4.5f;
+    mistCloud.settings.colorStart = mistCloud.settings.colorEnd = {244, 236, 232};
+    mistCloud.settings.alphaStart = 0.32f;
+    mistCloud.position = Vec3(lip.x, bottom + 5, lip.z) - across * 2;
+    scene.addParticles(&mistCloud);
+    falls++;
+  }
   // trụ đỡ
   Builder piers;
-  piers.color = {120, 84, 76};
+  piers.color = {146, 102, 88};
   for (float s = 0; s < length; s += 52) {
     const Track::Lane lane = track.at(s);
     if (lane.up.y > 0.7f && !track.isInLoop(s))
-      piers.tube(lane.place - Vec3(0, 30, 0), 2.4f, 1.6f, 28.8f, 7);
+      piers.tube(lane.place - Vec3(0, 34, 0), 2.4f, 1.6f, 32.8f, 9);
   }
   put(piers.build(), Vec3(), {}, "trụ đỡ").matter = Matter::STONE;
-  // đá lơ lửng
-  for (int i = 0; i < 16; i++) {
-    const float s = dice.between(0, length);
-    const Track::Lane lane = track.at(s);
-    Builder rock;
-    rock.color = {188, 110, 78};
-    const float size = dice.between(4, 11);
-    rock.rock(Vec3(), Vec3(size, size * 0.8f, size), 700 + i);
-    const Vec3 home = lane.place + lane.right * ((i % 2 ? 1 : -1) * dice.between(24, 50)) + Vec3(0, dice.between(22, 50), 0);
-    Model &one = put(rock.build(), home, {}, "đá lơ lửng");
-    one.matter = Matter::STONE;
-    drifts.push_back({&one, home, Vec3(dice.between(-1, 1), 1, dice.between(-1, 1)).normalize(), dice.between(0.05f, 0.2f), 2, dice.between(0, 6)});
+  // đảo đá lơ lửng, trên có cây
+  const Pictures bark = barkPicture({150, 110, 90}), leaves = leafPictures();
+  TreeStyle style;
+  style.height = 7;
+  style.leaf = {150, 60, 40};
+  style.tip = {255, 170, 80};
+  style.spread = 0.5f;
+  style.bare = 0.2f;
+  style.detail = 1;
+  const TreeShape tree = makeTree(9, style, bark, leaves);
+  for (int i = 0; i < 18; i++) {
+    const Track::Lane lane = track.at(dice.between(0, length));
+    const float size = dice.between(6, 13);
+    const Vec3 home = lane.place + lane.right * ((i % 2 ? 1 : -1) * dice.between(26, 58)) + Vec3(0, dice.between(26, 54), 0);
+    Model &rock = put(boulders[i % 6], home, {}, "đảo lơ lửng");
+    rock.scale = Vec3(size, size * 0.8f, size);
+    rock.matter = Matter::STONE;
+    drifts.push_back({&rock, home, Vec3(0, 1, 0), dice.between(0.02f, 0.06f), 1.6f, dice.between(0, 6)});
+    if (i % 2)
+      continue;
+    for (const auto &mesh : {tree.wood, tree.leaves}) {
+      Model &one = put(mesh, Vec3(0, 0.42f, 0), {}, "cây trên đảo");
+      one.scale = Vec3(1 / size, 1 / (size * 0.8f), 1 / size) * (size / 8);
+      one.translucency = mesh == tree.leaves ? 0.8f : 0.0f;
+      one.attachTo(rock);
+    }
   }
 }
 
@@ -729,40 +883,32 @@ void World::buildSpace() {
 void World::buildSnowDress() {
   Dice dice(31 + twilight);
   const float length = track.getLength();
-  // thông phủ tuyết, gom từng cụm
-  Builder trees;
-  int count = 0;
-  const auto flush = [&] {
-    Model &one = put(trees.build(), Vec3(), {}, "thông");
-    one.matter = Matter::PLANT;
-    one.castsShadow = false;
-    count = 0;
-  };
-  for (float s = 0; s < length; s += 11) {
-    const Track::Lane lane = track.at(s);
-    if (track.isInLoop(s))
+  // rừng thông phủ tuyết trên sườn núi
+  const Pictures bark = barkPicture({128, 104, 96}), needles = needlePicture();
+  std::vector<TreeShape> near, far;
+  for (int i = 0; i < 6; i++) {
+    near.push_back(makePine(60 + i, 11 + i * 1.6f, 0.62f, bark, needles, 2));
+    far.push_back(makePine(80 + i, 12 + i * 1.6f, 0.62f, bark, needles, 1));
+  }
+  for (int i = 0; i < 620; i++) {
+    const Track::Lane lane = track.at(dice.between(0, length));
+    const Vec3 place = lane.place + Vec3(lane.right.x, 0, lane.right.z).normalize() * ((i % 2 ? 1 : -1) * dice.between(17, 130));
+    const float away = field->at(place.x, place.z).away;
+    if (away < 17 || Land::layered(place.x / 45, place.z / 45, 3, 361) < 0.44f) // mọc thành từng khoảnh rừng
       continue;
-    const Vec3 across = Vec3(lane.right.x, 0, lane.right.z).normalize();
-    for (const float side : {-1.0f, 1.0f}) {
-      if (dice.next() < 0.35f)
-        continue;
-      const float out = lane.width / 2 + dice.between(9, 30);
-      const Vec3 flatPlace = lane.place + across * (side * out);
-      if (track.distanceTo(flatPlace) < lane.width / 2 + 7)
-        continue;
-      const Vec3 foot = flatPlace - Vec3(0, 11, 0);
-      const float tall = dice.between(9, 17);
-      trees.color = {84, 66, 60};
-      trees.tube(foot, 0.5f, 0.35f, tall * 0.35f, 5);
-      for (int k = 0; k < 3; k++) {
-        trees.color = k == 2 ? Color{220, 234, 246} : mixColor({40, 92, 84}, {190, 214, 226}, k * 0.3f);
-        trees.tube(foot + Vec3(0, tall * (0.22f + 0.24f * k), 0), tall * (0.26f - 0.06f * k), 0, tall * 0.36f, 7);
-      }
-      if (++count >= 26)
-        flush();
+    const float y = landAt(place.x, place.z), e = 3;
+    if (std::abs(landAt(place.x + e, place.z) - y) + std::abs(landAt(place.x, place.z + e) - y) > 5)
+      continue;
+    const TreeShape &shape = (away < 42 ? near : far)[i % 6];
+    const float size = dice.between(0.7f, 1.3f);
+    const Quat turn = Quat::around(Vec3(0, 1, 0), dice.between(0, 6));
+    for (const auto &mesh : {shape.wood, shape.leaves}) {
+      Model &one = put(mesh, Vec3(place.x, y - 0.3f, place.z), turn, "thông");
+      one.scale = Vec3(size, size, size);
+      one.matter = Matter::PLANT;
+      one.castsShadow = away < 34;
     }
   }
-  flush();
   // hang băng: vòm kính xanh trùm lên đường
   const auto gem = makeCrystal(0.5f, 2, 6);
   for (const float at : {0.2f, 0.52f, 0.83f}) {
@@ -870,9 +1016,9 @@ void World::setSky() {
     sky.toSun = heading(0.6f, twilight ? 0.16f : 0.34f);
     sky.sunColor = {255, 226, 160};
     light = twilight ? Vec3(1.15f, 0.62f, 0.36f) : Vec3(1.12f, 0.84f, 0.58f);
-    above = twilight ? Vec3(0.44f, 0.34f, 0.44f) : Vec3(0.46f, 0.44f, 0.50f);
+    above = twilight ? Vec3(0.46f, 0.38f, 0.60f) : Vec3(0.48f, 0.52f, 0.72f);
     below = Vec3(0.32f, 0.21f, 0.18f);
-    fogStart = 120, fogEnd = 560, mist = 0.06f;
+    fogStart = 160, fogEnd = 1000, mist = 0.05f;
     break;
   case 2:
     sky.horizon = twilight ? Color{26, 14, 48} : Color{10, 14, 34};
@@ -892,12 +1038,43 @@ void World::setSky() {
     sky.stars = 0.9f;
     toLight = heading(-0.5f, 0.75f);
     sky.toSun = heading(-0.5f, 0.4f) * -1;
-    light = Vec3(0.36f, 0.46f, 0.62f);
-    above = Vec3(0.26f, 0.38f, 0.46f);
-    below = Vec3(0.18f, 0.24f, 0.36f);
-    fogStart = 90, fogEnd = 480, mist = 0.03f;
+    light = Vec3(0.62f, 0.74f, 0.98f);
+    above = Vec3(0.28f, 0.40f, 0.54f);
+    below = Vec3(0.20f, 0.27f, 0.42f);
+    fogStart = 140, fogEnd = 950, mist = 0.02f;
   }
+  sky.smooth = true;
+  sky.clouds = clouds;
+  sky.ridges = ridges;
+  switch (world) {
+  case 0:
+    sky.cloudLit = twilight ? Color{255, 140, 150} : Color{124, 84, 170};
+    sky.cloudDark = twilight ? Color{84, 44, 104} : Color{26, 22, 56};
+    break;
+  case 1:
+    sky.cloudLit = twilight ? Color{255, 176, 128} : Color{255, 232, 206};
+    sky.cloudDark = twilight ? Color{140, 78, 120} : Color{168, 136, 164};
+    sky.ridgeLit = {232, 132, 96};
+    sky.ridgeDark = {116, 60, 88};
+    break;
+  case 2: // tinh vân
+    sky.cloudBelow = true;
+    sky.cloudSize = 1.7f;
+    sky.cloudLit = twilight ? Color{70, 130, 220} : Color{190, 80, 170};
+    sky.cloudDark = twilight ? Color{40, 24, 96} : Color{34, 30, 90};
+    break;
+  default:
+    sky.cloudLit = {120, 168, 196};
+    sky.cloudDark = {26, 44, 84};
+    sky.ridgeLit = {150, 184, 224};
+    sky.ridgeDark = {34, 50, 92};
+  }
+  skyNow = sky;
   render.setSky(sky);
+  // sương đọng: trên mặt biển, dưới đáy khe, dưới thung lũng tuyết
+  const float densities[] = {0.0022f, 0.0035f, 0, 0.0042f}, thicks[] = {16, 13, 1, 17};
+  render.setLowFog(world == 0 ? 2 : low.y - (world == 1 ? 16 : 14), thicks[world], letters ? 0 : densities[world]);
+  render.setSunHaze(letters ? 0.1f : world == 1 ? 0.9f : world == 0 && twilight ? 0.6f : 0.15f);
   shader.getDistantLight().setDir(toLight);
   shader.getDistantLight().setColor(light);
   shader.getDistantLight().setIntensity(1);
@@ -909,6 +1086,24 @@ void World::setSky() {
 void World::update(float seconds, const Vec3 &eye) {
   clock += seconds;
   engine.render.setMist(engine.render.drawsLetters() || world == 2 ? 0.0f : world == 1 ? 0.06f : 0.04f);
+  skyNow.cloudX = clock * 0.0024f;
+  skyNow.cloudZ = clock * 0.0011f;
+  if (world != 2)
+    engine.render.setSky(skyNow);
+  if (!engine.render.isLive())
+    for (Cascade &one : cascades) { // trượt toạ độ ảnh là thấy nước rơi
+      const Vec3 d = one.place - eye;
+      if (Vec3::multi(d, d) > 240 * 240)
+        continue;
+      const float slide = std::fmod(clock * 1.9f, 1.0f);
+      for (size_t i = 0; i < one.home.size(); i++)
+        one.model->mesh->cornerUVs[i].y = one.home[i].y + slide;
+    }
+  for (Particles &one : sprays) {
+    const Vec3 d = one.position - eye;
+    one.emitting = Vec3::multi(d, d) < 200 * 200;
+    one.update(seconds);
+  }
   if (water) {
     water->position.x = std::floor(eye.x / waterCell) * waterCell + std::fmod(clock * 1.2f, waterCell);
     water->position.z = std::floor(eye.z / waterCell) * waterCell;
@@ -954,6 +1149,24 @@ void World::update(float seconds, const Vec3 &eye) {
     } else {
       padModels[i]->glow = 1.3f + 0.7f * std::sin(clock * 9 + i);
     }
+  }
+  if (world == 0) { // mưa đêm: vệt mưa rơi quanh camera
+    const Vec3 fall(0.8f, -9, 0.4f);
+    Mesh &mesh = *rain.mesh;
+    mesh.vertices.clear();
+    mesh.indices.clear();
+    for (uint32_t i = 0; i < 170; i++) {
+      const float seedX = Land::chance(i * 7 + 1), seedZ = Land::chance(i * 7 + 2), seedY = Land::chance(i * 7 + 3), box = 34;
+      const auto wrapped = [&](float v, float centre) { return centre - box / 2 + (v - std::floor(v / box) * box); };
+      const Vec3 top(wrapped(seedX * box - eye.x + clock * 6, 0) + eye.x, wrapped(seedY * box - clock * 62 - eye.y, 0) + eye.y, wrapped(seedZ * box - eye.z, 0) + eye.z);
+      const Vec3 toEye = (eye - top).normalize(), side = (fall * toEye).normalize() * 0.022f, tail = top - fall * 0.16f;
+      const uint32_t k = static_cast<uint32_t>(mesh.vertices.size());
+      for (const Vec3 &p : {top - side, top + side, tail + side, tail - side})
+        mesh.vertices.emplace_back(p, toEye);
+      for (const uint32_t n : {0u, 1u, 2u, 0u, 2u, 3u, 0u, 2u, 1u, 0u, 3u, 2u})
+        mesh.indices.push_back(k + n);
+    }
+    mesh.cornerUVs.assign(mesh.indices.size(), Vec2(0, 0));
   }
   air.position = eye + Vec3(0, 3, 0);
   air.update(seconds);

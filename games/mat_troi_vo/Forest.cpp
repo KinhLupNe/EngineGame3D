@@ -1,5 +1,6 @@
 #include "games/mat_troi_vo/Forest.h"
 #include "engine/render/DayCycle.h"
+#include "engine/render/GpuTracer.h"
 
 // x, z, và nửa bề rộng của lối đi tại đó (nằm ở y)
 static const Vec3 PATH[] = {{0, 6, 12},     {0, 5, -10},     {8, 8.5f, -30}, {2, 5, -43},   {-2, 4.5f, -52}, {-5, 5, -60},
@@ -44,7 +45,10 @@ float Forest::groundAt(float x, float z) const {
   const float fromStream = std::abs(z - streamAt(x));
   const float valley = smoothStep((fromStream - 5.2f) / 4); // dọc suối là thung lũng, không có đồi
   float y = wave(x, z) * (0.35f + 0.65f * smoothStep(out / 5));
-  y += (9.5f * (1 - std::exp(-out / 4.4f)) + 1.3f * smoothStep(out / 6) * std::sin(x * 0.31f) * std::cos(z * 0.27f)) * valley;
+  // sườn đồi bị nước bào, chỗ thoai thoải chỗ gãy thành bậc đá
+  float hill = 9.8f * (1 - std::exp(-out / 4.4f)) + smoothStep(out / 5) * (7.5f * Land::eroded(x / 21, z / 21, 5, 4) - 2.6f);
+  hill += (Land::terraced(hill, 2.9f, 0.85f) - hill) * smoothStep((Land::layered(x / 15, z / 15, 2, 12) - 0.5f) * 5) * smoothStep(out / 3);
+  y += hill * valley;
   // sân tàn tích và sân trùm thì bằng phẳng
   const auto level = [&](float cx, float cz, float reach) {
     const float away = std::sqrt((x - cx) * (x - cx) + (z - cz) * (z - cz));
@@ -57,7 +61,8 @@ float Forest::groundAt(float x, float z) const {
   return y;
 }
 
-Forest::Forest(Realm &realm) : realm(realm) {
+Forest::Forest(Realm &realm)
+  : realm(realm), clouds(std::make_shared<CloudMap>(12, 0.5f, 0.38f + PI)), ridges(std::make_shared<RidgeMap>(5, 0.22f, 0.8f, 0.38f + PI)) {
   ballMesh = std::make_shared<Mesh>(Mesh::createSphere(1, 20));
   gemMesh = makeCrystal(0.5f, 2);
   arenaCenter = onGround(10, -128);
@@ -68,13 +73,13 @@ Forest::Forest(Realm &realm) : realm(realm) {
   chestPlace = onGround(21, streamAt(21) + 4.1f, 0.05f);
   buildGround();
   buildTrees();
-  buildGrass();
   buildStream();
   buildRuins();
   buildPuzzle();
   buildArena();
   addShrine(onGround(-3.2f, -8), 0.6f);
   addShrine(onGround(-8.6f, -97), 0.9f);
+  buildGrass(); // sau cùng, để biết chỗ nào đã có đồ mà chừa ra
 
   using Who = Spawn::Who;
   spawns = {{Who::MINION, onGround(9.5f, -31), 0.4f, 0},
@@ -171,157 +176,249 @@ Model &Forest::piece(const std::string &name, const Vec3 &place, float yaw, floa
   return one;
 }
 
-void Forest::buildGround() {
-  Texture soil = paintTexture(128, [](int x, int y) {
-    Dice speck(x * 7919 + y * 104729 + 9);
-    speck.next();
-    const float turf = 0.5f + 0.25f * std::sin(x * 2 * PI / 32 + 2 * std::sin(y * 2 * PI / 64)) * std::sin(y * 2 * PI / 32) + 0.25f * std::sin((x + y) * 2 * PI / 16);
-    return shade({255, 255, 255}, 0.66f + 0.16f * turf + 0.18f * speck.next());
-  });
-  soil.setReliefFromImage(2.2f);
-  const Pictures picture = onePicture(std::move(soil));
+// Màu đất tại một chỗ: cỏ, lối mòn, lá rụng, đá, cát ven suối. Cỏ mọc ở đó cũng nhuộm gốc theo màu này.
+Color Forest::soilAt(const LandPoint &p) const {
+  const float gap = pathGap(p.x, p.z), stream = std::abs(p.z - streamAt(p.x));
+  const float patch = Land::layered(p.x / 8, p.z / 8, 4, 51), fine = Land::layered(p.x * 1.7f, p.z * 1.7f, 3, 52);
+  Color turf = mixColor({62, 116, 46}, {138, 168, 70}, std::clamp(patch * 1.5f - 0.3f, 0.0f, 1.0f));
+  turf = shade(turf, 0.78f + 0.44f * fine);
+  Color dirt = mixColor({132, 106, 82}, {200, 174, 140}, std::clamp(fine * 0.7f + patch * 0.6f - 0.25f, 0.0f, 1.0f));
+  // mép lối mòn lởm chởm chứ không thẳng băng
+  const float trodden = smoothStep((-gap - 1.3f + (Land::layered(p.x / 2.3f, p.z / 2.3f, 3, 53) - 0.5f) * 5) / 1.3f);
+  Color color = mixColor(turf, dirt, trodden * 0.92f);
+  uint32_t number;
+  float edge;
+  if (trodden > 0.3f && Land::cells(p.x * 2.1f, p.z * 2.1f, 54, number, &edge) < 0.20f + 0.22f * Land::chance(number) && Land::chance(number + 1) < 0.4f)
+    color = mixColor({146, 136, 124}, {196, 184, 166}, Land::chance(number + 2)); // sỏi
+  // vách đá lộ ra ở chỗ dốc
+  const float steep = smoothStep((0.70f - p.normal.y + 0.10f * (fine - 0.5f)) / 0.14f);
+  if (steep > 0) {
+    const float layer = Land::layered(p.x * 0.3f, p.y * 1.5f + p.z * 0.2f, 4, 55);
+    color = mixColor(color, mixColor(mixColor({112, 104, 104}, {188, 174, 156}, layer), turf, 0.45f * smoothStep((patch - 0.35f) * 4)), steep);
+  }
+  // lá rụng, dày hơn trên sườn đồi
+  const float litter = smoothStep((gap + 3) / 6) * smoothStep((Land::layered(p.x / 5, p.z / 5, 3, 56) - 0.36f) * 4) * (1 - steep);
+  if (Land::cells(p.x * 4.3f, p.z * 4.3f, 57, number) < 0.34f && Land::chance(number) < 0.62f * litter) {
+    static const Color FALLEN[] = {{206, 122, 44}, {176, 74, 40}, {214, 164, 62}, {138, 84, 48}};
+    color = shade(FALLEN[number % 4], 0.8f + 0.35f * Land::chance(number + 3));
+  }
+  // ven suối: cát ướt, sẫm dần xuống nước
+  const float sand = smoothStep((4.6f - stream + (fine - 0.5f) * 2) / 1.4f);
+  color = mixColor(color, shade(mixColor({150, 128, 98}, {186, 166, 130}, fine), stream < 3 ? 0.62f : 0.9f), sand);
+  return shade(color, (1 - 0.42f * (std::max)(0.0f, p.hollow)) * (1 + 0.16f * (std::max)(0.0f, -p.hollow)));
+}
 
-  const float cell = 1.5f;
-  const int CHUNK = 12;
-  const float left = -48, back = 27;
-  const int columns = 72, rows = 128; // 108 x 192 mét
-  const auto normalAt = [&](float x, float z) {
-    const float e = 0.4f;
-    return Vec3(groundAt(x - e, z) - groundAt(x + e, z), 2 * e, groundAt(x, z - e) - groundAt(x, z + e)).normalize();
+void Forest::buildGround() {
+  LandSpec land;
+  land.height = [this](float x, float z) { return groundAt(x, z); };
+  land.detail = [this](float x, float z) {
+    const float gap = pathGap(x, z);
+    float y = 0.10f * Land::layered(x * 1.1f, z * 1.1f, 4, 61) + 0.05f * Land::noise(x * 6, z * 6, 62);
+    uint32_t number;
+    if (gap < 1) // sỏi trên lối đi
+      if (const float d = Land::cells(x * 2.1f, z * 2.1f, 54, number), r = 0.20f + 0.22f * Land::chance(number); d < r && Land::chance(number + 1) < 0.4f)
+        y += 0.09f * std::sqrt(1 - d / r);
+    return y;
   };
-  Dice dice(12);
-  for (int cz = 0; cz < rows; cz += CHUNK)
-    for (int cx = 0; cx < columns; cx += CHUNK) {
-      auto mesh = std::make_shared<Mesh>();
-      mesh->smooth = true;
-      mesh->textures = picture;
-      const int wide = (std::min)(CHUNK, columns - cx), deep = (std::min)(CHUNK, rows - cz);
-      for (int j = 0; j <= deep; j++)
-        for (int i = 0; i <= wide; i++) {
-          const float x = left + (cx + i) * cell, z = back - (cz + j) * cell;
-          mesh->vertices.emplace_back(Vec3(x, groundAt(x, z), z), normalAt(x, z));
-        }
-      const auto at = [&](int i, int j) { return static_cast<uint32_t>(j * (wide + 1) + i); };
-      float nearest = 1e9f;
-      for (int j = 0; j < deep; j++)
-        for (int i = 0; i < wide; i++) {
-          const bool flip = (i + j) % 2; // chéo so le nên không thấy kẻ sọc
-          const uint32_t a = at(i, j), b = at(i + 1, j), c = at(i + 1, j + 1), d = at(i, j + 1);
-          const uint32_t two[2][3] = {{a, b, flip ? d : c}, {flip ? b : a, c, d}};
-          for (const auto &corner : two) {
-            Vec3 middle;
-            for (const uint32_t k : corner) {
-              const Vec3 &p = mesh->vertices[k].positon;
-              mesh->indices.push_back(k);
-              mesh->cornerUVs.emplace_back(p.x / 3, -p.z / 3);
-              middle = middle + p * (1 / 3.0f);
-            }
-            const float gap = pathGap(middle.x, middle.z), stream = std::abs(middle.z - streamAt(middle.x));
-            nearest = (std::min)(nearest, gap);
-            // giữa đường là đất nâu, hai bên cỏ, trên đồi lá rụng, dưới suối là cát sỏi
-            const float trodden = smoothStep((-gap - 1.2f) / 2.5f) * 0.8f;
-            Color color = mixColor({104, 132, 58}, {150, 108, 52}, smoothStep((gap - 1) / 8));
-            color = mixColor(color, {142, 108, 74}, trodden);
-            color = mixColor(color, {150, 138, 116}, smoothStep((4.2f - stream) / 1.6f));
-            mesh->triangleColors.push_back(shade(color, dice.between(0.88f, 1.08f)));
-          }
-        }
-      const uint32_t base = static_cast<uint32_t>(ground.vertices.size());
-      ground.vertices.insert(ground.vertices.end(), mesh->vertices.begin(), mesh->vertices.end());
-      for (const uint32_t k : mesh->indices)
-        ground.indices.push_back(base + k);
-      if (nearest < 24) // xa lối đi quá thì cây che hết, khỏi vẽ
-        put(mesh, Vec3(), {}, "đất").matter = Matter::PLANT;
-    }
-  solid(Shape::triangles(ground), Vec3());
+  land.paint = [this](const LandPoint &p) { return soilAt(p); };
+  land.left = -48;
+  land.near = -165;
+  land.width = 108;
+  land.deep = 192;
+  land.chunk = 16;
+  land.cell = 1.14f;
+  land.pixels = 128;
+  land.bump = 1.25f;
+  land.cliff = onePicture(paintCliff(63, {{124, 116, 112}, {168, 156, 142}, {138, 128, 126}, {184, 172, 152}, {112, 108, 112}, {156, 142, 128}}, {112, 142, 58}, 0.9f));
+  land.cliffSlope = 0.62f;
+  land.cliffWide = land.cliffTall = 11;
+  land.keep = [this](const Vec3 &center, float reach) { return pathGap(center.x, center.z) < 15 + reach; };
+  for (LandChunk &chunk : buildLand(land)) {
+    Model &one = put(chunk.mesh, Vec3(), {}, "đất");
+    one.matter = Matter::PLANT;
+    if (pathGap(chunk.center.x, chunk.center.z) < 18) // chỗ người đi tới được thì mới cần va chạm
+      solid(Shape::triangles(*chunk.mesh), Vec3());
+  }
 }
 
 void Forest::buildTrees() {
-  const Pictures bark = onePicture(paintBark({150, 116, 92})), leafPicture = onePicture(paintLeaves());
-  static const Color TONES[] = {{236, 150, 52}, {214, 96, 44}, {196, 178, 62}, {128, 160, 62}, {240, 184, 70}, {182, 66, 48}};
-  std::vector<TreeShape> shapes;
-  for (int i = 0; i < 6; i++)
-    shapes.push_back(makeTree(40 + i * 7, 9.5f + i % 3 * 1.6f, TONES[i], bark, leafPicture));
+  const Pictures bark = barkPicture({172, 138, 112}), leafPicture = leafPictures();
+  struct Tone {
+    Color leaf, tip;
+  };
+  static const Tone TONES[] = {{{150, 74, 26}, {255, 176, 66}}, {{128, 40, 26}, {244, 110, 48}}, {{104, 104, 34}, {240, 206, 84}}, {{58, 84, 34}, {176, 184, 74}}, {{140, 88, 24}, {255, 214, 96}}, {{110, 30, 34}, {226, 84, 62}}};
+  std::vector<TreeShape> near, far;
+  for (int i = 0; i < 9; i++) {
+    TreeStyle style;
+    style.leaf = TONES[i % 6].leaf;
+    style.tip = TONES[i % 6].tip;
+    style.height = 10.5f + (i * 5 % 4) * 1.5f;
+    style.spread = 0.36f + 0.03f * (i % 4);
+    style.bare = 0.30f + 0.04f * (i % 3);
+    near.push_back(makeTree(40 + i * 7, style, bark, leafPicture));
+    style.detail = 1;
+    far.push_back(makeTree(140 + i * 7, style, bark, leafPicture));
+  }
+  const auto plant = [&](const TreeShape &shape, const Vec3 &foot, float size, float turn, bool blocks) {
+    const Quat how = Quat::around(Vec3(0, 1, 0), turn);
+    Model &wood = put(shape.wood, foot, how, "thân cây");
+    wood.scale = Vec3(size, size, size);
+    wood.matter = Matter::WOOD;
+    Model &leaves = put(shape.leaves, foot, how, "tán lá");
+    leaves.scale = wood.scale;
+    leaves.matter = Matter::PLANT;
+    leaves.translucency = 0.85f;
+    if (blocks)
+      solid(Shape::cylinder(shape.thick * 1.15f * size, 6), foot + Vec3(0, 2.6f, 0));
+  };
 
   Dice dice(2026);
   std::vector<Vec3> taken;
   int planted = 0;
-  for (int tries = 0; tries < 6000 && planted < 150; tries++) {
-    const float x = dice.between(-42, 52), z = dice.between(-158, 20);
+  for (int tries = 0; tries < 9000 && planted < 140; tries++) {
+    const float x = dice.between(-44, 54), z = dice.between(-160, 22);
     const float gap = pathGap(x, z), stream = std::abs(z - streamAt(x));
     // một ít mọc sát lối đi cho nắng xiên qua, còn lại phủ sườn đồi
-    if (gap < 0.9f || gap > 17 || stream < 5.5f)
+    if (gap < 0.9f || gap > 19 || stream < 6.0f)
       continue;
-    const float room = gap < 5 ? 4.6f : 5.6f;
+    if (gap < 3 && dice.next() < 0.6f)
+      continue; // chừa khoảng trống cho nắng rọi xuống lối đi
+    const float room = gap < 5 ? 6.8f : 6.2f;
     if (std::any_of(taken.begin(), taken.end(), [&](const Vec3 &p) { return (p.x - x) * (p.x - x) + (p.z - z) * (p.z - z) < room * room; }))
       continue;
     taken.emplace_back(x, 0, z);
     planted++;
-    const size_t which = static_cast<size_t>(dice.between(0, 5.99f));
-    const float size = dice.between(0.8f, 1.25f);
-    const Vec3 foot = onGround(x, z);
-    const Quat turn = Quat::around(Vec3(0, 1, 0), dice.between(0, 2 * PI));
-    for (const auto &mesh : {shapes[which].wood, shapes[which].leaves}) {
-      Model &one = put(mesh, foot, turn, "cây");
-      one.scale = Vec3(size, size, size);
-      one.matter = mesh == shapes[which].wood ? Matter::WOOD : Matter::PLANT;
-    }
-    if (gap < 9)
-      solid(Shape::cylinder(shapes[which].thick * 1.15f * size, 6), foot + Vec3(0, 2.6f, 0));
+    const size_t which = static_cast<size_t>(dice.between(0, 8.99f));
+    plant(gap < 7 ? near[which] : far[which], onGround(x, z), dice.between(0.78f, 1.22f), dice.between(0, 2 * PI), gap < 9);
   }
 
-  // đá tảng rải rác
-  Texture rough = paintGround({190, 186, 184}, 8);
-  rough.setReliefFromImage(4);
-  for (int i = 0; i < 26; i++) {
-    const float x = dice.between(-22, 28), z = dice.between(-145, 10), gap = pathGap(x, z);
-    if (gap < -0.6f || gap > 5)
+  // bụi rậm lúp xúp dưới chân cây
+  std::vector<TreeShape> bushes;
+  for (int i = 0; i < 4; i++) {
+    TreeStyle style;
+    style.leaf = i % 2 ? Color{52, 78, 34} : Color{96, 66, 30};
+    style.tip = i % 2 ? Color{150, 172, 70} : Color{232, 148, 62};
+    style.height = 1.9f + 0.3f * i;
+    style.spread = 0.62f;
+    style.bare = 0.08f;
+    style.detail = 1;
+    bushes.push_back(makeTree(300 + i, style, bark, leafPicture));
+  }
+  for (int i = 0; i < 260; i++) {
+    const float x = dice.between(-30, 36), z = dice.between(-150, 14), gap = pathGap(x, z);
+    if (gap < 0.2f || gap > 7 || std::abs(z - streamAt(x)) < 4.6f || dice.next() < 0.5f)
       continue;
-    Builder rock;
-    rock.color = {150, 144, 140};
-    const float size = dice.between(0.8f, 2.2f);
-    rock.rock(Vec3(), Vec3(size, size * 0.8f, size * 0.9f), 300 + i);
-    const auto mesh = rock.build();
-    const Vec3 place = onGround(x, z, size * 0.18f);
-    put(mesh, place, {}, "đá").matter = Matter::STONE;
-    solid(Shape::hull(*mesh), place);
+    plant(bushes[static_cast<size_t>(dice.between(0, 3.99f))], onGround(x, z, -0.1f), dice.between(0.6f, 1.15f), dice.between(0, 6), false);
+  }
+
+  // đá tảng phủ rêu, thân cây đổ, nấm sáng
+  const Pictures stone = onePicture(paintRock(7));
+  std::vector<std::shared_ptr<Mesh>> boulders;
+  for (int i = 0; i < 6; i++)
+    boulders.push_back(makeBoulder(500 + i, Vec3(1, 0.72f, 0.88f), stone, {158, 150, 142}, {104, 122, 52}));
+  for (int i = 0; i < 120; i++) {
+    const float x = dice.between(-24, 30), z = dice.between(-148, 12), gap = pathGap(x, z), stream = std::abs(z - streamAt(x));
+    const bool wet = stream < 4.2f && stream > 1.2f;
+    if ((!wet && (gap < 0.2f || gap > 6)) || dice.next() < 0.45f || std::abs(x + 2) + stream < 5)
+      continue;
+    const float size = wet ? dice.between(0.35f, 0.9f) : dice.between(0.5f, 2.4f);
+    const Vec3 place = onGround(x, z, size * 0.12f);
+    const auto &mesh = boulders[static_cast<size_t>(dice.between(0, 5.99f))];
+    const Quat turn = Quat::around(Vec3(0, 1, 0), dice.between(0, 6)) * Quat::around(Vec3(1, 0, 0), dice.between(-0.2f, 0.2f));
+    Model &rock = put(mesh, place, turn, "đá");
+    rock.scale = Vec3(size, size, size);
+    rock.matter = Matter::STONE;
+    rock.gloss = wet ? 0.35f : 0.0f;
+    if (size > 0.7f && gap < 5)
+      solid(Shape::sphere(size * 0.52f), place + Vec3(0, size * 0.05f, 0));
+  }
+  // vách đồi: đá lớn nhô ra từng mảng, chồng lên nhau, đỉnh phủ rêu
+  std::vector<std::shared_ptr<Mesh>> crags;
+  for (int i = 0; i < 7; i++)
+    crags.push_back(makeBoulder(700 + i, Vec3(1.15f, 1.25f, 0.95f), stone, i % 2 ? Color{176, 162, 150} : Color{150, 144, 146}, {110, 132, 56}));
+  int placed = 0;
+  for (int tries = 0; tries < 6000 && placed < 190; tries++) {
+    const float x = dice.between(-26, 32), z = dice.between(-150, 14), gap = pathGap(x, z);
+    if (gap < 0.5f || gap > 10 || std::abs(z - streamAt(x)) < 4.4f)
+      continue;
+    const float e = 0.7f;
+    const Vec3 rise(groundAt(x + e, z) - groundAt(x - e, z), 0, groundAt(x, z + e) - groundAt(x, z - e));
+    const float slope = lengthOf(rise) / (2 * e);
+    if (slope < 1.0f || Land::layered(x / 7, z / 7, 2, 90) < 0.44f) // mọc theo cụm, chừa lại những mảng cỏ
+      continue;
+    const float size = dice.between(1.1f, 2.7f);
+    // tựa lưng vào vách, hơi ngả ra ngoài
+    const Vec3 out = rise.normalize() * -1;
+    Model &rock = put(crags[static_cast<size_t>(dice.between(0, 6.99f))], onGround(x, z, size * 0.05f) - out * (size * 0.28f), Quat::around(Vec3(0, 1, 0), std::atan2(out.x, out.z) + dice.between(-0.5f, 0.5f)) * Quat::around(Vec3(0, 0, 1), dice.between(-0.3f, 0.3f)), "vách đá");
+    rock.scale = Vec3(size, size * dice.between(0.75f, 1.2f), size);
+    rock.matter = Matter::STONE;
+    if (gap < 3)
+      solid(Shape::sphere(size * 0.55f), rock.position);
+    placed++;
+  }
+  for (int i = 0; i < 9; i++) {
+    static const float SPOTS[][3] = {{-6.5f, -20, 0.5f}, {15.5f, -36, 2.0f}, {-7, -46, 1.0f}, {5.5f, -58, 0.2f}, {-18, -66, 1.4f}, {1.8f, -96, 0.6f}, {-11.5f, -106, 2.4f}, {24, -122, 1.1f}, {-4, -122, 2.8f}};
+    const auto &[x, z, turn] = SPOTS[i];
+    Mesh log;
+    log.smooth = true;
+    log.textures = bark;
+    addLimb(log, {Vec3(-2.2f, 0, 0), Vec3(-0.6f, 0.06f, 0.05f), Vec3(1.0f, 0, 0), Vec3(2.3f, -0.05f, 0.1f)}, {0.42f, 0.38f, 0.34f, 0.3f}, 10, 1.3f, {214, 220, 190});
+    put(std::make_shared<Mesh>(std::move(log)), onGround(x, z, 0.2f), Quat::around(Vec3(0, 1, 0), turn), "cây đổ").matter = Matter::WOOD;
+    Builder caps;
+    for (int k = 0; k < 7; k++) {
+      const Vec3 foot = onGround(x + dice.between(-1.8f, 1.8f), z + dice.between(-1.1f, 1.1f));
+      const float size = dice.between(0.07f, 0.17f);
+      caps.color = {214, 236, 214};
+      caps.tube(foot, size * 0.28f, size * 0.22f, size * 1.7f, 6);
+      caps.color = {120, 240, 200};
+      caps.tube(foot + Vec3(0, size * 1.5f, 0), size, size * 0.18f, size * 0.62f, 9);
+    }
+    Model &glow = put(caps.build(), Vec3(), {}, "nấm sáng");
+    glow.glow = 0.55f;
+    glow.castsShadow = false;
   }
 }
 
 void Forest::buildGrass() {
-  const Pictures picture = onePicture(paintGrass());
-  Dice dice(77);
-  const float side = 12;
-  for (float z = 14; z > -150; z -= side)
-    for (float x = -30; x < 36; x += side) {
-      auto mesh = std::make_shared<Mesh>();
-      mesh->smooth = true;
-      mesh->textures = picture;
-      Builder flowers;
-      for (int i = 0; i < 46; i++) {
-        const float px = x + dice.between(0, side), pz = z - dice.between(0, side), gap = pathGap(px, pz);
-        const float stream = std::abs(pz - streamAt(px));
-        const float chance = gap < -3.4f ? 0.12f : gap < 0 ? 0.65f : gap < 6 ? 0.9f : 0.25f;
-        if (dice.next() > chance || stream < 3.4f || gap > 9)
-          continue;
-        const Vec3 foot = onGround(px, pz, -0.05f);
-        const Color tone = mixColor({122, 156, 62}, {206, 160, 74}, dice.next() * 0.8f);
-        addTuft(*mesh, foot, dice.between(0.6f, 1.0f), dice.between(0.35f, 0.72f), dice.between(0, PI), tone);
-        if (dice.next() < 0.14f) { // hoa dại
-          static const Color PETALS[] = {{255, 236, 170}, {214, 150, 255}, {255, 150, 150}};
-          flowers.color = PETALS[static_cast<int>(dice.between(0, 2.99f))];
-          flowers.tube(foot + Vec3(0.2f, dice.between(0.35f, 0.55f), 0.1f), 0.02f, 0.08f, 0.05f, 5);
-        }
-      }
+  const Pictures picture = meadowPictures();
+  Meadow meadow;
+  meadow.ground = [this](float x, float z) { return groundAt(x, z); };
+  meadow.soil = [this](float x, float z) { return soilAt({x, groundAt(x, z), z, Vec3(0, 1, 0), 0}); };
+  meadow.grow = [this](float x, float z) {
+    const float gap = pathGap(x, z), stream = std::abs(z - streamAt(x));
+    float thick = gap < 0 ? smoothStep((gap + 3.4f) / 2.6f) * 0.95f : gap < 9 ? 1.0f : 1 - smoothStep((gap - 9) / 5);
+    thick = (std::max)(thick, 0.05f) * smoothStep((stream - 3.4f) / 0.9f);
+    const auto clear = [&](float cx, float cz, float reach, float left) { // sân đá thì chỉ còn cỏ lưa thưa
+      const float away = std::sqrt((x - cx) * (x - cx) + (z - cz) * (z - cz));
+      thick *= left + (1 - left) * smoothStep((away - reach) / 1.5f);
+    };
+    clear(-6, -72, 10.2f, 0.12f);
+    clear(10, -128, 9, 0.25f);
+    clear(shardPlace.x, shardPlace.z, 3, 0);
+    for (const Shrine &one : shrines)
+      clear(one.place.x, one.place.z, 1.2f, 0);
+    const float e = 0.6f, slope = std::abs(groundAt(x + e, z) - groundAt(x - e, z)) + std::abs(groundAt(x, z + e) - groundAt(x, z - e));
+    return thick * (1 - 0.55f * smoothStep((slope / (2 * e) - 1.0f) / 0.9f)); // vách đá thì cỏ không bám được
+  };
+  meadow.bloom = [](float x, float z) { return smoothStep((Land::layered(x / 6.5f, z / 6.5f, 3, 71) - 0.52f) / 0.12f) * 0.75f; };
+  meadow.fresh = {92, 176, 64};
+  meadow.dry = {214, 206, 96};
+  meadow.tall = 0.52f;
+  const float side = 8;
+  uint32_t seed = 77;
+  for (float z = -150; z < 16; z += side)
+    for (float x = -32; x < 40; x += side) {
+      seed++;
+      if (pathGap(x + side / 2, z + side / 2) > 13)
+        continue;
+      auto mesh = makeMeadow(meadow, x, z, side, 170, seed, picture);
       if (mesh->indices.empty())
         continue;
       Model &one = put(mesh, Vec3(), {}, "cỏ");
       one.castsShadow = false;
       one.matter = Matter::PLANT;
-      patches.push_back({&one, Vec3(x + side / 2, 0, z - side / 2), 46});
-      Model &bloom = put(flowers.build(), Vec3(), {}, "hoa");
-      bloom.castsShadow = false;
-      patches.push_back({&bloom, Vec3(x + side / 2, 0, z - side / 2), 30});
+      one.translucency = 0.45f;
+      patches.push_back({&one, Vec3(x + side / 2, 0, z + side / 2), 34, std::make_shared<Mesh>(*mesh)});
     }
 }
 
@@ -716,8 +813,17 @@ void Forest::updatePuzzle(float seconds) {
 
 void Forest::update(float seconds, const Hero &hero) {
   const Vec3 eye = realm.camera.pos;
-  for (const Patch &patch : patches)
-    patch.model->visible = flatLength(patch.center - eye) < patch.reach + 9;
+  // gió: chỉ thổi mấy mảng cỏ sát người chơi. Lúc dò tia thì thôi, mỗi lần cỏ nhúc nhích là phải gửi lại cho card.
+  windClock += seconds;
+  const bool windy = !realm.engine.render.isLive() && windClock - lastWind > 1 / 31.0f;
+  if (windy)
+    lastWind = windClock;
+  for (const Patch &patch : patches) {
+    const float away = flatLength(patch.center - eye);
+    patch.model->visible = away < patch.reach + 5;
+    if (windy && away < 17)
+      blowMeadow(*patch.model->mesh, *patch.still, realm.clock, 1);
+  }
   for (size_t i = 0; i < waters.size(); i++) // lưới sóng lặp sau mỗi 4 mét
     waters[i].first->position.x = waters[i].second + std::fmod(realm.clock * 0.5f, 4.0f);
 
@@ -789,14 +895,24 @@ void Forest::setLight() {
   const float wake = smoothStep(dawn);
   FragmentShader &shader = render.getShader();
   shader.getDistantLight().setDir(heading(0.38f, 0.5f));
-  shader.getDistantLight().setColor(Vec3(1.12f, 0.66f, 0.34f) * (1 + 0.35f * wake));
-  const Vec3 above = Vec3(0.40f, 0.36f, 0.50f) * (1 + 0.25f * wake);
-  shader.setAmbientLight(AmbientLight(above, Vec3(0.26f, 0.19f, 0.19f)));
+  shader.getDistantLight().setColor(Vec3(1.34f, 1.02f, 0.72f) * (1 + 0.35f * wake));
+  const Vec3 above = Vec3(0.47f, 0.50f, 0.78f) * (1 + 0.25f * wake);
+  shader.setAmbientLight(AmbientLight(above, Vec3(0.28f, 0.24f, 0.26f)));
   Sky sky = render.getSky();
   sky.horizon = mixColor({246, 146, 92}, {255, 196, 120}, wake);
   sky.zenith = mixColor({92, 78, 142}, {116, 128, 196}, wake);
   sky.stars = 0.15f * (1 - wake);
   sky.toSun = heading(0.38f, 0.2f);
   sky.sunColor = {255, 214, 140};
+  sky.smooth = true;
+  sky.clouds = clouds;
+  sky.cloudX = realm.clock * 0.0016f;
+  sky.cloudZ = realm.clock * 0.0009f;
+  sky.cloudSize = 0.9f;
+  sky.cloudLit = mixColor({255, 186, 132}, {255, 220, 170}, wake);
+  sky.cloudDark = mixColor({126, 82, 122}, {150, 126, 160}, wake);
+  sky.ridges = ridges;
+  sky.ridgeLit = {206, 124, 108};
+  sky.ridgeDark = {86, 58, 104};
   render.setSky(sky);
 }

@@ -80,3 +80,37 @@ Vec3 Bloom::at(int x, int y) const {
   const Layer &half = layers[1];
   return half.at((x + 0.5f) * half.width / layers[0].width, (y + 0.5f) * half.height / layers[0].height);
 }
+
+// Chỉ lấy những điểm thật chói ở lớp một phần tư rồi kéo dài ra hai bên, mỗi lượt xa gấp đôi lượt trước
+void Bloom::stretch() {
+  const Layer &from = layers[0];
+  streaks.resize((std::max)(1, from.width / 2), (std::max)(1, from.height / 2));
+  const float stepX = static_cast<float>(from.width) / streaks.width, stepY = static_cast<float>(from.height) / streaks.height;
+  for (int y = 0; y < streaks.height; y++)
+    for (int x = 0; x < streaks.width; x++) {
+      const Vec3 own = from.at((x + 0.5f) * stepX, (y + 0.5f) * stepY);
+      const float top = (std::max)({own.x, own.y, own.z}), over = (std::max)(0.0f, top - 0.45f);
+      streaks.cells[static_cast<size_t>(y) * streaks.width + x] = top > 0 ? own * (over / top) : Vec3();
+    }
+  std::vector<Vec3> line(streaks.width);
+  for (int y = 0; y < streaks.height; y++) {
+    Vec3 *row = &streaks.cells[static_cast<size_t>(y) * streaks.width];
+    for (int reach = 1; reach < streaks.width / 6; reach *= 3) {
+      std::copy(row, row + streaks.width, line.begin());
+      for (int x = 0; x < streaks.width; x++) {
+        Vec3 sum = line[x] * 0.4f;
+        for (const int side : {-reach, reach})
+          if (x + side >= 0 && x + side < streaks.width)
+            sum = sum + line[x + side] * 0.3f;
+        row[x] = sum;
+      }
+    }
+  }
+}
+
+Vec3 Bloom::streakAt(int x, int y) const {
+  if (streaks.width == 0 || layers.empty())
+    return Vec3();
+  const Vec3 light = streaks.at((x + 0.5f) * streaks.width / layers[0].width, (y + 0.5f) * streaks.height / layers[0].height);
+  return Vec3(light.x * 0.75f, light.y * 0.95f, light.z * 1.2f);
+}

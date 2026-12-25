@@ -19,6 +19,8 @@ struct Look {
   // Lớn hơn 0 là thủy tinh, số này là mức bẻ cong ánh sáng: nước 1.33, thủy tinh 1.5, kim cương
   // 2.4. Lúc chơi chỉ thấy trong mờ, chế độ chụp ảnh (F4) mới thấy ánh sáng gãy thật.
   float refraction = 0;
+  // Lá cây, vải mỏng: ngược sáng thì ánh sáng lọt qua làm nó rực lên. 0 là đặc, 1 là trong như lá non.
+  float translucency = 0;
   // Gương thật: vẽ thường mà vẫn soi được cả thứ ngoài khung hình, gương cong thì hình cong theo. Để gloss gần 1.
   // Tốn sức hơn mặt bóng thường nên chỉ đặt cho vài tấm gương.
   bool mirror = false;

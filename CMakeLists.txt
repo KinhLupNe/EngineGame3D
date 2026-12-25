@@ -95,6 +95,7 @@ add_library(engine STATIC
         engine/render/Bloom.cpp
         engine/render/BounceLight.cpp
         engine/render/BoxTree.cpp
+        engine/render/Clouds.cpp
         engine/render/Culling.cpp
         engine/render/DayCycle.cpp
         engine/render/DistantLight.cpp
@@ -153,7 +154,7 @@ add_library(voxel STATIC
 target_link_libraries(voxel PUBLIC engine)
 
 # dựng hình, vẽ ảnh, tạo tiếng và nhạc bằng công thức
-add_library(craft STATIC modules/craft/Plants.cpp modules/craft/Shapes.cpp modules/craft/Synth.cpp)
+add_library(craft STATIC modules/craft/Plants.cpp modules/craft/Shapes.cpp modules/craft/Synth.cpp modules/craft/Terrain.cpp)
 target_link_libraries(craft PUBLIC engine)
 
 # ---------------- games: mỗi game một thư mục, hai file chạy ----------------

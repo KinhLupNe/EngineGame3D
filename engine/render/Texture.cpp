@@ -117,3 +117,31 @@ Slope Texture::slopeAt(float u, float v, int level) const {
   const int y = static_cast<int>(std::floor(v * side)) & (side - 1);
   return relief[level][static_cast<size_t>(side - 1 - y) * side + x];
 }
+
+Texture &Texture::setSoft(bool on) {
+  soft = on;
+  id = nextId();
+  return *this;
+}
+
+Texel Texture::sampleSoft(float u, float v, int level, float &tiltRight, float &tiltUp) const {
+  level = std::clamp(level, 0, static_cast<int>(levels.size()) - 1);
+  const int side = size >> level;
+  const float x = u * side - 0.5f, y = v * side - 0.5f, fx = x - std::floor(x), fy = y - std::floor(y);
+  const int left = static_cast<int>(std::floor(x)), low = static_cast<int>(std::floor(y));
+  float r = 0, g = 0, b = 0, alpha = 0;
+  tiltRight = tiltUp = 0;
+  for (int j = 0; j < 2; j++)
+    for (int i = 0; i < 2; i++) {
+      const float w = (i ? fx : 1 - fx) * (j ? fy : 1 - fy);
+      const size_t at = static_cast<size_t>(side - 1 - ((low + j) & (side - 1))) * side + ((left + i) & (side - 1));
+      const Texel &texel = levels[level][at];
+      r += texel.color.r * w, g += texel.color.g * w, b += texel.color.b * w, alpha += texel.alpha * w;
+      if (!relief.empty()) {
+        tiltRight += relief[level][at].right * w / 127;
+        tiltUp += relief[level][at].up * w / 127;
+      }
+    }
+  const auto part = [](float c) { return static_cast<uint8_t>(c + 0.5f); };
+  return {{part(r), part(g), part(b)}, part(alpha)};
+}

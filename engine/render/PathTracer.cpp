@@ -347,8 +347,12 @@ static inline float strike(const Facet &t, const Ray &ray, float &b, float &c, f
   return dot(t.ac, q) * inverse;
 }
 
-static const Texel &texelOf(const Surface &s, float b, float c) {
+static Texel texelOf(const Surface &s, float b, float c) {
   const float a = 1 - b - c;
+  if (s.texture->isSoft()) {
+    float right, up;
+    return s.texture->sampleSoft(s.uv[0].x * a + s.uv[1].x * b + s.uv[2].x * c, s.uv[0].y * a + s.uv[1].y * b + s.uv[2].y * c, 0, right, up);
+  }
   return s.texture->sample(s.uv[0].x * a + s.uv[1].x * b + s.uv[2].x * c,
                            s.uv[0].y * a + s.uv[1].y * b + s.uv[2].y * c);
 }
@@ -464,7 +468,7 @@ V PathTracer::Impl::follow(Ray ray, Random &random) const {
 
     V color = linear(s.color);
     if (s.texture) {
-      const Texel &texel = texelOf(s, hit.b, hit.c);
+      const Texel texel = texelOf(s, hit.b, hit.c);
       color = color * linear(texel.color);
       if (s.translucent && random.real() * 255 >= texel.alpha) {
         if (++passed > 16)
@@ -483,8 +487,15 @@ V PathTracer::Impl::follow(Ray ray, Random &random) const {
     }
     if (sharp && s.texture && s.texture->hasRelief()) {
       const float a = 1 - hit.b - hit.c;
-      const Slope slope = s.texture->slopeAt(s.uv[0].x * a + s.uv[1].x * hit.b + s.uv[2].x * hit.c, s.uv[0].y * a + s.uv[1].y * hit.b + s.uv[2].y * hit.c);
-      const V rough = from(LightMath::tilt(to(normal), to(s.imageRight), to(s.imageUp), slope.right / 127.0f, slope.up / 127.0f));
+      const float u = s.uv[0].x * a + s.uv[1].x * hit.b + s.uv[2].x * hit.c, v = s.uv[0].y * a + s.uv[1].y * hit.b + s.uv[2].y * hit.c;
+      float right, up;
+      if (s.texture->isSoft()) {
+        s.texture->sampleSoft(u, v, 0, right, up);
+      } else {
+        const Slope slope = s.texture->slopeAt(u, v);
+        right = slope.right / 127.0f, up = slope.up / 127.0f;
+      }
+      const V rough = from(LightMath::tilt(to(normal), to(s.imageRight), to(s.imageUp), right, up));
       if ((dot(ray.way, rough) > 0) == inside)
         normal = rough;
     }

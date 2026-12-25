@@ -250,6 +250,14 @@ private:
   std::vector<OpenCell> openCells;
   Vec3 sunLight;            // nắng, lượng ánh sáng thật
 
+  // không khí: sương đọng dưới thấp, và nắng nhuộm vào màn sương ở phía mặt trời
+  float lowFogBase = 0, lowFogThick = 1, lowFogDensity = 0, sunHaze = 0;
+  void drawAir(const View &view);
+
+  float rushStrength = 0, streakStrength = 0, vividness = 1, punch = 1;
+  std::vector<Vec3> rushed;
+  void rush();
+
   float bloomStrength = 0, bloomThreshold = 1;
   Bloom bloom;
   float eyeDarkest = 1, eyeBrightest = 1; // bằng nhau và bằng 1 là mắt không tự chỉnh
@@ -382,6 +390,9 @@ private:
   static const Texel &texelAt(const Face &face, const Surface &surface, float distance,
                               float slant, const View &view);
 
+  // như texelAt cộng slopeAt, cho ảnh đã setSoft
+  static Texel softAt(const Face &face, const Surface &surface, float distance, float slant, const View &view, float &tiltRight, float &tiltUp);
+
   // chỗ này của ảnh nghiêng về đâu, chọn bản thu nhỏ y như texelAt
   static Slope slopeAt(const Face &face, const Surface &surface, float distance, float slant, const View &view);
 
@@ -499,6 +510,29 @@ public:
     letterContrast = contrast;
     letterOutline = outline;
   }
+
+  // Sương đọng dưới thấp: thung lũng, mặt hồ. Đặc nhất từ độ cao base trở xuống, lên cao thêm thick mét thì còn
+  // chừng một phần ba. density: mỗi mét đường nhìn che bao nhiêu, 0,01 là vừa, 0 là tắt.
+  void setLowFog(float base, float thick, float density) {
+    lowFogBase = base;
+    lowFogThick = (std::max)(0.1f, thick);
+    lowFogDensity = density;
+  }
+
+  // Nhìn về phía mặt trời thì sương ngả màu nắng. 0 là tắt, 1 là rực.
+  void setSunHaze(float amount) { sunHaze = amount; }
+
+  // Chỉnh màu cả hình: vivid lớn hơn 1 là màu tươi hơn, contrast lớn hơn 1 là chỗ sáng chỗ tối cách nhau xa hơn
+  void setGrade(float vivid, float contrast) {
+    vividness = vivid;
+    punch = contrast;
+  }
+
+  // Lao nhanh: mép hình nhòe ra theo hướng chạy, giữa hình vẫn nét. 0 là đứng yên, 1 là hết cỡ.
+  void setRush(float amount) { rushStrength = std::clamp(amount, 0.0f, 1.0f); }
+
+  // Đèn chói kéo thành vệt ngang như ống kính phim. 0 là tắt.
+  void setStreaks(float amount) { streakStrength = (std::max)(0.0f, amount); }
 
   // Quầng sáng quanh đèn, lửa, đốm loáng, mặt trời. strength 0 là tắt, 0,5 là rõ, 1 là mơ màng.
   // threshold: sáng cỡ nào mới tỏa, 1 là trắng hết cỡ.

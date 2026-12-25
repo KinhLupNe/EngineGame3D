@@ -22,20 +22,26 @@ private:
   };
 
   std::vector<Layer> layers;
+  Layer streaks; // chỗ chói kéo dài sang hai bên
 
   static void shrink(const Layer &from, Layer &to, bool first);
 
 public:
   // threshold: sáng hơn mức này mới tỏa quầng, 1 là trắng hết cỡ trên màn hình
   // light(x, y) trả về ánh sáng của điểm ảnh, gọi từ nhiều luồng
-  template <typename Light> void build(int width, int height, float threshold, Light light) {
+  template <typename Light> void build(int width, int height, float threshold, bool wantsStreaks, Light light) {
     prepare(width, height);
     fill(threshold, [&](int x, int y) { return light(x, y); });
+    if (wantsStreaks)
+      stretch();
     spread();
   }
 
   // quầng sáng tại điểm ảnh này
   Vec3 at(int x, int y) const;
+
+  // vệt ngang của đèn chói tại điểm ảnh này, ngả xanh như ống kính phim
+  Vec3 streakAt(int x, int y) const;
 
 private:
   void prepare(int width, int height);
@@ -43,6 +49,8 @@ private:
   template <typename Light> void fill(float threshold, Light light);
 
   void spread();
+
+  void stretch();
 };
 
 #include "engine/platform/Parallel.h"

@@ -26,7 +26,7 @@ struct Detail {
 struct Look { // bề mặt của một vật
   float3 color; float gloss;
   float glow, refraction, repeat; uint flags;
-  int image; uint3 pad;
+  int image; float translucency; uint2 pad;
 };
 struct Lamp {
   float3 position; float radius;
@@ -40,7 +40,7 @@ struct Decal { // vết dán: ảnh chiếu lên mọi thứ nằm trong một c
   float3 color; int image;
 };
 static const uint SMOOTH = 1, HIDDEN = 2, OWN_COLORS = 4, TINTED = 8, CLEAN = 16; // Look.flags
-static const uint CUTOUT = 1, TRANSLUCENT = 2, RELIEF = 4;            // loại ảnh, RELIEF cộng thêm vào
+static const uint CUTOUT = 1, TRANSLUCENT = 2, RELIEF = 4, SOFT = 8;  // loại ảnh, hai cái sau cộng thêm vào
 static const float FAR = 1e30;
 
 cbuffer Frame : register(b0) {
@@ -185,6 +185,16 @@ float4 texelAt(int image, float repeat, uint facet, float b, float c, uint level
     start += side * side;
     side >>= 1;
   }
+  if (where.z & SOFT) { // pha giữa bốn điểm
+    const float2 place = uv * side - 0.5, corner = floor(place), f = place - corner;
+    float4 sum = 0;
+    [loop] for (uint k = 0; k < 4; k++) {
+      const int2 p = (int2)corner + int2(k & 1, k >> 1);
+      const uint four = texels[start + (side - 1 - (p.y & (side - 1))) * side + (p.x & (side - 1))];
+      sum += float4(four & 255, (four >> 8) & 255, (four >> 16) & 255, four >> 24) * ((k & 1) ? f.x : 1 - f.x) * ((k >> 1) ? f.y : 1 - f.y);
+    }
+    return floor(sum + 0.5);
+  }
   const int x = (int)floor(uv.x * side) & (side - 1), y = (int)floor(uv.y * side) & (side - 1);
   const uint packed = texels[start + (side - 1 - y) * side + x];
   return float4(packed & 255, (packed >> 8) & 255, (packed >> 16) & 255, packed >> 24);
@@ -213,9 +223,19 @@ float3 roughen(float3 normal, int image, float repeat, uint number, Facet facet,
   }
   const float a = 1 - b - c;
   const float2 uv = float2(d.u0 * a + d.u1 * b + d.u2 * c, d.v0 * a + d.v1 * b + d.v2 * c) * repeat;
-  const int x = (int)floor(uv.x * wide) & (wide - 1), y = (int)floor(uv.y * wide) & (wide - 1);
-  const uint packed = texels[start + (wide - 1 - y) * wide + x];
-  const float2 lean = float2((int)(packed & 255) - 128, (int)((packed >> 8) & 255) - 128) / 127.0;
+  float2 lean = 0;
+  if (where.z & SOFT) {
+    const float2 place = uv * wide - 0.5, low = floor(place), f = place - low;
+    [loop] for (uint k = 0; k < 4; k++) {
+      const int2 p = (int2)low + int2(k & 1, k >> 1);
+      const uint four = texels[start + (wide - 1 - (p.y & (wide - 1))) * wide + (p.x & (wide - 1))];
+      lean += float2((int)(four & 255) - 128, (int)((four >> 8) & 255) - 128) / 127.0 * ((k & 1) ? f.x : 1 - f.x) * ((k >> 1) ? f.y : 1 - f.y);
+    }
+  } else {
+    const int x = (int)floor(uv.x * wide) & (wide - 1), y = (int)floor(uv.y * wide) & (wide - 1);
+    const uint packed = texels[start + (wide - 1 - y) * wide + x];
+    lean = float2((int)(packed & 255) - 128, (int)((packed >> 8) & 255) - 128) / 127.0;
+  }
   return normalize(normal * sqrt(max(0.05, 1 - dot(lean, lean))) + right * lean.x + up * lean.y);
 }
 
@@ -857,6 +877,10 @@ static const uint PATH = 0, SUN = 1, CHIEF = 2, INDIRECT = 3, INDIRECT_SUN = 4, 
           const float3 metal = 1 + (color - 1) * gloss;
           const float3 back = normalize(way - normal * (2 * dot(way, normal)));
           clean += strength * color * look.glow;
+          if (look.translucency > 0 && sunny) { // nắng lọt qua lá, như trong Render::shade nhưng không hỏi bóng, nên lấy bớt đi
+            const float through = max(0, dot(way, toSun));
+            clean += strength * color * sunLight * (look.translucency * (0.25 + 1.1 * through * through * through) * 0.6);
+          }
           sunFacing = sunny ? dot(toSun, normal) : 0;
           if (gloss > 0) {
             clean += strength * metal * lit.shine * mirrored;

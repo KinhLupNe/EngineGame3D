@@ -62,7 +62,7 @@ struct Realm {
   PhysicsWorld physics{Vec3(0, -GRAVITY, 0)};
   CameraRig rig;
   Camera camera;
-  PointLight lens{Vec3(), 7.5f, Vec3(0.86f, 0.8f, 1), 0.42f}; // đi theo camera, cho lưng nhân vật khỏi tối thui lúc ngược nắng
+  PointLight lens{Vec3(), 7.5f, Vec3(0.92f, 0.86f, 1), 0.62f}; // đi theo camera, cho lưng nhân vật khỏi tối thui lúc ngược nắng
   float clock = 0;
 
   Particles dust{Particles::dust()}, sparks{Particles::sparks()}, bones, glitter;

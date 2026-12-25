@@ -13,6 +13,7 @@ Dự án mang tính học thuật: dựng lại pipeline đồ họa từ con s�
 | Lướt Sáng | Mặt Trời Vỡ |
 |---|---|
 | ![Lướt Sáng](./assets/demo-luot-sang.png) | ![Mặt Trời Vỡ](./assets/demo-mat-troi-vo.png) |
+| ![Hẻm Pha Lê](./assets/demo-hem-pha-le.png) | ![Đỉnh Cực Quang](./assets/demo-cuc-quang.png) |
 
 | Showcase | Leo Mây |
 |---|---|
@@ -44,6 +45,10 @@ Vẽ hoàn toàn bằng ký tự trong terminal:
   - Đèn tỏa quầng, mắt quen dần khi đi từ chỗ tối ra chỗ sáng.
 - ✅ **Giữ lại bóng của vật đứng yên**
   - Cả khu rừng chỉ vẽ bóng một lần, camera đi thì vẽ thêm phần mới lộ ra.
+- ✅ **Trời có mây, núi xa, sương thung lũng**
+  - Mây trôi có viền nắng, lá cây cho nắng lọt qua, chỉnh màu cả hình.
+- ✅ **Đất, đá, cây, cỏ dựng bằng công thức**
+  - Khe đá nhiều lớp, núi tuyết, đồng cỏ lay theo gió.
 - ⬜ **LOD và loại vật bị che**
   - Vật ở xa dùng lưới thưa hơn, vật khuất sau tường thì khỏi vẽ, để làm được màn chơi lớn.
 

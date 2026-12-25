@@ -141,6 +141,24 @@ Race::Race(Engine &engine, const RaceSetup &setup, const Sounds &sounds)
     scene.addParticles(&one.sparks);
     scene.addLight(&one.light);
   }
+  auto thin = std::make_shared<Mesh>();
+  thin->textures = onePicture(Texture(1, {Texel{{255, 255, 255}, 95}}));
+  gusts.mesh = thin;
+  gusts.glow = 0.9f;
+  gusts.castsShadow = false;
+  gusts.takesDecals = false;
+  gusts.visible = false;
+  gusts.name = "tia gió";
+  scene.addModel(&gusts);
+  const auto wave = makeRing(1, 0.05f, 40, 5);
+  for (int i = 0; i < 5; i++) {
+    Shock &one = shocks.emplace_back();
+    one.ring.mesh = wave;
+    one.ring.castsShadow = false;
+    one.ring.visible = false;
+    one.ring.name = "vòng xung kích";
+    scene.addModel(&one.ring);
+  }
   for (Racer &one : racers)
     one.body->follow(track, one.ride, 0, true);
   rank();
@@ -148,7 +166,67 @@ Race::Race(Engine &engine, const RaceSetup &setup, const Sounds &sounds)
   cameraUp = track.at(racers[0].ride.s).up;
 }
 
-Race::~Race() { silence(); }
+Race::~Race() {
+  engine.render.setRush(0);
+  silence();
+}
+
+void Race::shock(const Vec3 &place, const Vec3 &way, const Color &color, float size) {
+  Shock &one = *std::min_element(shocks.begin(), shocks.end(), [](const Shock &a, const Shock &b) { return a.left < b.left; });
+  one.left = 1;
+  one.center = place;
+  one.size = size;
+  one.ring.color = color;
+  const Vec3 side = (std::abs(way.y) > 0.9f ? Vec3(1, 0, 0) : Vec3(0, 1, 0)) * way;
+  one.ring.orientation = Quat::fromAxes(side.normalize(), (way * side).normalize(), way);
+}
+
+// Cảm giác lao nhanh: mép hình nhòe, tia gió vút qua hai bên, vòng xung kích lúc bật tăng tốc
+void Race::updateRush(float seconds) {
+  const Racer &me = racers[0];
+  const Ride &ride = me.ride;
+  const float share = ride.getSpeed() / (racers[0].ride.spec.top * 1.0f);
+  const bool hot = ride.turbo > 0 || ride.boosting;
+  const float wanted = ride.broken > 0 || clock < 0 ? 0.0f : std::clamp((share - 0.7f) * 0.75f, 0.0f, 0.42f) + (ride.turbo > 0 ? 0.45f : ride.boosting ? 0.25f : 0.0f);
+  rush += (wanted - rush) * (std::min)(1.0f, seconds * 6);
+  engine.render.setRush(cameraMode == 2 ? rush * 0.7f : rush);
+  if (ride.turbo > lastTurbo + 0.2f && ride.broken <= 0)
+    shock(me.body->place, track.at(ride.s).forward, me.glow, 9);
+  lastTurbo = ride.turbo;
+  for (Shock &one : shocks) {
+    one.left = (std::max)(0.0f, one.left - seconds * 2.1f);
+    one.ring.visible = one.left > 0;
+    const float t = 1 - one.left, size = one.size * (0.15f + 0.85f * std::sqrt(t));
+    one.ring.scale = Vec3(size, size, size);
+    one.ring.position = one.center;
+    one.ring.glow = 3.2f * one.left * one.left;
+  }
+
+  Mesh &mesh = *gusts.mesh;
+  mesh.vertices.clear();
+  mesh.indices.clear();
+  gusts.visible = rush > 0.06f;
+  if (gusts.visible) {
+    gusts.color = hot ? mixColor(me.glow, {255, 255, 255}, 0.4f) : Color{225, 238, 255};
+    const int count = static_cast<int>(16 + 46 * std::min(1.0f, rush));
+    const float back = ride.s - 12;
+    for (int i = 0; i < count; i++) {
+      // mỗi tia đứng yên trong thế giới, tàu lao qua nên thấy nó vút về sau
+      const float span = 95, home = Land::chance(static_cast<uint32_t>(i) * 5 + 1) * span;
+      const float ahead = home - back + std::ceil((back - home) / span) * span, s = back + ahead;
+      const Track::Lane lane = track.at(s);
+      const float angle = Land::chance(static_cast<uint32_t>(i) * 5 + 2 + static_cast<uint32_t>(s / span) * 131) * PI, reach = lane.width * (0.42f + 0.35f * Land::chance(static_cast<uint32_t>(i) * 5 + 3));
+      const Vec3 middle = lane.place + lane.right * (std::cos(angle) * reach) + lane.up * (std::sin(angle) * reach * 0.75f + 1.2f);
+      const Vec3 half = lane.forward * (2.2f + 5.5f * rush), out = (lane.right * -std::sin(angle) + lane.up * std::cos(angle)) * 0.045f;
+      const uint32_t k = static_cast<uint32_t>(mesh.vertices.size());
+      for (const Vec3 &p : {middle - half - out, middle + half - out * 0.2f, middle + half + out * 0.2f, middle - half + out})
+        mesh.vertices.emplace_back(p, lane.up);
+      for (const uint32_t n : {0u, 1u, 2u, 0u, 2u, 3u, 0u, 2u, 1u, 0u, 3u, 2u})
+        mesh.indices.push_back(k + n);
+    }
+    mesh.cornerUVs.assign(mesh.indices.size(), Vec2(0, 0));
+  }
+}
 
 void Race::silence() {
   for (VoiceId *voice : {&hum, &windVoice, &scrapeVoice}) {
@@ -172,6 +250,7 @@ void Race::blast(const Vec3 &place, const Color &color, float size) {
   one.fire.position = one.sparks.position = place;
   one.fire.settings.colorStart = mixColor(color, {255, 255, 255}, 0.4f);
   one.fire.settings.colorEnd = color;
+  shock(place, Vec3(0, 1, 0), mixColor(color, {255, 255, 255}, 0.3f), 8 * size);
   one.fire.burst(static_cast<int>(26 * size));
   one.sparks.burst(static_cast<int>(34 * size));
 }
@@ -710,6 +789,7 @@ void Race::update(float seconds, const Control &player) {
   }
   updateWeapons(seconds);
   world.update(seconds, racers[0].body->place);
+  updateRush(seconds);
   if (over)
     overTime += seconds;
 

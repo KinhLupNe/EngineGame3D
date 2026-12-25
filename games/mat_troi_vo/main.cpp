@@ -609,6 +609,7 @@ public:
     render.setBounce(0.7f);
     render.setShadows(1024, 25);
     render.setBloom(0.55f, 0.85f);
+    render.setGrade(1.16f, 1.14f);
     render.setEyeAdaptation(0.8f, 1.45f);
     render.setLetterClarity(0.8f, 0.9f); // sương làm mọi thứ cùng một màu, vẽ bằng ký tự thì phải tách ra
 
@@ -643,8 +644,10 @@ public:
     updateMusic(seconds);
     // nắng xiên qua tán lá thành từng luồng. Vẽ bằng ký tự thì sương chỉ làm bệt hình, nên cho mỏng đi.
     const bool letters = engine.render.drawsLetters();
-    engine.render.setMist(letters ? 0.045f : 0.2f);
-    engine.render.setFog(letters ? 55.0f : 38.0f, letters ? 150.0f : 118.0f);
+    engine.render.setMist(letters ? 0.045f : 0.09f);
+    engine.render.setFog(letters ? 60.0f : 45.0f, letters ? 170.0f : 150.0f);
+    engine.render.setLowFog(-0.3f, 2.4f, letters ? 0 : 0.006f); // sương đọng dưới lòng suối, chỗ trũng
+    engine.render.setSunHaze(letters ? 0.2f : 0.5f);
     if (state == State::TITLE) {
       if (engine.input.wasPressed(Key::Enter) || engine.actions.wasPressed("nhảy"))
         fadeThen([this] { beginPlay(); });

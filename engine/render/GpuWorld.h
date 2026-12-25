@@ -44,7 +44,8 @@ struct GpuLook {
   uint32_t flags; // 1 mặt cong, 2 ẩn với mắt, 4 lưới có màu riêng, 8 nhân thêm màu vật liệu,
                   // 16 không dính vết dán
   int32_t image;  // -2 là dùng ảnh của lưới
-  uint32_t pad[3];
+  float translucency;
+  uint32_t pad[2];
 };
 
 struct GpuLamp {
