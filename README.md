@@ -27,6 +27,8 @@ Kiểm chứng được: code gốc nằm ở [mục Hai dự án gốc](#-hai-d
 
 ## 🎬 Demo
 
+Nhánh này có engine và mọi game. Chỉ cần engine thì xem [nhánh master](https://github.com/KinhLupNe/EngineGame3D/tree/master).
+
 | Lướt Sáng | Mặt Trời Vỡ |
 |---|---|
 | ![Lướt Sáng](./assets/demo-luot-sang.png) | ![Mặt Trời Vỡ](./assets/demo-mat-troi-vo.png) |
@@ -167,7 +169,7 @@ Từ 12/2026, hai dự án này được ghép lại và phát triển tiếp th
 Cần Windows 10 trở lên, Visual Studio có bộ C++ (kèm CMake và Ninja), và mạng cho lần build đầu.
 
 ```bash
-git clone https://github.com/KinhLupNe/EngineGame3D.git
+git clone -b games https://github.com/KinhLupNe/EngineGame3D.git
 cd EngineGame3D
 .\build.cmd
 ```
