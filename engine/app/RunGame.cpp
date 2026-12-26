@@ -77,10 +77,10 @@ class BrokenGame : public Game {
 static std::string takePicture(const FrameBuffer &frame) {
   PWSTR pictures = nullptr;
   const HRESULT result = SHGetKnownFolderPath(FOLDERID_Pictures, 0, nullptr, &pictures);
-  const std::filesystem::path folder =
-      (SUCCEEDED(result) ? std::filesystem::path(pictures) : std::filesystem::temp_directory_path()) /
-      "EngineGame3D";
+  const std::filesystem::path folder = SUCCEEDED(result) ? std::filesystem::path(pictures) / "EngineGame3D" : "";
   CoTaskMemFree(pictures);
+  if (folder.empty())
+    return "Không tìm thấy thư mục Ảnh";
   try {
     std::filesystem::create_directories(folder);
     const std::time_t now = std::time(nullptr);

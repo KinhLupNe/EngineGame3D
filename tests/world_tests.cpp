@@ -8,6 +8,7 @@
 #include "engine/platform/Log.h"
 #include "engine/platform/Parallel.h"
 #include "engine/render/DayCycle.h"
+#include "tests/TempFolder.h"
 #include <atomic>
 #include <cstdio>
 #include <deque>
@@ -23,22 +24,6 @@ static void check(const char *name, bool ok) {
   if (!ok)
     failures++;
 }
-
-struct TempFolder {
-  std::filesystem::path path = std::filesystem::temp_directory_path() / "enginegame3d_world";
-
-  TempFolder() {
-    clean();
-    std::filesystem::create_directories(path);
-  }
-
-  ~TempFolder() { clean(); }
-
-  void clean() const {
-    std::error_code ignored;
-    std::filesystem::remove_all(path, ignored);
-  }
-};
 
 static bool near(float a, float b, float allowed) { return std::abs(a - b) <= allowed; }
 static float lengthOf(const Vec3 &v) { return std::sqrt(Vec3::multi(v, v)); }
@@ -143,7 +128,7 @@ static void testCharacter() {
       man.move(Vec3(), i == 60 ? 5.0f : 0, STEP);
       world.step(STEP);
       if (i > 30)
-        apart = (std::max)(apart, std::abs(man.getPosition().x - shown.position.x - (i > 30 ? 0 : 0)));
+        apart = (std::max)(apart, std::abs(man.getPosition().x - shown.position.x));
     }
     check("nhân vật: nhảy trên bệ đang chạy thì vẫn rơi xuống bệ", man.isOnGround() && apart < 0.6f);
     check("nhân vật: biết bệ dưới chân chạy nhanh cỡ nào", near(man.getGroundVelocity().x, 5, 0.1f) &&

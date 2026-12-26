@@ -360,7 +360,7 @@ static Texel texelOf(const Surface &s, float b, float c) {
 Hit PathTracer::Impl::closest(const Ray &ray, bool primary) const {
   Hit hit{1e30f, 0, 0, 0};
   walk(ray, 1e30f, [&](uint32_t i, float limit) {
-    float b, c, facing;
+    float b = 0, c = 0, facing = 0;
     const float distance = strike(triangles[i], ray, b, c, facing);
     if (distance <= 1e-4f || distance >= limit)
       return limit;
@@ -380,7 +380,7 @@ Hit PathTracer::Impl::closest(const Ray &ray, bool primary) const {
 bool PathTracer::Impl::blocked(const Ray &ray, float distance) const {
   bool found = false;
   walk(ray, distance, [&](uint32_t i, float limit) {
-    float b, c, facing;
+    float b = 0, c = 0, facing = 0;
     if (found)
       return 0.0f;
     const float t = strike(triangles[i], ray, b, c, facing);
