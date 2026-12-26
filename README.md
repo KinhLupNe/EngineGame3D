@@ -8,6 +8,21 @@ Dự án mang tính học thuật: dựng lại pipeline đồ họa từ con s�
 
 > **Ghi chú của tác giả:** Engine này đi lên từ hai dự án code chay lớn nhất mà tôi từng làm, ngốn của tôi hơn 18 tháng. Hơn 3 tháng chỉ để đọc sách và viết toán, rồi gần 2000 dòng code tay mới hiện được khối vuông đầu tiên. Sau đó là cuốn *Physically Based Rendering* gần 2000 trang, có lúc cả ngày 12 tiếng chỉ đọc được một trang.
 
+## ✍️ Ai làm phần nào
+
+**Tôi chỉ viết phần lõi đồ họa, phần còn lại không phải tôi viết.** Ghép lõi đó thành engine game rồi viết thành game là do AI (Claude) làm theo yêu cầu của tôi.
+
+| Phần | Người viết |
+|---|---|
+| Lõi rasterization: toán vector và ma trận, đổi đỉnh, cắt xén, tô tam giác, depth buffer, chiếu sáng, camera, in hình ra ký tự | Tôi, code tay, 7 đến 8/2025 |
+| Lõi path tracing bằng CUDA | Tôi, code tay, 5 đến 7/2026 |
+| Phát triển lõi thành engine game: path tracing bằng Direct3D 11, khử nhiễu, bóng đổ, vật liệu, gắn vật lý, âm thanh, công cụ biên tập | Claude, từ 12/2026 |
+| Các game | Claude, từ 12/2026 |
+
+Với tôi, phần lõi là phần tốn công nhất, quan trọng nhất và mất thời gian nhất: hơn 18 tháng đọc sách, chứng minh công thức và code tay, còn phần ghép thành engine và game chỉ mất vài ngày. Không có lõi thì không có gì để ghép.
+
+Kiểm chứng được: code gốc nằm ở [mục Hai dự án gốc](#-hai-dự-án-gốc-tôi-code-tay), commit nào có Claude tham gia đều ghi `Co-Authored-By: Claude`.
+
 ## 🎬 Demo
 
 | Lướt Sáng | Mặt Trời Vỡ |
@@ -135,7 +150,7 @@ https://github.com/user-attachments/assets/3aa335b5-0aa1-4bc7-b1d4-7adcd95303ec
 
 **2. Path tracing bằng CUDA (2026).** Dò tia realtime trên GPU, viết theo loạt *Ray Tracing in One Weekend*. [Code gốc](https://github.com/KinhLupNe/Path-tracing-Render-CUDA)
 
-Từ 12/2026, tôi ghép hai dự án này lại và phát triển tiếp thành engine cùng với AI (Claude).
+Từ 12/2026, hai dự án này được ghép lại và phát triển tiếp thành engine game bằng AI (Claude), theo yêu cầu của tôi.
 
 ## 🧩 Kiến trúc và pipeline
 
