@@ -21,6 +21,8 @@ Dự án mang tính học thuật: dựng lại pipeline đồ họa từ con s�
 
 Với tôi, phần lõi là phần tốn công nhất, quan trọng nhất và mất thời gian nhất: hơn 18 tháng đọc sách, chứng minh công thức và code tay, còn phần ghép thành engine và game chỉ mất vài ngày. Không có lõi thì không có gì để ghép.
 
+**Code bây giờ có thể không còn giống bản gốc.** Claude vibe code tiếp ngay trên lõi tôi viết trước đó: chuyển các file gốc vào `engine/`, rồi sửa, tối ưu và viết lại dần. Muốn xem đúng code tôi viết tay thì xem bản gốc, đừng xem bản mới nhất.
+
 Kiểm chứng được: code gốc nằm ở [mục Hai dự án gốc](#-hai-dự-án-gốc-tôi-code-tay), commit nào có Claude tham gia đều ghi `Co-Authored-By: Claude`.
 
 ## 🎬 Demo
