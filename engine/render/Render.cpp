@@ -131,8 +131,8 @@ Vec3 Render::lookFrom(const Vec3 &position, const Vec3 &way, const View &view, b
   sure = 0;
   Vec3 found;
   // đi xa dần, mỗi bước gần gấp đôi, tới khi chui ra sau thứ gì đó trong hình
-  float before = 0;
-  for (float far_ = straight ? 14.0f : 0.5f; far_ < 90; before = far_, far_ *= 1.6f) {
+  float before = 0, far_ = straight ? 14.0f : 0.5f;
+  while (far_ < 90) {
     const Vec3 d = position + way * far_ - view.position;
     const float ahead = Vec3::multi(d, view.forward);
     if (ahead < 0.1f)
@@ -158,6 +158,8 @@ Vec3 Render::lookFrom(const Vec3 &position, const Vec3 &way, const View &view, b
     } else {
       sure = 0;
     }
+    before = far_;
+    far_ *= 1.6f;
   }
   return found;
 }

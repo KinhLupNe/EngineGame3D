@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <chrono>
 #include <deque>
+#include <exception>
 #include <string>
 #include <vector>
 
@@ -127,7 +128,11 @@ public:
   ProfileScope &operator=(const ProfileScope &) = delete;
 
   ~ProfileScope() {
-    Profiler::get().add(name, std::chrono::duration<double, std::milli>(Clock::now() - start).count());
+    try {
+      Profiler::get().add(name, std::chrono::duration<double, std::milli>(Clock::now() - start).count());
+    } catch (const std::exception &) {
+      // hết bộ nhớ thì bỏ một lần đo, không đáng để sập
+    }
   }
 };
 #endif

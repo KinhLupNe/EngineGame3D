@@ -20,7 +20,6 @@ public:
 
   Vec3();
   Vec3(float x, float y, float z);
-  ~Vec3();
 
   Vec3 operator*(const Vec3 &other) const;
   Vec3 operator+(const Vec3 &other) const;
@@ -67,7 +66,6 @@ public:
   Vec4 operator+(const Vec4 &other) const;
   Vec4 operator-(const Vec4 &other) const;
   Vec4 operator*(const float &t) const;
-  ~Vec4();
 };
 
 class Mat4 {
@@ -76,7 +74,6 @@ public:
 
   Mat4();
   Mat4(float m[4][4]);
-  ~Mat4();
 
   Mat4 operator*(const Mat4 &other) const;
   Vec4 operator*(const Vec4 &vec) const;

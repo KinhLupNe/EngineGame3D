@@ -196,10 +196,13 @@ add_game(studio games/studio/main.cpp)
 # ---------------- bài thử cho engine: build.cmd test ----------------
 add_executable(engine_tests tests/engine_tests.cpp engine/platform/utf8.manifest)
 target_link_libraries(engine_tests PRIVATE engine physics voxel)
-target_compile_definitions(engine_tests PRIVATE KNIGHT_FILE="${CMAKE_SOURCE_DIR}/games/physics_demo/assets/knight.glb")
+target_compile_definitions(engine_tests PRIVATE KNIGHT_FILE="${CMAKE_SOURCE_DIR}/games/physics_demo/assets/knight.glb"
+                           TEST_FOLDER="${CMAKE_BINARY_DIR}/engine_tests_tam")
 add_executable(world_tests tests/world_tests.cpp engine/platform/utf8.manifest)
 target_link_libraries(world_tests PRIVATE engine physics)
-target_compile_definitions(world_tests PRIVATE KNIGHT_FILE="${CMAKE_SOURCE_DIR}/games/physics_demo/assets/knight.glb")
+target_compile_definitions(world_tests PRIVATE KNIGHT_FILE="${CMAKE_SOURCE_DIR}/games/physics_demo/assets/knight.glb"
+                           TEST_FOLDER="${CMAKE_BINARY_DIR}/world_tests_tam")
 add_executable(feature_tests tests/feature_tests.cpp engine/platform/utf8.manifest)
 target_link_libraries(feature_tests PRIVATE engine physics)
-target_compile_definitions(feature_tests PRIVATE KNIGHT_FILE="${CMAKE_SOURCE_DIR}/games/physics_demo/assets/knight.glb")
+target_compile_definitions(feature_tests PRIVATE KNIGHT_FILE="${CMAKE_SOURCE_DIR}/games/physics_demo/assets/knight.glb"
+                           TEST_FOLDER="${CMAKE_BINARY_DIR}/feature_tests_tam")

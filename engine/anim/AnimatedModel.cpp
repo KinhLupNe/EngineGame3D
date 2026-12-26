@@ -59,7 +59,7 @@ void AnimatedModel::rebuild() {
       model.takesDecals = false; // người đi ngang vũng nước thì chân không bị tô thành nước
       const int old = indexOf(partNames, part.name);
       if (old >= 0) {
-        static_cast<Look &>(model) = models[old];
+        static_cast<Look &>(model) = static_cast<const Look &>(models[old]);
         model.material = models[old].material;
         model.visible = models[old].visible;
         model.takesDecals = models[old].takesDecals;

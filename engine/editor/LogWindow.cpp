@@ -392,8 +392,10 @@ void LogWindow::Impl::drawTimeline(const std::deque<Profiler::Frame> &frames) {
     paint->AddPolyline(line.data(), static_cast<int>(line.size()), IM_COL32(230, 234, 240, 190), 0, 1.5f);
 
   const float goalY = yOf(GOAL);
-  for (float x = corner.x; x < corner.x + size.x; x += 10)
+  for (int i = 0; i * 10 < size.x; i++) {
+    const float x = corner.x + i * 10;
     paint->AddLine({x, goalY}, {(std::min)(x + 6, corner.x + size.x), goalY}, SOFT_INK, 1.5f);
+  }
 
   ImGui::SetCursorScreenPos(corner);
   ImGui::InvisibleButton("biểu đồ", size);

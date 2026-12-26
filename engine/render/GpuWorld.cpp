@@ -26,10 +26,7 @@ template <typename T> static bool replace(GpuWorld::Part<T> &part, std::vector<T
   return true;
 }
 
-GpuWorld::~GpuWorld() {
-  if (job.valid())
-    job.wait();
-}
+GpuWorld::~GpuWorld() = default; // job sinh từ std::async nên lúc hủy tự chờ luồng kia làm xong
 
 int GpuWorld::numberOf(const std::shared_ptr<const std::vector<Texture>> &owner, const Texture &texture) {
   const auto [found, added] = imageNumbers.try_emplace(texture.getId(), static_cast<int>(images.items.size()));

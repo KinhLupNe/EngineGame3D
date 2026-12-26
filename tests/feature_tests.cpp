@@ -7,6 +7,7 @@
 #include "engine/platform/Log.h"
 #include "engine/render/DayCycle.h"
 #include "engine/render/Render.h"
+#include "tests/TempFolder.h"
 #include <cstdio>
 #include <fstream>
 
@@ -17,22 +18,6 @@ static void check(const char *name, bool ok) {
   if (!ok)
     failures++;
 }
-
-struct TempFolder {
-  std::filesystem::path path = std::filesystem::temp_directory_path() / "enginegame3d_features";
-
-  TempFolder() {
-    clean();
-    std::filesystem::create_directories(path);
-  }
-
-  ~TempFolder() { clean(); }
-
-  void clean() const {
-    std::error_code ignored;
-    std::filesystem::remove_all(path, ignored);
-  }
-};
 
 static bool near(float a, float b, float allowed) { return std::abs(a - b) <= allowed; }
 

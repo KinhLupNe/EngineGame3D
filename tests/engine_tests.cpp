@@ -28,6 +28,7 @@
 #include "modules/voxel/Raycast.h"
 #include "modules/voxel/WorldMesh.h"
 #include "modules/voxel/WorldModels.h"
+#include "tests/TempFolder.h"
 #include <algorithm>
 #include <atomic>
 #include <cstdio>
@@ -307,14 +308,14 @@ static void testSeeThrough() {
 
 static void testImageFile() {
   // tự ghi một file BMP 2 x 2 rồi đọc lại
-  const auto path = std::filesystem::temp_directory_path() / "enginegame3d_test.bmp";
+  const TempFolder temp;
+  const auto path = temp.path / "thu.bmp";
   unsigned char bmp[54 + 16] = {'B', 'M', 70, 0, 0, 0, 0, 0, 0, 0, 54, 0, 0, 0, 40, 0, 0, 0, 2};
   bmp[22] = 2, bmp[26] = 1, bmp[28] = 24, bmp[34] = 16;
   const unsigned char rows[16] = {255, 0, 0, 255, 255, 255, 0, 0, 0, 0, 255, 0, 255, 0, 0, 0};
   std::copy(rows, rows + 16, bmp + 54); // dòng dưới: xanh dương, trắng. Dòng trên: đỏ, xanh lá
   std::ofstream(path, std::ios::binary).write(reinterpret_cast<char *>(bmp), sizeof(bmp));
   const Texture t = loadTexture(path);
-  std::filesystem::remove(path);
   check("đọc ảnh từ file đúng màu, đúng chiều",
         t.getSize() == 2 && t.sample(0, 0.9f).color == RED.color &&
             t.sample(0.9f, 0.9f).color == GREEN.color && t.sample(0, 0).color == BLUE.color);
@@ -622,8 +623,8 @@ static void testRaycast() {
     const Vec3 origin(1.3f, 2.2f, 1.7f);
     const Vec3 direction = Vec3(1 + i % 7 * 0.4f, i % 11 * 0.1f - 0.5f, i % 13 * 0.2f).normalize();
     bool stepped = false;
-    for (float d = 0; d < 9 && !stepped; d += 0.002f) {
-      const Vec3 p = origin + direction * d;
+    for (int step = 0; step < 4500 && !stepped; step++) {
+      const Vec3 p = origin + direction * (step * 0.002f);
       stepped = p.x >= 0 && p.y >= 0 && p.z >= 0 &&
                 world.getBlock(int(p.x), int(p.y), int(p.z)) != AIR;
     }
@@ -1558,18 +1559,6 @@ static void testModelFile() {
   }
   check("file thiếu hay hỏng thì báo lỗi chứ không sập", complained);
 }
-
-// thư mục tạm riêng, xong thì tự xóa
-struct TempFolder {
-  std::filesystem::path path = std::filesystem::temp_directory_path() / "enginegame3d_tests";
-
-  TempFolder() { std::filesystem::create_directories(path); }
-
-  ~TempFolder() {
-    std::error_code ignored; // file còn đang mở thì để đó, không đáng để sập
-    std::filesystem::remove_all(path, ignored);
-  }
-};
 
 static void testCanvas() {
   FrameBuffer frame(40, 30);
@@ -2652,7 +2641,7 @@ static int crashOnPurpose(const std::string &kind, const std::filesystem::path &
   if (kind == "abort")
     std::abort();
   if (kind == "twice") {
-    int *number = new int[64];
+    int *volatile number = new int[64]; // cố ý xóa hai lần. volatile để trình biên dịch và máy soi code không đoán trước
     delete[] number;
     delete[] number;
   }
@@ -2724,7 +2713,8 @@ static void testCrash() {
 }
 
 static void testMaterials() {
-  Assets assets(std::filesystem::temp_directory_path());
+  const TempFolder temp;
+  Assets assets(temp.path);
   MaterialLibrary library(assets);
   const auto gold = library.create("vàng", {{255, 200, 80}, 1});
   check("trùng tên thì tự thêm số", library.create("vàng")->name == "vàng 2");
