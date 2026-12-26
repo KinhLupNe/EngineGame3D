@@ -4,14 +4,14 @@ Bản chi tiết. Bản ngắn nằm ở [README](README.md).
 
 ## Chạy
 
-Sau khi build, chạy `out\build\x64-release\games\hust\hust_terminal.exe` hoặc `hust_do_hoa.exe`. Game nào cũng có hai file như vậy, cùng một game, chỉ khác chỗ hiện hình.
+Sau khi build, chạy `out\build\x64-release\games\physics_demo\physics_demo_terminal.exe` hoặc `physics_demo_do_hoa.exe`. Game nào cũng có hai file như vậy, cùng một game, chỉ khác chỗ hiện hình.
 
 | Lệnh | Hiện ở đâu |
 |---|---|
-| `hust_terminal.exe` | terminal, vẽ bằng ký tự |
-| `hust_terminal.exe --color` | terminal, vẽ bằng ô màu |
-| `hust_do_hoa.exe` | cửa sổ đồ họa |
-| `hust_do_hoa.exe --window --terminal` | cả hai cùng lúc |
+| `physics_demo_terminal.exe` | terminal, vẽ bằng ký tự |
+| `physics_demo_terminal.exe --color` | terminal, vẽ bằng ô màu |
+| `physics_demo_do_hoa.exe` | cửa sổ đồ họa |
+| `physics_demo_do_hoa.exe --window --terminal` | cả hai cùng lúc |
 
 Lúc nào mở lên cũng ở độ phân giải thấp nhất và tắt path tracing. Cửa sổ nằm gọn giữa màn hình, đổi độ phân giải thì cửa sổ vẫn giữ nguyên cỡ và chỗ đứng, chỉ điểm ảnh to nhỏ khác đi.
 
@@ -350,7 +350,7 @@ File `.pdb` trong `out\pack` đừng gửi đi mà giữ lại: người chơi g
 ```
 engine/       Phần dùng chung: render, scene, physics, anim, audio, editor, platform...
 modules/      Phần phụ, game nào cần thì bật (khối vuông, dựng hình, cây cỏ và tiếng bằng công thức)
-games/        Mỗi game một thư mục
+games/        Cảnh mẫu của engine, mỗi cảnh một thư mục (các game nằm ở nhánh games)
 tests/        Bài thử, chạy bằng build.cmd test
 ```
 

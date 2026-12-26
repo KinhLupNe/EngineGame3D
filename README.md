@@ -17,7 +17,7 @@ Dự án mang tính học thuật: dựng lại pipeline đồ họa từ con s�
 | Lõi rasterization: toán vector và ma trận, đổi đỉnh, cắt xén, tô tam giác, depth buffer, chiếu sáng, camera, in hình ra ký tự | Tôi, code tay, 7 đến 8/2025 |
 | Lõi path tracing bằng CUDA | Tôi, code tay, 5 đến 7/2026 |
 | Phát triển lõi thành engine game: path tracing bằng Direct3D 11, khử nhiễu, bóng đổ, vật liệu, gắn vật lý, âm thanh, công cụ biên tập | Claude, từ 12/2026 |
-| Các game | Claude, từ 12/2026 |
+| Các game, ở [nhánh games](https://github.com/KinhLupNe/EngineGame3D/tree/games) | Claude, từ 12/2026 |
 
 Với tôi, phần lõi là phần tốn công nhất, quan trọng nhất và mất thời gian nhất: hơn 18 tháng đọc sách, chứng minh công thức và code tay, còn phần ghép thành engine và game chỉ mất vài ngày. Không có lõi thì không có gì để ghép.
 
@@ -26,6 +26,8 @@ Với tôi, phần lõi là phần tốn công nhất, quan trọng nhất và m
 Kiểm chứng được: code gốc nằm ở [mục Hai dự án gốc](#-hai-dự-án-gốc-tôi-code-tay), commit nào có Claude tham gia đều ghi `Co-Authored-By: Claude`.
 
 ## 🎬 Demo
+
+Nhánh này chỉ có engine. Các game trong ảnh nằm ở [nhánh games](https://github.com/KinhLupNe/EngineGame3D/tree/games).
 
 | Lướt Sáng | Mặt Trời Vỡ |
 |---|---|
@@ -135,12 +137,13 @@ Vẽ hoàn toàn bằng ký tự trong terminal:
 - ⬜ **Tự build và chạy bài thử trên GitHub**
   - Mỗi lần đẩy code lên là biết ngay có hỏng gì không.
 
-### Game
+### Cảnh mẫu đi kèm
 
-- ✅ **Showcase**: sân chơi khoe vật lý và vật liệu.
-- ✅ **Leo Mây**: game vượt chướng ngại vật.
-- ✅ **Lướt Sáng**: đua tàu lơ lửng tương lai, bốn thế giới, tám đường đua, bốn giải đấu, gara, vũ khí, đua với bóng ma của chính mình.
-- ⬜ **Mặt Trời Vỡ**: phiêu lưu hành động. Vùng 1 đã chơi được từ đầu tới trùm, còn bốn vùng nữa.
+- ✅ **physics_demo**: cảnh thử vật lý, bắn bóng, bắn thùng.
+- ✅ **studio**: phòng dựng màn chơi, mở sẵn cửa sổ biên tập, cũng là khung mẫu cho game mới.
+- ✅ **hust_goc**: dựng lại cảnh đầu tiên của engine, tháng 8/2025.
+
+Các game (Showcase, Leo Mây, Lướt Sáng, Mặt Trời Vỡ) nằm ở [nhánh games](https://github.com/KinhLupNe/EngineGame3D/tree/games).
 
 ## 📖 Hai dự án gốc, tôi code tay
 

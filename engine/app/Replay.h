@@ -4,8 +4,8 @@
  * @detail Cách của Doom: không ghi hình, chỉ ghi phím và chuột mà game nhận được ở từng nhịp. Game chạy nhịp cố
  * định nên phát lại đúng chừng đó phím thì ra đúng chừng đó cảnh, vẽ nhanh hay chậm cũng vậy. Mỗi nhịp ghi kèm chỗ
  * đứng của camera và một con số tóm tắt vị trí của mọi vật trong cảnh, lúc phát lại tính lại rồi so, lệch là biết ngay.
- *   showcase_terminal.exe --record=luot-1.txt
- *   showcase_terminal.exe --replay=luot-1.txt --path-tracing
+ *   physics_demo_terminal.exe --record=luot-1.txt
+ *   physics_demo_terminal.exe --replay=luot-1.txt --path-tracing
  * File là chữ thường, mỗi dòng một nhịp:
  *   số nhịp, phím đang giữ, !phím vừa bấm, mouse dx dy, wheel n | camera x y z yaw pitch | số vật, số tóm tắt
  */

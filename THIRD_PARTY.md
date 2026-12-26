@@ -50,12 +50,6 @@ Nhân vật hiệp sĩ và các động tác, `games/physics_demo/assets/knight.
 
 Lấy từ https://github.com/KayKit-Game-Assets/KayKit-Character-Pack-Adventures-1.0
 
-## KayKit: Skeletons 1.0 và Dungeon Remastered 1.0
-
-Quái xương, vũ khí của chúng, và các mảnh tàn tích trong `games/mat_troi_vo/assets`. Tác giả Kay Lousberg, www.kaylousberg.com. Giấy phép CC0 1.0: http://creativecommons.org/publicdomain/zero/1.0/
-
-Lấy từ https://github.com/KayKit-Game-Assets/KayKit-Character-Pack-Skeletons-1.0 và https://github.com/KayKit-Game-Assets/KayKit-Dungeon-Remastered-1.0. Các file nhân vật đã bỏ bớt động tác không dùng cho nhẹ, hình giữ nguyên.
-
 ## Windows Terminal (OpenConsole)
 
 Console vẽ chữ bằng GPU, `OpenConsole.exe` trong thư mục `gpu-console` của bản đóng gói. Không nằm trong mã nguồn, `build.cmd pack` chép từ Windows Terminal trên máy. Tác giả Microsoft, giấy phép MIT, xem `third_party/windows-terminal/LICENSE`. Mã nguồn: https://github.com/microsoft/terminal. Microsoft cũng phát hành nó để đóng kèm phần mềm khác: https://www.nuget.org/packages/Microsoft.Windows.Console.ConPTY

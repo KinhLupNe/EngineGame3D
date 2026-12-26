@@ -158,6 +158,7 @@ add_library(craft STATIC modules/craft/Plants.cpp modules/craft/Shapes.cpp modul
 target_link_libraries(craft PUBLIC engine)
 
 # ---------------- games: mỗi game một thư mục, hai file chạy ----------------
+# Nhánh này chỉ có cảnh mẫu của engine, các game nằm ở nhánh games.
 # add_game(tên file.cpp... MODULES module...): biên dịch games/<tên> thành <tên>_terminal.exe chạy trong
 # terminal và <tên>_do_hoa.exe chạy trong cửa sổ đồ họa, rồi chép assets ra cạnh chúng. Hai file cùng một mã,
 # chỉ khác loại chương trình (console hay cửa sổ), engine nhìn vào đó mà biết hiện ở đâu.
@@ -183,14 +184,6 @@ function(add_game NAME)
     endif ()
 endfunction()
 
-add_game(hust
-        games/hust/main.cpp
-        games/hust/Blocks.cpp
-        games/hust/HustGame.cpp
-        games/hust/Player.cpp
-        MODULES voxel
-)
-
 # cảnh đầu tiên của engine, dựng lại từ mã tháng 8/2025
 add_game(hust_goc games/hust_goc/main.cpp)
 
@@ -199,32 +192,6 @@ add_game(physics_demo games/physics_demo/main.cpp)
 
 # phòng dựng màn chơi, mở sẵn cửa sổ biên tập
 add_game(studio games/studio/main.cpp)
-
-# sân chơi phô diễn mọi thứ engine làm được
-add_game(showcase games/showcase/main.cpp MODULES craft)
-
-# game vượt chướng ngại vật trên các đảo bay
-add_game(leo_may games/leo_may/main.cpp MODULES craft)
-
-# phiêu lưu hành động: hiệp sĩ đi tìm năm mảnh mặt trời
-add_game(mat_troi_vo
-        games/mat_troi_vo/main.cpp
-        games/mat_troi_vo/Foe.cpp
-        games/mat_troi_vo/Forest.cpp
-        games/mat_troi_vo/Hero.cpp
-        MODULES craft
-)
-
-# đua tàu lơ lửng tương lai, bốn thế giới, tám đường đua
-add_game(luot_sang
-        games/luot_sang/main.cpp
-        games/luot_sang/Race.cpp
-        games/luot_sang/Ship.cpp
-        games/luot_sang/Songs.cpp
-        games/luot_sang/Track.cpp
-        games/luot_sang/World.cpp
-        MODULES craft
-)
 
 # ---------------- bài thử cho engine: build.cmd test ----------------
 add_executable(engine_tests tests/engine_tests.cpp engine/platform/utf8.manifest)
